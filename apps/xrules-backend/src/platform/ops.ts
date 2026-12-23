@@ -562,12 +562,13 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     done.push(`apis:${s.key}`);
   }
   const ruleId = new Map((await prisma.rule.findMany({ where: { projectId: p.id } })).map(r => [r.slug, r.id]));
+  const { NOT_RUN, otherCase } = await import('./testing.js');
   for (const c of P.testCases || []) if (go('testCases', c.key)) {
     const target = c.targetType === 'topic' ? topicId.get(c.target) : c.targetType === 'rule' ? ruleId.get(c.target) : c.targetType === 'decision_flow' ? flowId.get(c.target) : c.target;
     if (!target) continue;
     const hit = await prisma.testCase.findFirst({ where: { projectId: p.id, deletedAt: null, targetType: c.targetType, targetId: target, name: c.name } });
     const data = { input: c.input ?? {}, expectations: c.expectations ?? [] };
-    if (hit) await prisma.testCase.update({ where: { id: hit.id }, data }); else await prisma.testCase.create({ data: { ...data, projectId: p.id, name: c.name, targetType: c.targetType, targetId: target, ruleId: c.targetType === 'rule' ? target : null } });
+    if (hit) await prisma.testCase.update({ where: { id: hit.id }, data: { ...data, ...(otherCase(hit, data) && NOT_RUN) } }); else await prisma.testCase.create({ data: { ...data, projectId: p.id, name: c.name, targetType: c.targetType, targetId: target, ruleId: c.targetType === 'rule' ? target : null } });
     done.push(`testCases:${c.key}`);
   }
   if (opts.approved) {

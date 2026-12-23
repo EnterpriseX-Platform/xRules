@@ -1,6 +1,5 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
-import { executeRule } from './execute.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export async function listTestCases(ruleId: string, user: AuthUser) {
@@ -85,42 +84,11 @@ export async function deleteTestCase(testId: string, user: AuthUser) {
   await prisma.testCase.delete({ where: { id: testId } });
 }
 
+/** The cases of a rule run and kept as everywhere else (platform/testing.ts), with what they ran on: the run counts for an approval. */
 export async function runAllTests(ruleId: string, user: AuthUser) {
-  const testCases = await prisma.testCase.findMany({ where: { ruleId } });
-
-  const results = [];
-
-  for (const tc of testCases) {
-    try {
-      const execResult = await executeRule(ruleId, tc.input, {}, user);
-      const output = execResult.output;
-
-      let status: 'PASS' | 'FAIL' = 'PASS';
-      if (tc.expected) {
-        // Deep compare expected vs actual output
-        const expectedStr = JSON.stringify(tc.expected, Object.keys(tc.expected as any).sort());
-        const actualStr = JSON.stringify(output, Object.keys(output as any || {}).sort());
-        if (expectedStr !== actualStr) status = 'FAIL';
-      }
-
-      await prisma.testCase.update({
-        where: { id: tc.id },
-        data: { lastResult: output as any, lastStatus: status },
-      });
-
-      results.push({ id: tc.id, name: tc.name, status: status.toLowerCase(), output });
-    } catch (err: any) {
-      await prisma.testCase.update({
-        where: { id: tc.id },
-        data: { lastResult: { error: err.message } as any, lastStatus: 'ERROR' },
-      });
-      results.push({ id: tc.id, name: tc.name, status: 'error', error: err.message });
-    }
-  }
-
-  const passed = results.filter(r => r.status === 'pass').length;
-  const failed = results.filter(r => r.status === 'fail').length;
-  const errors = results.filter(r => r.status === 'error').length;
-
-  return { total: results.length, passed, failed, errors, results };
+  const { runForTarget } = await import('../platform/testing.js');
+  const results = (await runForTarget('rule', ruleId, user.userId)).results.map(r => (r.error
+    ? { id: r.id, name: r.name, status: 'error', error: r.error } : { id: r.id, name: r.name, status: r.pass ? 'pass' : 'fail', output: r.output }));
+  const count = (status: string) => results.filter(r => r.status === status).length;
+  return { total: results.length, passed: count('pass'), failed: count('fail'), errors: count('error'), results };
 }

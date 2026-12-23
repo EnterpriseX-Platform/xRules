@@ -113,3 +113,9 @@ test('names and words are saved as written or not at all', async t => {
   await type('bs-v1', ''); await inDialog('Save'); await until(() => s.sent.length === 1, 'saved');
   assert.deepEqual(s.sent[0][1].pairs, [{ theirs: 'RESULT_CD', ours: 'decision', tolerance: undefined, values: kept }, { theirs: 'LIMIT', ours: 'LIMIT', tolerance: 1000, values: {} }]);
 });
+
+test('test cases made of requests say which personal data stays in them, of the request or of the results', async t => {
+  let kept = ['applicant.phone', 'full_name']; const s = await open(t, { view: () => overview(), post: () => ({ created: 1, updated: 0, kept }) }); const add = async () => { await until(() => /OLD-1/.test(page()), 'the requests'); await press('Choose OLD-1'); await press('Add to test cases'); };
+  await add(); await until(() => /1 test cases are kept/.test(page()), 'kept'); assert.match(page(), /kept with the product\. Personal data stays in them: applicant\.phone, full_name\. Open Test/); assert.deepEqual(s.sent[0], ['/shadow/topics/t1/cases', { ids: ['r1'] }]);
+  kept = []; await add(); await until(() => !/Personal data/.test(page()), 'nothing personal'); assert.match(page(), /kept with the product\. Open Test/);
+});

@@ -828,16 +828,16 @@ function tableOf(f: Found, asked: { hitPolicy?: any }, all: Ctx, say: Say): T & 
   const word = last && ins.map(c => text(last.cells[c.i] ?? null)).find(t => /^(others?|(the )?rest|remaining|no match)$/i.test(t)); if (word) say(`${s.name}, row ${last!.at}: ${word}`, 'line', 'the line for every other request', 'partial', `it answers when no other line does, not only for the value "${word}"`);
   const after = last && hitPolicy === 'FIRST' ? body.length - 1 - body.indexOf(last) : 0; if (after > 0) say(`${s.name}, row ${last!.at}: ${textsOf(last!).join(' | ').slice(0, 160)}`, 'line', 'the line for every other request', 'partial', `it answers after the ${after} below it too. If the lines below it are not meant to answer, take them out`);
   const lines = body.filter(r => r !== last), reads = ins.map(c => readColumn(lines.map(r => r.cells[c.i] ?? null), cx, c, hitPolicy === 'COLLECT', !!last)), results = outs.map(c => readResults(body.map(r => r.cells[c.i] ?? null), cx));
-  const asks: T['asks'] = [], uses = new Set<string>();
+  const asks: T['asks'] = [], uses = new Set<string>(), nth = new Map(lines.map((r, i) => [r, i])), numeric = results.map(rs => rs.filter(o => typeof o.value === 'number' || o.uses).length * 2 > body.length);
   const rules = body.map((r, k) => {
-    const n = lines.indexOf(r), more: { name: string; cell: string }[] = [];
+    const n = nth.get(r) ?? -1, more: { name: string; cell: string }[] = [];
     const inputs = ins.map((c, j) => {
       if (r === last) return '_else_'; const x = reads[j][n], at = where(r, c.i); x.uses?.forEach(u => uses.add(u)); for (const v of (x.wrong ? [] : x.texts) || []) asks.push({ path: c.path, at, value: v });
       if (x.wrong) say(at, 'condition', x.cell === '-' ? 'any value' : x.cell, 'unmapped', x.wrong); else if (x.note && x.note !== A_LIST && !x.again) say(at, 'condition', x.cell + (x.upTo ? ` and ${x.upTo}` : ''), 'partial', x.note);
       if (x.upTo) more.push({ name: c.path, cell: x.upTo }); return x.cell;
     });
     const outputs = outs.map((c, j) => {
-      const x = results[j][k], at = where(r, c.i); x.uses?.forEach(u => uses.add(u)); const alone = typeof x.value === 'string' && !x.uses && results[j].filter(o => typeof o.value === 'number' || o.uses).length * 2 > body.length;
+      const x = results[j][k], at = where(r, c.i); x.uses?.forEach(u => uses.add(u)); const alone = typeof x.value === 'string' && !x.uses && numeric[j];
       if (x.wrong) say(at, 'result', String(x.value ?? 'blank'), 'unmapped', x.wrong); else if (x.again) return x.value; else if (x.note || alone) say(at, 'result', String(x.value), 'partial', x.note || 'a text among numbers'); return x.value;
     });
     const note = notes.map(c => { const t = text(r.cells[c.i] ?? null); return t && NUMBERING.test(c.term) ? (/^\d+$/.test(t) ? '' : t) : t; }).filter(Boolean).join(' · ');
@@ -872,9 +872,16 @@ function inOrder(tables: T[], say: Say): T[] {
 }
 /** A text asked of a result that no line gives would never match: most often it is written another way. */
 function checkAsked(steps: T[], say: Say) {
-  for (const t of steps) for (const a of t.asks) {
-    const by = steps.filter(o => o !== t && o.gives.includes(a.path)); const sets = by.map(o => o.given.get(a.path)); if (!by.length || sets.some(x => !x) || sets.some(x => x!.has(a.value))) continue;
-    const near = sets.flatMap(x => [...x!]).find(v => v.toLowerCase() === a.value.toLowerCase()); say(a.at, 'condition', a.value, 'partial', `no line of ${by.map(o => `"${o.read.name}"`).join(', ')} gives "${a.value}"${near ? `; it gives "${near}"` : ''}`);
+  for (const t of steps) {
+    // what the other tables give is put together once for each column asked, not for each of its texts: both may have thousands
+    const known = new Map<string, { of: string; all: Set<string>; low: Map<string, string> } | null>(); const givenAs = (path: string) => {
+      const by = steps.filter(o => o !== t && o.gives.includes(path)), sets = by.map(o => o.given.get(path)); if (!by.length || sets.some(x => !x)) return null;
+      const all = new Set(sets.flatMap(x => [...x!])), low = new Map<string, string>(); for (const v of all) { const k = v.toLowerCase(); if (!low.has(k)) low.set(k, v); } return { of: by.map(o => `"${o.read.name}"`).join(', '), all, low };
+    };
+    for (const a of t.asks) {
+      let g = known.get(a.path); if (g === undefined) known.set(a.path, g = givenAs(a.path)); if (!g || g.all.has(a.value)) continue;
+      const near = g.low.get(a.value.toLowerCase()); say(a.at, 'condition', a.value, 'partial', `no line of ${g.of} gives "${a.value}"${near ? `; it gives "${near}"` : ''}`);
+    }
   }
 }
 /** The last table with a column named as a decision says what the product decided: without it every request would count as approved. */

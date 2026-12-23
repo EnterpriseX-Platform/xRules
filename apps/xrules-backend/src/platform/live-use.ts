@@ -49,7 +49,7 @@ export function callsIn(b: Body): Ref[] {
   return b.type === 'SCRIPT' ? [...new Set(solved(String(b.content?.source ?? ''), b.vars).names)].map(ref => ({ kind: 'rule' as const, ref })) : [];
 }
 /** The products a step graph decides with, a For each that runs one for every item too; null = one that only the request names (a gateway). */
-const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []).flatMap((n: any) => {
+export const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []).flatMap((n: any) => {
   const d = n?.data || {}, type = String(n?.type || d.kind || '').toLowerCase(); if (type === 'routeproduct' || (type === 'condition' && (d.branches || []).some((x: any) => x?.product))) return [null];
   if (type === 'foreach') return !d.flow && !d.rule && d.topicId ? [String(d.topicId)] : [];
   return type === 'topiccall' || (type === 'decisionengine' && !['rules', 'scorecard'].includes(d.mode)) ? [d.topicId || d.topic ? String(d.topicId || d.topic) : null] : []; });

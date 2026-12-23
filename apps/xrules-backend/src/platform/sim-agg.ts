@@ -26,7 +26,7 @@ const add = (m: Record<string, number>, k: string, by = 1) => { m[k] = (m[k] || 
 
 /** the same in Thai: name (also surname), telephone, mobile, e-mail, address, citizen, passport, account number, taxpayer */
 const THAI = /ชื่อ|นามสกุล|โทร|มือถือ|อีเมล|ที่อยู่|ประชาชน|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี/;
-/** a field that holds personal data, by its name (applicantName, id_card, e-mail, homePhone …); the engine uses the same test for the English names */
+/** a field that holds personal data, by its name (applicantName, id_card, e-mail, homePhone …); the engine uses the same test (is_personal_key in sim/agg.rs) */
 export const isPersonalKey = (k: string) => /name|surname|idcard|citizen|nationalid|passport|phone|mobile|email|address|accountno|accountnumber|taxid/.test(k.toLowerCase().replace(/[^a-z0-9]/g, '')) || /(^|_|\b)tel($|_|\b)/i.test(k) || THAI.test(k.normalize('NFC').replace(/[\s_.-]/g, ''));
 /** Personal data never shows in a sample: the dataset's own personal fields, the run's list and anything named like one. */
 export function maskRow(v: any, extra: Set<string>): any {

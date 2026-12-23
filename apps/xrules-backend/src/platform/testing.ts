@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { projectScope, refsInGraph, resolveRef } from './scope.js';
 // Test cases for every target (rule, decision flow, API operation), suites, the publish gate
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
@@ -23,9 +24,12 @@ const tokens = (x: any): string[] => (Array.isArray(x) ? x.flatMap(tokens) : Str
 /** The codes in a list or a text: "E002:M005", "M005 E002", "M009: Score Reject" → {E002, M005} / {M009}. */
 function codeSet(x: any): Set<string> { const t = tokens(x); const codes = t.filter(w => CODE.test(w)); return new Set((codes.length ? codes : t).map(w => w.toUpperCase())); }
 const isCodes = (x: any) => typeof x === 'string' && tokens(x).some(w => CODE.test(w)) && /[\s,:;|]/.test(x.trim());
+/** An object, or a list with one in it: compared part by part, never as the text of an object, which is the same for all of them. */
+const deep = (x: any): boolean => (Array.isArray(x) ? x.some(deep) : !!x && typeof x === 'object');
 // 1000 = "1000", "Y" = "Y", ["M004"] = "M004" (a list matches a single expected code it holds alone, or "M004 M010")
 function sameValue(v: any, e: any): boolean {
   if (JSON.stringify(v) === JSON.stringify(e)) return true;
+  if (deep(v) || deep(e)) return !!v && !!e && typeof v === 'object' && typeof e === 'object' && Array.isArray(v) === Array.isArray(e) && [...new Set([...Object.keys(v), ...Object.keys(e)])].every(k => sameValue(v[k], e[k]));
   const n = (x: any) => (x === '' || x === null || x === undefined || typeof x === 'boolean' ? NaN : Number(String(x).replace(/,/g, '')));
   if (!isNaN(n(v)) && !isNaN(n(e))) return Math.abs(n(v) - n(e)) <= 1e-9 * Math.max(1, Math.abs(n(e)));
   // lists of reason codes: same codes in any order, written with ":" "," ";" or spaces, text after a code ignored
@@ -143,6 +147,9 @@ export async function productCases(topicId: string, itemIds: string[]) {
   const n = await counted(casesOf('topic', [topicId]), items.length ? marksOf((await draftRuns({ topicId, items })).bodies) : {});
   return { runs: new Set(items.map(b => b.id)), total: n.total, old: n.old + n.unrun, passed: n.passed };
 }
+/** What is written with a case when what it sends or expects is another: its result was one of the case as it stood before. */
+export const NOT_RUN = { lastStatus: 'PENDING' as const, lastResult: Prisma.DbNull };
+export const otherCase = (was: any, now: any) => ['input', 'expectations'].some(k => now[k] !== undefined && JSON.stringify(stable(now[k])) !== JSON.stringify(stable(was[k])));
 /** Run a case and keep its result; who may run it was asked before. `ranOn`: read once for a run of many, before the first, so that an edit
  *  meanwhile leaves results that count as old. */
 async function runSaved(c: any, userId?: string, ranOn?: Marks) {
@@ -151,8 +158,10 @@ async function runSaved(c: any, userId?: string, ranOn?: Marks) {
   const r = await execute(c, userId);
   const { checks, pass } = judge(exps, r);
   const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(ranOn && { ranOn }) };
-  await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
-  return { id: c.id, name: c.name, pass, ...lastResult };
+  // edited while it ran (a run of many takes minutes): this is no result of the case as it is now
+  const now = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true } });
+  if (!now || !otherCase(c, now)) await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
+  return { id: c.id, name: c.name, pass, ...(r.error && { error: r.error }), ...lastResult };
 }
 
 async function casesFor(targetType: string, targetId: string) {
@@ -194,7 +203,7 @@ const sends = (n: any) => !!sendsWhat(n);
 /** A test run is a real run. Do the tests of this product, flow, API operation or API write to a database, call another system or send a message?
  *  live: does what is approved do so, as well as the draft? */
 export async function testsReachOut(targetType: string, targetId: string, live = false): Promise<boolean> {
-  const seen = new Set<string>();
+  const { productsIn } = await import('./live-use.js'); const seen = new Set<string>();
   const flow = async (id: string | null | undefined, sub = false): Promise<boolean> => {
     const key = `${id}|${sub}`; if (!id || seen.has(key)) return false; seen.add(key);
     const f = await prisma.flow.findUnique({ where: { id }, select: { kind: true, graph: true, projectId: true } }); if (!f) return false;
@@ -202,10 +211,8 @@ export async function testsReachOut(targetType: string, targetId: string, live =
     // a sub-flow runs its published graph, the flow itself its working copy
     const graph: any = sub ? (await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } }))?.graph : f.graph;
     if ((graph?.nodes || []).some(sends)) return true;
-    for (const n of (graph?.nodes || []).filter((x: any) => kindOf(x) === 'topiccall')) {
-      const id = n.data?.topicId || n.data?.topic;                             // none named: a gateway, which may run any product of the project
-      if (await topic(id ? { topicId: String(id) } : { topicId: { not: null }, projectId: f.projectId })) return true;
-    }
+    // a product that only the request names (a gateway) may be any of the project
+    for (const id of productsIn(graph)) if (await topic(id ? { topicId: id } : { topicId: { not: null }, projectId: f.projectId })) return true;
     const refs = [...refsInGraph(graph).filter(r => r.kind === 'flow').map(r => r.ref), ...(graph?.nodes || []).filter((n: any) => kindOf(n) === 'foreach' && n.data?.flow).map((n: any) => String(n.data.flow))];
     for (const ref of refs) if (await flow((await resolveRef<any>('flow', f.projectId, ref).catch(() => null))?.id, true)) return true;
     return false;
@@ -373,7 +380,7 @@ async function changeCase(id: string, data: any, user: AuthUser) {
   if (Array.isArray(data.suiteIds)) await assertSuites(data.suiteIds.filter((x: any) => !(c.suiteIds || []).includes(x)), c.projectId);
   const u: any = {}; for (const k of ['name', 'input', 'expectations', 'suiteIds']) if (data[k] !== undefined) u[k] = data[k];
   const changed = Object.keys(u).some(k => JSON.stringify(stable(u[k])) !== JSON.stringify(stable((c as any)[k])));
-  return { ...(await prisma.testCase.update({ where: { id }, data: u })), changed };
+  return { ...(await prisma.testCase.update({ where: { id }, data: { ...u, ...(otherCase(c, u) && NOT_RUN) } })), changed };
 }
 
 /** Save a whole test sheet for one target: rows with an id are updated, rows without are created,

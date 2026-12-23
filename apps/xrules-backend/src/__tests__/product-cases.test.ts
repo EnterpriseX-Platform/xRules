@@ -8,6 +8,8 @@ import { prisma } from '../config/database.js';
 import * as gov from '../services/governance.service.js';
 import * as topics from '../platform/topics.js';
 import * as testing from '../platform/testing.js';
+import { importCases } from '../platform/topic-run.js';
+import { runAllTests } from '../services/testcases.service.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
 beforeEach(reset);
@@ -111,4 +113,31 @@ test('a rule is found behind a rule of another project and behind the published 
   get('rule', 'step').type = 'RULE_FLOW'; get('rule', 'step').definition = { nodes: [{ id: 'i', type: 'input' }, { id: 'f', type: 'callDecisionFlow', data: { flow: 'sub' } }], edges: [{ id: 'e', source: 'i', target: 'f' }] };
   db('flow').push({ id: 'sub', slug: 'sub', projectId: 'p1', topicId: null, name: 'sub', kind: 'DECISION', status: 'PUBLISHED', version: 1, graph: graph('aside'), ...at() }); db('flowVersion').push({ id: 'v', flowId: 'sub', version: 1, status: 'PUBLISHED', graph: graph('called'), ...at() });
   assert.deepEqual([...(await testing.productCases('t1', ['called', 'aside'])).runs], ['called']); assert.deepEqual((await topics.readiness('t1', ann)).left.map(x => x.id), ['aside']);
+});
+
+test('the older way to run the cases of a rule keeps the same result, and it counts for an approval', async () => {
+  product(); const ann = person('ann'), bob = person('bob', 'ADMIN'); const own = (id: string, expected: any, o: any = {}) => db('testCase').push({ id, projectId: null, targetType: 'rule', targetId: null, ruleId: 'aside', name: id, input: { a: 1 }, expected, expectations: null, lastStatus: 'PENDING', deletedAt: null, ...at(), ...o });
+  get('rule', 'aside').definition = { source: 'if (input.a === 2) throw new Error("no such a"); return { b: { d: 1, c: [{ x: 1 }] }, ok: true }' }; const right = { ok: true, b: { c: [{ x: 1 }], d: 1 } }; own('right', right); own('any', null); own('gone', { ok: false }, { deletedAt: new Date() });
+  assert.deepEqual(await runAllTests('aside', ann), { total: 2, passed: 2, failed: 0, errors: 0, results: ['right', 'any'].map(id => ({ id, name: id, status: 'pass', output: { b: { d: 1, c: [{ x: 1 }] }, ok: true } })) });
+  const id = await ask('aside', ann); assert.deepEqual((await gov.gate(id, bob)).blocks, []); get('rule', 'aside').definition = { source: 'return { ok: 2 }' }; assert.match((await gov.gate(id, bob)).blocks.join(), /have to be run once more/);
+  // a value that is another, also deep inside, and a run that stops are told apart
+  get('rule', 'aside').definition = { source: 'if (input.a === 2) throw new Error("no such a"); return { b: { d: 1, c: [{ x: 2 }] }, ok: true }' }; own('stops', null, { input: { a: 2 } });
+  const r = await runAllTests('aside', ann); assert.deepEqual([r.total, r.passed, r.failed, r.errors, r.results.map(x => x.status)], [3, 1, 1, 1, ['fail', 'pass', 'error']]); assert.match((r.results[2] as any).error, /no such a/); assert.deepEqual(['right', 'any', 'stops'].map(x => get('testCase', x).lastStatus), ['FAIL', 'PASS', 'ERROR']);
+  await assert.rejects(runAllTests('aside', { userId: 'nobody' } as any), /not found/i);
+});
+
+test('a case that is edited has no result until it runs again; another name or suite leaves it', async () => {
+  product(); const ann = person('ann'); const c = () => get('testCase', 'c1'), stands = () => [c().lastStatus, !!c().lastResult], exps = [{ kind: 'max_ms', value: 100000 }]; const run = async () => { await testing.runCase('c1'); assert.deepEqual(stands(), ['PASS', true]); };
+  const sheet = (o: any) => testing.saveSheet({ targetType: 'topic', targetId: 't1', rows: [{ id: 'c1', name: 'good', input: c().input, expectations: c().expectations, ...o }] }, ann); await run();
+  await testing.updateCase('c1', { name: 'fine', input: { score: 700 }, suiteIds: [] }, ann); await sheet({}); assert.deepEqual(stands(), ['PASS', true]);
+  const ways: [string, () => Promise<any>][] = [['input', () => testing.updateCase('c1', { input: { score: 1 } }, ann)], ['expected', () => testing.updateCase('c1', { expectations: [{ kind: 'equals', path: 'ok', value: true }] }, ann)],
+    ['input in the sheet', () => sheet({ input: { score: 2 } })], ['expected in the sheet', () => sheet({ expectations: [...exps, { kind: 'equals', path: 'ok', value: false }] })], ['import', () => importCases({ topicId: 't1', rows: [{ name: 'good', input: { score: 3 }, expected: { ok: false } }] }, ann)]];
+  for (const [how, edit] of ways) { c().expectations = exps; await run(); await edit(); assert.deepEqual(stands(), ['PENDING', false], how); }
+});
+
+test('a case edited while it runs does not keep the result of what it was', async () => {
+  product(); const ann = person('ann'); const c = get('testCase', 'c1'); Object.assign(c, { lastStatus: 'PENDING', lastResult: null }); const find = (prisma as any).topic.findFirst; let edited = false;
+  Object.assign((prisma as any).topic, { findFirst: async (a: any) => { if (!edited) { edited = true; await testing.updateCase('c1', { input: { score: 5 } }, ann); } return find(a); } });
+  try { await testing.runForTarget('topic', 't1', 'ann'); } finally { Object.assign((prisma as any).topic, { findFirst: find }); }
+  assert.deepEqual([edited, c.input, c.lastStatus, c.lastResult], [true, { score: 5 }, 'PENDING', null]); await testing.runForTarget('topic', 't1', 'ann'); assert.equal(c.lastStatus, 'PASS');
 });

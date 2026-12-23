@@ -232,6 +232,32 @@ pub fn is_personal_key(k: &str) -> bool {
     .any(|w| flat.contains(w))
         || T.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))tel($|_|(?-u:\b))").unwrap())
             .is_match(k)
+        || thai_personal(k)
+}
+/// the Thai words of the API's test (THAI in sim-agg.ts), found however the marks of a letter were typed
+fn thai_personal(k: &str) -> bool {
+    static W: OnceLock<Regex> = OnceLock::new();
+    static MARKS: OnceLock<Regex> = OnceLock::new();
+    // the one order of normalize('NFC'): the dot and the vowel below a letter come before its tone
+    let typed = MARKS
+        .get_or_init(|| Regex::new(r"[\x{0E38}-\x{0E3A}\x{0E48}-\x{0E4B}]{2,}").unwrap())
+        .replace_all(k, |m: &regex::Captures| {
+            let mut marks: Vec<char> = m[0].chars().collect();
+            marks.sort_by_key(|c| match c {
+                '\u{e3a}' => 0,
+                '\u{e38}' | '\u{e39}' => 1,
+                _ => 2,
+            });
+            marks.into_iter().collect::<String>()
+        });
+    let flat: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{feff}' | '_' | '.' | '-'))
+        .collect();
+    W.get_or_init(|| {
+        Regex::new(r"ชื่อ|นามสกุล|โทร|มือถือ|อีเมล|ที่อยู่|ประชาชน|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี").unwrap()
+    })
+    .is_match(&flat)
 }
 pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
     match v {
@@ -648,5 +674,59 @@ impl Virtual {
         let s = &self.seeds[(r.next() * n).floor() as usize];
         let o = &self.seeds[(r.next() * n).floor() as usize];
         perturb(s, Some(o), self.spread, &mut r, idx + 1, "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_fields_by_name_in_english_and_thai() {
+        for k in [
+            "applicantName",
+            "id_card",
+            "e-mail",
+            "homePhone",
+            "tel",
+            "home_tel",
+            "ชื่อ",
+            "ชื่อ-นามสกุล",
+            "นาม สกุล",
+            "เบอร์โทร",
+            "มือถือ",
+            "อีเมล์",
+            "ที่อยู่",
+            "ที่_อยู่.ปัจจุบัน",
+            "เลขประจำตัวประชาชน",
+            "หนังสือเดินทาง",
+            "เลขบัญชี",
+            "เลขที่บัญชี",
+            "เลขผู้เสียภาษี",
+            // the tone typed before the vowel below the letter
+            "ที่อย\u{e48}\u{e39}",
+            "ผ\u{e49}\u{e39}เสียภาษี",
+        ] {
+            assert!(is_personal_key(k), "{k}");
+        }
+        for k in [
+            "score",
+            "hotel",
+            "telemetry",
+            "รายได้",
+            "คะแนน",
+            "อายุ",
+            "บัญชี",
+            "",
+        ] {
+            assert!(!is_personal_key(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_sample_hides_thai_personal_fields() {
+        let row = json!({ "ชื่อ": "x", "คะแนน": 700 });
+        let hidden = mask_row(&js::from_json(&row), &HashSet::new());
+        assert_eq!(js::to_json(&hidden), json!({ "ชื่อ": "••••", "คะแนน": 700 }));
     }
 }

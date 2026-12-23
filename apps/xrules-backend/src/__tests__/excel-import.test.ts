@@ -370,3 +370,13 @@ test('ordinary tables stay without a note', async () => {
   ];
   const odd: string[] = []; for (const t of tables) for (const r of (await planOf(t)).report) if (r.status !== 'mapped' && r.kind !== 'outcome of the product') odd.push(`${t[1][0]}: ${r.source}: ${r.note}`); assert.deepEqual(odd, []);
 });
+
+test('thousands of texts that no other table gives are looked up, not searched one by one', () => {
+  const n = 1000, rows = (head: any[], f: (i: number) => any[]) => [head, ...Array.from({ length: n }, (_, i) => f(i))]; const text = JSON.stringify({ workbook: [{ name: 'A', rows: rows(['Score', 'Grade'], i => [i, `Grade ${i}`]) }, { name: 'B', rows: rows(['Grade', 'Decision'], i => [i === 7 ? 'GRADE 7' : `class ${i}`, 'Approve']) }] });
+  // counted, not timed: how often a text is put in small letters, and how often a whole column is gone through
+  const low = String.prototype.toLowerCase, filter = Array.prototype.filter; let lows = 0, passes = 0; let p: ExcelPlan;
+  String.prototype.toLowerCase = function () { lows++; return low.call(this); }; (Array.prototype as any).filter = function (this: any[], ...a: any[]) { if (this.length >= n) passes++; return (filter as any).apply(this, a); };
+  try { p = excel.parse(text, {}) as ExcelPlan; } finally { String.prototype.toLowerCase = low; Array.prototype.filter = filter; }
+  assert.ok(lows < 100 * n, `${lows} texts in small letters`); assert.ok(passes < n / 2, `${passes} times through a column`);
+  const said = p.report.filter(r => /^no line of/.test(r.note || '')); assert.equal(said.length, n); assert.equal(said[7].note, 'no line of "A" gives "GRADE 7"; it gives "Grade 7"'); assert.equal(said[8].note, 'no line of "A" gives "class 8"');
+});
