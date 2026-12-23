@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth, useProject } from '@/lib/store';
 import { api, projectsApi } from '@/lib/api';
 import { Logo } from '@/components/ui/Logo';
+import { AppSwitcher } from './AppSwitcher';
 import { ProjectPicker } from './ProjectPicker';
 import { isAllProjects } from '@/lib/project-switch';
 import { leave } from '@/lib/leave';
@@ -49,12 +50,15 @@ export function Topbar() {
 
   return (
     <header className="relative z-40 h-14 shrink-0 bg-[#161616] text-white flex items-center">
-      {/* the logo stands over the side menu, as wide as the menu is */}
+      {/* the app switcher and the logo stand over the side menu, as wide as the open menu is */}
       {hasMenu && <button type="button" aria-label="Menu" className="sm:hidden h-14 w-12 shrink-0 flex items-center justify-center hover:bg-[#262626]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}><MenuIcon aria-hidden className="h-5 w-5" /></button>}
-      <Link href="/" aria-label="All apps" title="All apps" className={`h-full shrink-0 flex items-center gap-2.5 text-white hover:text-white hover:no-underline sm:border-r border-[#393939] ${hasMenu && folded ? 'sm:w-[56px] sm:justify-center' : 'sm:w-[252px] sm:px-5'} ${hasMenu ? '' : 'px-4'}`}>
-        <Logo className="shrink-0 h-[30px] w-[30px]" />
-        <span className={`hidden text-[16px] font-semibold ${hasMenu && folded ? '' : 'sm:inline'}`}>xRules</span>
-      </Link>
+      <div className={`h-full shrink-0 flex items-center sm:border-r border-[#393939] ${hasMenu && folded ? '' : 'sm:w-[252px]'}`}>
+        {!pathname.startsWith('/admin') && <AppSwitcher />}
+        <Link href="/" aria-label="All apps" title="All apps" className="h-full flex items-center gap-2.5 px-1 sm:pr-4 text-white hover:text-white hover:no-underline">
+          <Logo className="shrink-0 h-[30px] w-[30px]" />
+          <span className="hidden sm:inline text-[16px] font-semibold">xRules</span>
+        </Link>
+      </div>
       <nav className="h-full flex-1 flex items-center gap-2 pl-3 sm:pl-4 min-w-0" aria-label="Location">
         {pathname.startsWith('/admin') ? <Fact label="Console" value="Platform" />
           : byProject ? <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />

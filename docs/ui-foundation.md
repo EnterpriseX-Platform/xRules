@@ -7,8 +7,8 @@ All in the "Shapes" part of `globals.css`; pages get them from the shared parts 
 
 | Part | Rule |
 |---|---|
-| Top bar | `#161616`, 56px. The logo stands over the side menu, as wide as the menu is. Then the project menu and the environment, their label over their value; the one search box (from 900px, an icon below that); the bell (a dot when something waits), the assistant and the account as 40px buttons. No links to pages in it |
-| Side menu | one menu with every app the person has, white, 252px. An app is a 34px row with its icon and an arrow; the app of the open page starts open; an app with one page is a link. Pages: 34px rows without icons, 36px from the left, 6px corners. The open page is solid `#0f62fe` with white words. What waits for the person is a small red number. Its last row, Collapse, folds it to 56px with one icon per app; under 1056px it starts folded until the person chooses. The search finds pages in closed apps too |
+| Top bar | `#161616`, 56px. The app switcher at the far left opens My work, the apps this person has and All apps. The logo stands beside it, over the side menu. Then the project menu and the environment, their label over their value; the one search box (from 900px, an icon below that); the bell (a dot when something waits), the assistant and the account as 40px buttons. No links to pages in it |
+| Side menu | the pages of the app on screen only, white, 252px: My work, the app's name with its icon, its pages, the pages used less under More. Rows 34px with an icon and 6px corners; the open page is solid `#0f62fe` with white words. What waits for the person is a small red number. On a page of no app (My work) it lists the apps. Its last row, Collapse, folds it to 56px with one icon per page; under 1056px it starts folded until the person chooses. The search finds pages of every app |
 | Page | one white card on `#f4f4f4` (`.page-pad`): 20px under the top bar, 24px from the menu and the window, 20px inside, 8px corners. A page sets no outer spacing of its own. Titles 20px in `#0043ce`. Only the flow editor fills the whole room |
 | Page title | 20px semibold on the grey page |
 | Buttons (`Btn`, `.btn-*`) | 36px, 6px corners, 13px words. Filled blue for the one main action; the others white with a line |
@@ -76,6 +76,8 @@ Every list page (rules, flows, APIs, scorecards, products, test results, approva
 - Tags: many per item, made on the fly (`PUT /platform/tags/:kind/:id`). Folders are gone; their paths were migrated into tags.
 - Collections: hand-picked, display-only, private or shared with the team. Views: filters + group-by + sort, private or shared, can be pinned under the app's side menu (`/platform/list-views`). Neither changes ownership or rights.
 - The last group-by, filters and sort per list are remembered in the browser.
+
+**Every table** (`GroupedList`, `Table`, `EntityTable`) has numbered pages above 50 rows (`Pager`: 50, 100 or 200 per page) and its search looks through all rows, not only the page on screen. In a box of 640px or less a table that does not fit shows each row as a block: the first column as the title, then one small line with the other cells (`lib/stack-rows`); so the first column is always the name.
 
 ## Nothing to show: `Empty` (`@/components/ui/frame`)
 An empty list or page shows one short line in the middle and at most one tertiary button (`action`), none when the head already has it. In a `Table` give it as `empty`, alone on a page add `boxed`. `Table` says "Nothing here yet" by itself when `empty` is left out; `empty={null}` says nothing, for a list that is still being read.

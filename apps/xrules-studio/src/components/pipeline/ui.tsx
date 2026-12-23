@@ -3,7 +3,9 @@ import { appLocale } from '@/lib/locale';
 import { Search } from 'lucide-react';
 import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, useId, Children } from 'react';
 import { Empty, FrameHead, Status, TabRow, type FrameHeadProps } from '@/components/ui/frame';
+import { Pager } from '@/components/ui/Pager';
 import { isWider } from '@/lib/frame-size';
+import { STACK_AT, useStackedRows } from '@/lib/stack-rows';
 import { isField, isTopDialog, keepTabIn, tabStops } from '@/lib/focus-rules';
 // Small Carbon g10 building blocks for the Data Layer pages.
 /** The page head with every prop of FrameHead (components/ui/frame.tsx), `tabs`, `tab` and `onTab` included. */
@@ -18,48 +20,66 @@ export function Tag({ tone = 'gray', children }: { tone?: 'gray' | 'green' | 're
  * Holds a table and gives it a sideways scroll only while it is wider than the box. A box that always scrolls keeps the
  * column names from staying in view, so by default there is none and they stick under the page head.
  * While it does scroll sideways the box is at most as tall as the page under the head, so names and scroll bar stay in reach.
+ * `stack`: in a narrow box a table that does not fit shows each row as a block instead (lib/stack-rows).
  */
-export function TableBox({ children, className = '', label = 'Table' }: { children: React.ReactNode; className?: string; label?: string }) {
+export function TableBox({ children, className = '', label = 'Table', stack }: { children: React.ReactNode; className?: string; label?: string; stack?: boolean }) {
   const box = useRefUi<HTMLDivElement>(null); const [wide, setWide] = useStateUi(false);
+  const [stacked, setStacked] = useStateUi(false); const needs = useRefUi(0);
+  useStackedRows(box, stacked);
   useEffectUi(() => {
     const b = box.current; const t = b?.querySelector('table'); if (!b || !t) return;
     // the box's outer width: its own scroll bar must not change the answer
-    const ro = new ResizeObserver(() => setWide(isWider(t.offsetWidth, b.offsetWidth)));
+    const ro = new ResizeObserver(() => {
+      // the width the table asked for is kept while it is stacked, so it goes back only when that fits again
+      if (stack && needs.current) { if (b.offsetWidth <= STACK_AT && b.offsetWidth < needs.current) return; needs.current = 0; setStacked(false); return; }
+      const over = isWider(t.offsetWidth, b.offsetWidth);
+      if (stack && over && b.offsetWidth <= STACK_AT) { needs.current = t.offsetWidth; setStacked(true); setWide(false); return; }
+      setWide(over);
+    });
     ro.observe(b); ro.observe(t); return () => ro.disconnect();
-  }, []);
-  return <div ref={box} className={`${wide ? 'table-wide' : ''} ${className}`} {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}>{children}</div>;
+  }, [stack]);
+  return <div ref={box} className={`${wide ? 'table-wide' : ''} ${stacked ? 'stacked' : ''} ${className}`} {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}>{children}</div>;
 }
 /**
  * The plain table (GroupedList is the one with sort, filters and paging).
  * - `head`: column names, or { label, width?, right? } to give a column a width ('160px', '20%') or right-align its name.
  *   Column names stay under the page head while the page scrolls; do not wrap the table in an overflow-x-auto box.
+ *   In a box of 640px or less a table that does not fit stacks its rows: put the row's title in the first column.
  * - `children`: <tr> rows with <Td> cells, 44px each. Mark the row whose panel is open with aria-current="true".
- * - `search`: the search box; shown by itself above 8 rows.  - `empty`: what to show when there are no rows.
+ * - `search`: the search box over all rows; shown by itself above 8.  Above 50 rows the table has numbered pages.  - `empty`: what to show when there are no rows.
  */
 export function Table({ head, children, empty, search }: { head: (string | { label: string; width?: string; right?: boolean })[]; children: React.ReactNode; empty?: React.ReactNode; search?: boolean }) {
-  // every list longer than a screen gets a search box (filters the rows shown); headers stay put while scrolling
-  const n = Children.toArray(children).length;
-  const [q, setQ] = useStateUi('');
+  const rows = Children.toArray(children); const n = rows.length;
+  const [q, setQ] = useStateUi(''); const s = q.trim().toLowerCase();
+  const [at, setAt] = useStateUi(1); const [size, setSize] = useStateUi(50); const [hits, setHits] = useStateUi(0);
+  const total = s ? hits : n; const page = Math.min(at, Math.max(1, Math.ceil(total / size)));
   const body = useRefUi<HTMLTableSectionElement>(null);
+  // one page of rows is drawn; while searching all of them are, and the ones that do not match or are on another page are hidden
   useEffectUi(() => {
-    const rows = Array.from(body.current?.rows || []);
-    const s = q.trim().toLowerCase();
-    rows.forEach(r => { r.style.display = !s || (r.textContent || '').toLowerCase().includes(s) ? '' : 'none'; });
-  }, [q, children]);
+    let hit = 0;
+    Array.from(body.current?.rows || []).forEach(r => {
+      const is = !s || (r.textContent || '').toLowerCase().includes(s);
+      r.style.display = !s || (is && Math.floor(hit / size) === page - 1) ? '' : 'none';
+      if (is) hit++;
+    });
+    if (s) setHits(hit);
+  }, [s, page, size, children]);
   return (
     <div>
-      {(search ?? n > 8) && <SearchBox value={q} onChange={setQ} className="mb-4" />}
+      {(search ?? n > 8) && <SearchBox value={q} onChange={v => { setQ(v); setAt(1); }} className="mb-4" />}
       <div className="list-box">
-      <TableBox>
+      <TableBox stack>
         <table className="w-full text-[14px] tabular-nums">
           <thead><tr className="">{head.map(x => typeof x === 'string' ? { label: x } as { label: string; width?: string; right?: boolean } : x).map((h, i) =>
             <th key={`${i}:${h.label}`} style={h.width ? { width: h.width } : undefined} className={`${h.right ? 'text-right' : 'text-left'} font-semibold px-4 h-10 whitespace-nowrap`}>{h.label}</th>)}</tr></thead>
-          <tbody ref={body}>{children}</tbody>
+          <tbody ref={body}>{s || n <= size ? children : rows.slice((page - 1) * size, page * size)}</tbody>
         </table>
       </TableBox>
       {/* null = say nothing (a list still being read); left out = the usual line when there are no rows */}
       {empty !== undefined ? empty : n === 0 ? <Empty>Nothing here yet</Empty> : null}
+      {s && n > 0 && !hits && <Empty>No rows match “{q.trim()}”</Empty>}
       </div>
+      <Pager total={total} page={page} size={size} onPage={setAt} onSize={v => { setSize(v); setAt(1); }} />
     </div>
   );
 }

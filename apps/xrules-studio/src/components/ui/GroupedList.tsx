@@ -7,6 +7,7 @@ import { appLocale } from '@/lib/locale';
 //  - active filters as tags with Clear all and "N of M"; batch bar replaces the toolbar while rows are selected;
 //    select all asks "this page" or "all N matching"; row actions only in the ⋮ menu at the left end of the row
 //  - numbered pages (50/100/200 rows each) above 50 rows; page, size, sort, group and filters live in the URL
+//  - in a box of 640px or less every row is a block: the name, then one small line with the other columns (lib/stack-rows)
 //  - 44px rows, column names under the page head; `activeId` marks the row whose panel is open beside the list (WorkArea);
 //    a row that opens something is reached with Tab and opened with Enter
 //  - server mode (`server`): the page gives one page of rows and the total; the same state goes to the server
@@ -19,7 +20,8 @@ import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Modal, SearchBox } from '@/components/pipeline/ui';
 import { FilterPanel } from './FilterPanel';
-import { pageNumbers } from '@/lib/page-numbers';
+import { STACK_AT, useStackedRows } from '@/lib/stack-rows';
+import { Pager } from './Pager';
 import { valueWord } from '@/lib/kinds';
 import { BulkBar, Empty, SelectBox, useSelection, OverflowMenu } from './frame';
 import { toastChanged } from '@/lib/listRemove';
@@ -102,7 +104,10 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     for (const { c } of order) { if (need <= room) break; out.push(c.header); need -= colW(c); }
     return out;
   })();
-  const cols = wanted.filter(c => !squeezed.includes(c.header));
+  // a narrow box has no room for the columns: every row becomes a block with all of them in one small line
+  const stacked = boxW > 0 && boxW <= STACK_AT && squeezed.length > 0;
+  useStackedRows(boxRef, stacked);
+  const cols = stacked ? wanted : wanted.filter(c => !squeezed.includes(c.header));
   const valueOf = (c: GLColumn<T>, r: T) => c.value ? c.value(r) : DEFAULT_VALUE[c.header]?.v(r);
   const typeOf = (c: GLColumn<T>) => c.type || DEFAULT_VALUE[c.header]?.t || 'text';
   const hasValue = (c: GLColumn<T>) => !!(c.value || DEFAULT_VALUE[c.header]);
@@ -253,7 +258,6 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   };
 
   const nCols = cols.length + 1 + (rowActions ? 1 : 0);
-  const pages = Math.max(1, Math.ceil(total / size));
   return (
     <div ref={boxRef}>
       <div className="relative">
@@ -272,13 +276,13 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
       ]} onCancel={clearPick} />
       {pick.size > 0 && !allMatching && pick.size === paged.length && total > paged.length && <div className="px-4 py-2 text-[13px] bg-[#edf5ff] border-b border-[#e0e0e0]">All {pick.size} on this page are selected · <button type="button" className="text-[#0f62fe] underline" onClick={() => setAllMatching(true)}>Select all {total.toLocaleString()} matching</button></div>}
       {/* while the bulk bar shows, the column names stay under it */}
-      <div className="list-box" style={pick.size || allMatching ? { ['--bar-h' as any]: '48px' } : undefined}>
+      <div className={`list-box ${stacked ? 'stacked' : ''}`} style={pick.size || allMatching ? { ['--bar-h' as any]: '48px' } : undefined}>
         <table className="w-full text-[14px] table-fixed">
           <thead><tr className="text-left">
-            {rowActions && <th className="w-11 !px-2"><span className="sr-only">Actions</span></th>}
-            <th className="w-10 px-4"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
+            {rowActions && <th data-name="" className="w-11 !px-2"><span className="sr-only">Actions</span></th>}
+            <th data-name="" className="w-10 px-4"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
             {cols.map(c => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
-              <th key={c.header} className={`h-10 px-4 font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
+              <th key={c.header} data-name={c.header} className={`h-10 px-4 font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
                 <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]" style={c.align === 'right' ? { flexDirection: 'row-reverse' } : undefined}>
                   <span className="truncate">{c.header}</span>
                   {sorted ? (dir === 'desc' ? <ArrowDown className="h-3.5 w-3.5 shrink-0" /> : <ArrowUp className="h-3.5 w-3.5 shrink-0" />) : hasValue(c) && <ArrowUp className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
@@ -295,9 +299,9 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
                 {g.items.map(r => { const href = hrefFor?.(r); const go = onRowClick ? () => onRowClick(r) : href ? () => router.push(href) : undefined; return (
                   <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${go ? 'cursor-pointer' : ''}`} aria-current={activeId === r.id ? 'true' : undefined} onClick={go}
                     tabIndex={go ? 0 : undefined} onKeyDown={go && (e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); go(); } })}>
-                    {rowActions && <td className="w-11 px-2" onClick={e => e.stopPropagation()}><OverflowMenu small left label={`More actions for ${r.name}`} items={rowActions(r)} /></td>}
-                    <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={allMatching || pick.has(r.id)} onChange={() => { setAllMatching(false); pick.toggle(r.id); }} label={`Select ${r.name}`} /></td>
-                    {cols.map(c => <td key={c.header} className={`h-11 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
+                    {rowActions && <td data-cell="menu" className="w-11 px-2" onClick={e => e.stopPropagation()}><OverflowMenu small left={!stacked} label={`More actions for ${r.name}`} items={rowActions(r)} /></td>}
+                    <td data-cell="pick" className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={allMatching || pick.has(r.id)} onChange={() => { setAllMatching(false); pick.toggle(r.id); }} label={`Select ${r.name}`} /></td>
+                    {cols.map((c, i) => <td key={c.header} data-cell={i ? undefined : 'title'} className={`h-11 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
                   </tr>); })}
               </GroupRows>
             ))}
@@ -309,18 +313,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
         <button type="button" disabled={!url.get('stack')} className="pg-btn" onClick={() => { const st = url.get('stack').split(',').filter(Boolean); const prev = st.pop() || ''; url.set({ cursor: prev === '-' ? null : prev || null, stack: st.join(',') || null }); }}>Newer</button>
         <button type="button" disabled={!server.nextCursor} className="pg-btn" onClick={() => url.set({ cursor: server.nextCursor!, stack: [...url.get('stack').split(',').filter(Boolean), url.get('cursor') || '-'].join(',') })}>Older</button>
       </div>}
-      {total > 50 && !(server && server.nextCursor !== undefined) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-4 text-[13px] text-[#6f6f6f]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="tabular-nums">Showing {((page - 1) * size + 1).toLocaleString()}–{Math.min(page * size, total).toLocaleString()} of {total.toLocaleString()}</span>
-          <div className="w-[76px] ml-2"><Dropdown label="Items per page" value={String(size)} onChange={v => url.set({ size: v, page: null })} options={[{ value: '50', label: '50' }, { value: '100', label: '100' }, { value: '200', label: '200' }]} /></div><span>per page</span>
-        </div>
-        <nav aria-label="Pages" className="flex flex-wrap items-center gap-1.5">
-          <button type="button" aria-label="Previous page" disabled={page <= 1} className="pg-btn" onClick={() => url.set({ page: String(page - 1) })}>‹ Previous</button>
-          {pageNumbers(page, pages).map((n, i) => n === null ? <span key={`gap${i}`} className="px-0.5">…</span>
-            : <button key={n} type="button" aria-label={`Page ${n}`} aria-current={n === page ? 'page' : undefined} className="pg-btn tabular-nums" onClick={() => url.set({ page: String(n) })}>{n}</button>)}
-          <button type="button" aria-label="Next page" disabled={page >= pages} className="pg-btn" onClick={() => url.set({ page: String(page + 1) })}>Next ›</button>
-        </nav>
-      </div>}
+      {!(server && server.nextCursor !== undefined) && <Pager total={total} page={page} size={size} onPage={n => url.set({ page: String(n) })} onSize={n => url.set({ size: String(n), page: null })} />}
       {dialog === 'view' && <Modal title="Save view" onClose={() => setDialog(null)} submitLabel="Save view" submitDisabled={!name.trim() || create.isPending}
         onSubmit={() => create.mutate({ kind: 'view', list: listKey, name, shared, pinned, config: { q, sort: sortCol, dir, groupBy, f: url.get('f'), hide: url.get('hide'), coll } }, { onSuccess: (v: any) => { setDialog(null); toastChanged(`Saved view ${v.name}${pinned ? ' · pinned in the side menu' : ''}`); } })}>
         <Field label="Name" value={name} onChange={setName} />

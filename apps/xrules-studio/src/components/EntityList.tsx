@@ -2,9 +2,12 @@
 // Reusable entity list — table view used by flows, test-suites, simulations, etc.
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { StatusPill, Pill } from './ui/Pill';
 import { Empty } from './ui/frame';
+import { Pager } from './ui/Pager';
+import { TableBox } from './pipeline/ui';
 
 export interface Column<T> {
   header: string;
@@ -27,8 +30,11 @@ export function EntityTable<T extends { id: string }>({
   rowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement> & { draggable?: boolean };
 }) {
   const router = useRouter();
+  const [at, setAt] = useState(1); const [size, setSize] = useState(50);
+  const page = Math.min(at, Math.max(1, Math.ceil(rows.length / size)));
   return (
-    <div className="list-box overflow-x-auto">
+    <div>
+      <div className="list-box"><TableBox stack>
       <table className="w-full min-w-[640px]">
         <thead>
           <tr className="text-left">
@@ -50,7 +56,7 @@ export function EntityTable<T extends { id: string }>({
               <Empty action={emptyCta}>{emptyText || 'Nothing here yet'}</Empty>
             </td></tr>
           )}
-          {rows.map((row, i) => {
+          {rows.slice((page - 1) * size, page * size).map((row, i) => {
             const href = hrefFor?.(row);
             const Cells = (
               <>
@@ -73,6 +79,8 @@ export function EntityTable<T extends { id: string }>({
           })}
         </tbody>
       </table>
+      </TableBox></div>
+      <Pager total={rows.length} page={page} size={size} onPage={setAt} onSize={n => { setSize(n); setAt(1); }} />
     </div>
   );
 }
