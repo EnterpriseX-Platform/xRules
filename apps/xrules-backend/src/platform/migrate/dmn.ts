@@ -138,7 +138,7 @@ const cellToUnary = (c: any): string => {
 };
 const outLit = (v: any) => (v === null || v === undefined || v === '' ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `"${String(v).replace(/"/g, '\\"')}"`);
 const FN_BACK: Record<string, string> = { MIN: 'min', MAX: 'max', SUM: 'sum', AVG: 'mean', COUNT: 'count', ROUND: 'decimal', ROUNDDOWN: 'floor', ROUNDUP: 'ceiling' };
-const formulaToFeel = (e: string) => String(e || '').replace(/\b([A-Z]+)\(/g, (m, f: string) => (FN_BACK[f] ? `${FN_BACK[f]}(` : m)).replace(/<>/g, '!=').replace(/\^/g, '**');
+const formulaToFeel = (e: string) => String(e || '').replace(/\b([A-Z]+)\(/g, (m, f: string) => (FN_BACK[f] ? `${FN_BACK[f]}(` : m)).replace(/<>/g, '!=').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\^/g, m => (m === '^' ? '**' : m));
 
 export function exportDmn(topic: { id: string; name: string }, rules: { id: string; name: string; type: string; definition: any }[]) {
   const nid = (s: string) => `_${String(s).replace(/[^A-Za-z0-9_]/g, '_')}`;

@@ -103,7 +103,8 @@ export function totalsOver(project: ProjectCtx | null | undefined, input: any): 
   // and one that names another total changes with the list of that one: both are worked out each time
   const fixed = (p: string): boolean => { const a = aggs[p]; return !!a && !String(a.field ?? '').startsWith('@') && [a.where].flat().every((w: any) => !w?.field || (!String(w.field).startsWith('@') && (c => !c || !isFormulaArg(c[2], c[1]))(String(w.cell ?? '').trim().match(/^(>=|<=|!=|>|<|=)\s*(.*)$/)))); };
   return {
-    has: p => p.startsWith('@') && !!project && (!!aggs[p] || plainGet(input, p) === undefined),
+    // a field whose name begins with "@" and that is known to the project is a field, also when the request leaves it out
+    has: p => p.startsWith('@') && !!project && (!!aggs[p] || (plainGet(input, p) === undefined && !project.words?.some(w => w.path === p))),
     get: p => {
       if (kept.has(p)) return kept.get(p);
       const prev = { CTX, ROOT, FRAMES, FIRED }; CTX = own; ROOT = input; FRAMES = []; FIRED = [];
@@ -281,6 +282,8 @@ const SMALL_FUNCS = {
   OR: (...a: any[]) => a.some(Boolean), AND: (...a: any[]) => a.every(Boolean),
   SUM: (...a: any[]) => a.flat().map((x: any) => asWordValue(x)).reduce((s: number, x: any) => s + (Number(x) || 0), 0),
 };
+/** What "is" compares with: what the formula comes to, or its own text where it comes to nothing ("m^2" as a text). */
+const worked = (arg: string, scope: any): string => { const v = formulaValue(arg, scope); return v === undefined || (typeof v === 'number' && isNaN(v)) ? arg : String(v); };
 /** A result value: a number or quoted text stays; a word or a formula of words is worked out. */
 export function resultValue(cell: any, scope: any): any {
   if (typeof cell !== 'string') return cell;
@@ -347,8 +350,8 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (!m) return same(actual, s);
   const op = m[1].toUpperCase(); const arg = m[2];
   switch (op) {
-    case '=': return isFormulaArg(arg, op) ? same(actual, String(formulaValue(arg, scope))) : same(actual, arg);
-    case '!=': return isFormulaArg(arg, op) ? !same(actual, String(formulaValue(arg, scope))) : !same(actual, arg);
+    case '=': return isFormulaArg(arg, op) ? same(actual, worked(arg, scope)) : same(actual, arg);
+    case '!=': return isFormulaArg(arg, op) ? !same(actual, worked(arg, scope)) : !same(actual, arg);
     case 'IN': return list(arg).some(x => same(actual, x)) || actual === s;   // "In progress" as a text
     case '!IN': return !list(arg).some(x => same(actual, x));
     default: {
@@ -434,13 +437,14 @@ export function rowMatches(def: any, row: any, input: any): boolean {
   return gs.some(g => g.match === 'any' ? g.cells.some(c => cellHolds(c.name, c.cell, input)) : g.cells.every(c => cellHolds(c.name, c.cell, input)));
 }
 
-const cellUsesFormula = (c: any) => { if (typeof c !== 'string') return false; const m = c.trim().match(/^(>=|<=|!=|>|<|=)\s*(.*)$/); return !!m && (isFormulaArg(m[2], m[1]) || !!relDate(m[2]) || (['>', '>=', '<', '<='].includes(m[1]) && /^\d{8}$/.test(m[2].trim()))); };
+// "^" alone is worked out by a plain table too: it does not change which line wins there
+const cellUsesFormula = (c: any) => { if (typeof c !== 'string') return false; const m = c.trim().match(/^(>=|<=|!=|>|<|=)\s*(.*)$/); return !!m && (isFormulaArg(m[2].replace(/\^/g, ' '), m[1]) || !!relDate(m[2]) || (['>', '>=', '<', '<='].includes(m[1]) && /^\d{8}$/.test(m[2].trim()))); };
 /** A line value that is a formula or a date only this evaluator understands. */
 export const usesFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some(cellUsesFormula) || (Array.isArray(r?.or) && r.or.some((g: any) => Object.values(g?.when || {}).some(cellUsesFormula))));
 /** Lists, aggregates, per-item tables and value-set groups run only in this evaluator. */
 export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all|count):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
 /** A result cell that is a word or formula rather than a plain value (or quoted text). */
-export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−^]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
+export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
 /** Comparisons only this evaluator knows (contains / starts with), and empty result cells (they set nothing here). */
 const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c))
   || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
@@ -488,7 +492,7 @@ export function engineAnswers(def: any, input: any): boolean {
   };
   let words: string[] | null = null;
   // a result in quotes, blank, or naming a word of the input is worked out here; the engine gives it back as written
-  const asWritten = (c: any) => (typeof c !== 'string' ? c !== null && c !== undefined : !!c.trim() && !/["']/.test(c) && !(words ||= pathsOf(input)).some(p => p && c.includes(p)));
+  const asWritten = (c: any) => (typeof c !== 'string' ? c !== null && c !== undefined : !!c.trim() && !/["'^]/.test(c) && !(words ||= pathsOf(input)).some(p => p && c.includes(p)));
   return (def?.rules || []).every((r: any) => (isElseRow(r) || ((r?.inputs || []).length <= cols.length && Array.from(r?.inputs || []).every(reads))) && outs.every((_, i) => asWritten(r?.outputs?.[i])));
 }
 

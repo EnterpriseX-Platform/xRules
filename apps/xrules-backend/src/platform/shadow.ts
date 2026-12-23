@@ -317,8 +317,9 @@ async function readsIn(topicId: string, projectId: string, known: string[]): Pro
       }
       case 'DECISION_TREE': {
         if (!d.root) { r.whole = true; break; }
-        const walk = (n: any, deep = 0): void => { if (!n || deep > 100) return; for (const c of [n.conditions, ...(n.orGroups || [])].flat()) if (c?.field) read(c.field); for (const k of Object.keys(n.outputs || {})) r.makes.add(k); walk(n.then, deep + 1); walk(n.else, deep + 1); };
-        walk(d.root); break;
+        const todo: any[] = [d.root];   // as deep as it runs
+        while (todo.length) { const n = todo.pop(); if (!n) continue; for (const c of [n.conditions, ...(n.orGroups || [])].flat()) if (c?.field) read(c.field); for (const k of Object.keys(n.outputs || {})) r.makes.add(k); todo.push(n.then, n.else); }
+        break;
       }
       case 'SCORECARD': for (const a of d.attributes || []) read(a?.name); for (const k of ['score', 'decision']) r.makes.add(k); break;
       case 'LOOKUP': read(d.primaryKey); for (const x of (d.rows || []).slice(0, 1)) for (const k of Object.keys(x || {})) r.makes.add(k); break;

@@ -52,6 +52,8 @@ test('a total is worked out again where a line changes what it reads', () => {
 test('a total that cannot be worked out is an error of its line, never 0; a field that begins with "@" stays a field', () => {
   const out = calc({ loans }, ['a', '@odd + 1'], ['b', 'a * 2'], ['c', '1 + 1']); assert.match(out._errors.a.error, /The group "Nobody" is not among/); assert.equal(out._errors.b.dependsOn, 'a'); assert.equal(out.c, 2); assert.equal('a' in out, false);
   assert.equal(runCalc({ lines: [{ name: 'a', expr: '@type' }] }, { '@type': 'Loan' }, Object.assign(['@type'], { types: {} }) as any).a, 'Loan');
+  const field = Object.assign(['@type'], { types: {}, project: { strict: true, aggs: {}, sets: {}, words: [{ term: 'type', path: '@type' }] } }) as any;
+  assert.equal(runCalc({ lines: [{ name: 'a', expr: 'IF(@type = "Loan", 1, 0)' }] }, {}, field).a, 0);
   // told before approval: only names that are totals, and no text in quotes
   assert.deepEqual(namesMissing({ lines: [{ name: 'a', expr: '@odd + 1' }, { name: 'b', expr: '@type' }, { name: 'c', expr: '"GROUP: X"' }] }, words), { groups: ['Nobody'], words: [] });
 });
@@ -69,7 +71,12 @@ test('"^" is a power', () => {
   assert.equal(calc({ income: 3 }, ['a', 'income ^ 2']).a, 9); assert.equal(calc({ income: 2 }, ['a', '10 * (1 + income) ^ 3']).a, 270); assert.equal(calc({}, ['a', '"x^2"']).a, 'x^2');
   assert.equal(calc({ income: '012' }, ['a', '/^[0-9]/.test("012")']).a, true);   // the ^ of a pattern stays
   assert.equal(calcExpr('amount ^ 2 >= 9'), 'amount ** 2 >= 9'); assert.equal(calcExpr('code == "a^b"').includes('"a^b"'), true);
-  assert.equal(withDecisionDate(null, () => matchCell('= rate ^ 2', 9, { rate: 3 })), true);
+  assert.equal(calcExpr('ยอด ^ 2'), 'ยอด ** 2');
+  const cell = (c: string, v: any, scope: any = {}) => withDecisionDate(null, () => matchCell(c, v, scope));
+  assert.equal(cell('= rate ^ 2', 9, { rate: 3 }), true); assert.equal(cell('!= rate ^ 2', 9, { rate: 3 }), false);
+  // a text that holds the sign is still that text, and does not change which line wins
+  assert.equal(cell('= m^2', 'm^2'), true); assert.equal(cell('!= m^2', 'm^2'), false);
+  for (const d of [{ rules: [{ inputs: ['> 1'], outputs: ['m^2'] }] }, { rules: [{ inputs: ['= income^2'], outputs: [1] }] }]) assert.equal(winsBy({ inputs: [{ name: 'x' }], outputs: [{ name: 'u' }], ...d }), 'FIRST_MATCH');
 });
 
 test('a decision tree answers however deep it is', async () => {

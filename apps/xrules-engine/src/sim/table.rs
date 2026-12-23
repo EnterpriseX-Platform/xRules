@@ -564,7 +564,12 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 }
                 Kind::Eq { neg, arg, f } => {
                     let hit = match f {
-                        Some(e) => same(actual, &js::to_string(&formula_value(e, sc))),
+                        // a formula that comes to nothing is its own text ("m^2")
+                        Some(e) => match formula_value(e, sc) {
+                            V::U => same(actual, arg),
+                            V::F(n) if n.is_nan() => same(actual, arg),
+                            v => same(actual, &js::to_string(&v)),
+                        },
                         None => same(actual, arg),
                     };
                     if *neg {

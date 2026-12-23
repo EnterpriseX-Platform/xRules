@@ -165,7 +165,7 @@ export const CALC_FUNCS = {
 // names the function bar and spreadsheets use for the same functions
 Object.assign(CALC_FUNCS, { AVERAGE: CALC_FUNCS.AVG, MINIMUM: CALC_FUNCS.MIN, LOWEST: CALC_FUNCS.MIN, MAXIMUM: CALC_FUNCS.MAX, HIGHEST: CALC_FUNCS.MAX, ROUND_DOWN: CALC_FUNCS.ROUNDDOWN, ROUND_UP: CALC_FUNCS.ROUNDUP });
 
-export function calcExpr(e: string) { return String(e).replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1==').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<=[\w$)\]]\s*)\^/g, m => (m === '^' ? '**' : m)); }
+export function calcExpr(e: string) { return String(e).replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1==').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<=[\p{L}\p{M}\p{N}_$)\]]\s*)\^/gu, m => (m === '^' ? '**' : m)); }
 /** A formula error in words a business user reads; the parser's own text stays in `detail` for developers. */
 export function plainCalcError(e: any, expr: string, line: number): { error: string; line: number; detail: string } {
   const detail = String(e?.message || e).replace(/^.*?:\s*(?=\S+ is not defined)/, '');

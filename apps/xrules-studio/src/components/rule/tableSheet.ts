@@ -16,12 +16,12 @@ const cellIn = (v: any): any => (v instanceof Date ? dayText(v) : v && typeof v 
 /** What a column of a sheet holds, when every cell of it reads so: for a column that becomes new data. */
 export function kindIn(sheet: any[][], title: string): 'number' | 'date' | 'text' {
   const i = (sheet[0] || []).findIndex((v: any) => String(v ?? '').trim() === title); if (i < 0) return 'text';
-  const cells = sheetLines(sheet).map(v => String(cellIn(v[i]) ?? '').trim()).filter(x => x && !/^(-|any|else|null|empty|has a value)$/i.test(x));
+  const cells = sheetLines(sheet).map(v => String(cellIn(v[i]) ?? '').trim()).filter(x => x && !/^(-|any|else|_else_|null|(is |not )?empty|!null|not null|has a value)$/i.test(x));
   // "contains x" and "IN A, B" read in every kind of column: the values themselves have to fit
   const fits = (x: string, kind: Kind) => {
     const n: Names = { kind, has: () => false }, r = readCond(x, n); if (!('cell' in r) || /^(!?C (IN|TXT)|STARTS|WHERE)\b/.test(r.cell)) return false;
     const { operator: op, args } = parseCellExpression(r.cell); if (op === '!NULL') return false;
-    return !/^!?(=|IN)$/.test(op) || String(args[0] ?? '').split(op.endsWith('IN') ? ',' : '\n').every(a => !/^\s*("|GROUP:)/i.test(a) && 'arg' in readArg('=', a, n));
+    return !/^!?(=|IN)$/.test(op) || String(args[0] ?? '').split(op.endsWith('IN') ? ',' : '\n').every(a => !/^\s*("|GROUP:)/i.test(a) && !(kind === 'number' && /^\s*0\d/.test(a)) && 'arg' in readArg('=', a, n));
   };
   // 001 is a code, not the number 1
   const all = (kind: Kind) => cells.length > 0 && cells.every(x => !(kind === 'number' && /^0\d/.test(x)) && fits(x, kind));
@@ -47,7 +47,7 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r] as [number, Line]) : []); const used = new Set<string>();
   const known = cols.map((c, k): Names => { const n = o.names?.(colName(c)); return { ...n, kind: kindOf(c.type), codes: holdsCodes(rules.map(r => r.inputs?.[k]), Array.from(n?.exact?.values() || [])) }; });
   // stored as it is written where the server reads it so; a value that looks like a condition or a formula gets its "="
-  const plain = (text: string) => parseCellExpression(text).operator === '=' && !/[*/+×÷()^]|\s-\s|^[<>=!]|^(C (IN|TXT)|IN|BTW|STARTS|WITHIN|SINCE|WHERE|EQ ARR)\b/i.test(text);
+  const plain = (text: string) => parseCellExpression(text).operator === '=' && !/[*/+×÷()^]|\s-\s|^[<>=!]|^(C (IN|TXT)|STARTS|(IN|BTW|WITHIN|SINCE|WHERE|EQ ARR)\b)/i.test(text);
   const rows: Line[] = sheetLines(sheet).map((v, at) => {
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own
@@ -57,7 +57,7 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
     const cells = ic.map((i, k) => {
       if (i < 0) return prev.inputs?.[k] ?? '-'; const text = String(cellIn(v[i]) ?? '-').trim(), name = colName(cols[k]), n = known[k];
       const end = prev.more?.[closesAt(prev, cols[k], prev.inputs?.[k])]; if (end) more = more?.filter(m => m !== end);
-      const was = prev.inputs?.[k]; if (was !== undefined && text === String(was ?? '').trim()) return was;
+      const was = prev.inputs?.[k]; if (was !== undefined && text === asIs(was, n.kind).trim()) return was;
       const got = readCond(text, n); const problem = 'problem' in got ? got.problem : got.upTo && prev.match === 'any' ? 'A range of dates needs a line where every condition must hold' : '';
       if ('problem' in got || problem) { unread.push(`Line ${at + 1}, ${label(name)} "${text}": ${problem}`); return toPaths(text) || '-'; }
       if (got.upTo) { more = [...(more || []), { name, cell: got.upTo }]; return got.cell; }

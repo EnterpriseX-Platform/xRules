@@ -150,7 +150,7 @@ export function readCond(text: string, n: Names = {}): Cond | Problem {
   const no = t.match(/^not\s+(.+)$/i); const but = no && (n.exact?.has(no[1]) || !OWN_WORDS.test(t)) ? listed(no[1], n) : undefined; if (but !== undefined) return put('!=', valueArg(but, n));
   if (/^(else|_else_)$/i.test(t)) return { cell: '_else_' };
   if (/^((is )?empty|null)$/i.test(t)) return { cell: 'null' };
-  if (/^(has a value|not empty|!null)$/i.test(t)) return { cell: '!null' };
+  if (/^(has a value|not empty|not null|!null)$/i.test(t)) return { cell: '!null' };
   if (isUnfinished(t)) return bad('The value is missing');
   if (RAW.test(t)) return readRaw(t, n);
   // "18-25" in a column of numbers is a range; "25 - 18" is worked out, and in any other column it may be a code
