@@ -256,12 +256,13 @@ While a project moves from another system, its answers are compared with the old
 3. Under **Who may change rules all the same**, press **Add person** for everybody who has to go on, and write **Why**. They need the role of an editor in the project. At most 20 people can be named.
 4. Press **Freeze**.
 
-**Products** and **Project settings** then say from when to when the rules are frozen, why, who set it and who may change them. To change it, choose **Change the freeze** in the same menu. **End freeze** ends it at once, without asking again. **Change history** keeps every change of it.
+**Products** and **Project settings** then say from when to when the rules are frozen, why, who set it and who may change them. To change it, choose **Change the freeze** in the same menu. **End freeze** ends it at once, without asking again; before the first day the button reads **Cancel freeze**. **Change history** keeps every change of it.
 
 **What waits:**
 
 - Changes of rules, decision flows, products, shared rules, scorecards, reasons, lists, data fields that are there, settings, limits and models. Drafts wait too, because they are compared as well. This also holds for an import, for git and for the assistant.
-- Another data field for data that already has one, and the plain values of an environment. References to secrets can still be changed.
+- Another data field for data that already has one, and every list of data fields that is brought in at once: **Import Excel** on the page **Data**, and a sheet of test cases with columns that are no data field yet.
+- The plain values of an environment. References to secrets can still be changed.
 - Approvals that would put a change live. You can still ask, comment, sign off, send back and take a request back.
 - Putting a new release live, in every environment. You can make one, and plan its go-live for a day after the freeze.
 - A roll back of the whole project to a release that is newer than the one that runs and never ran there.
@@ -274,7 +275,7 @@ While a project moves from another system, its answers are compared with the old
 
 - Decisions on calls, monitoring, alerts, test cases, data sets, segments, simulations and [running beside the old system](#run-beside-the-old-system).
 - Rolling back one part or the whole project, the automatic roll back, stopping a challenger, and putting a model version live again that was live before.
-- New data fields, tags, notes and folders, and the flows that bring data in, send it out or answer an address. An import with nothing but such flows, APIs and test cases goes through.
+- New data fields one at a time, tags, notes and folders, and the flows that bring data in, send it out or answer an address. An import with nothing but such flows, APIs and test cases goes through.
 
 **Who may change rules all the same.** The people you named, and what they ask for can be approved. A person with a fix session, for the time of the session.
 
@@ -352,11 +353,11 @@ A project has up to 20 segments, each with up to 20 conditions. Whoever may chan
 How a condition is read:
 
 - Numbers are compared as numbers. A day is written as 2026-02-01. Capitals make no difference.
-- "from ... up to" holds from the first value on. The last one is not in it.
+- "from … up to" holds from the first value on. The last one is not in it.
 - A request without the field is in the segment only for "is not", "is none of" and "is blank".
 - A field is something that comes in with the request, not a result of the product. A name that is typed wrong is not refused: no request has that field.
 
-**In a simulation.** On the step **Measures**, open **More options** and choose the segments under **Break down by**: up to 4, and 8 together with the fields. The results have a table **Segments** with the rows, the approval rate and the average limit of each version, in the segment and not in it. A run keeps the conditions it was started with. A scheduled simulation takes those of the day it runs, and leaves out segments that were deleted.
+**In a simulation.** On the step **Measures**, open **More options** and choose the segments under **Break down by**: up to 4, and 8 together with the fields. The results have a table **Segments** with the rows, the approval rate and the average limit of each version, in the segment and not in it. A run keeps the conditions it was started with. A scheduled simulation takes the conditions of the day it runs, and leaves out segments that were deleted.
 
 **In a data set.** **Save as data set**, in [Work with recorded decisions](#work-with-recorded-decisions), has a **Segment** too. To take rows from a data set that is there, open it and choose **Take a sample** in the menu **…**. For a file, press **Take a sample** below it in a new simulation. Choose the segment or all rows, **Most rows** (5,000 unless you change it, 20,000 at most), and **Random** or **First**. The first 1,000,000 rows of the source are looked at, and the same random pick is taken again.
 
@@ -365,7 +366,7 @@ How a condition is read:
 - **Not counted yet**: no decision came in since then.
 - **Since ...**: the figures start at that hour, not at the start of the period.
 
-Older decisions are not counted again. Only when you change the score, the limit, the approved outcomes or the watched fields in the **Monitoring settings**, the last 30 days are counted anew, with the segments of now. Beside **Expected (test cases or backtest)** the columns of the time before stay empty.
+Older decisions are not counted again when a segment is added or changed. The last 30 days are counted anew, with the segments of now, when you change the score, the limit, the approved outcomes or the watched fields in the **Monitoring settings**, or when **Take from latest backtest** there gives new bands. Beside **Expected (test cases or backtest)** the columns of the time before stay empty.
 
 **Too few to show** stands where a segment reads personal data, fewer than 20 requests are in it or outside it, and you may not see the inputs of decisions. A sample is refused for the same reason. In the live decisions personal data is known by the name of the field only.
 

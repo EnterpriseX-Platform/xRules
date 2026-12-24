@@ -89,7 +89,7 @@ expected values and the version of the program.
   change history.
 - The parts always hold one mark for the names of each project that is read, so a new data field beside an edit is noticed. Before the word certain is used, the
   change history is asked whether anything was edited between reading the content and the result.
-- Parts hold ids and marks, no content, and leave the server only as the answer of `GET /platform/tests/:id/cause`.
+- Parts hold ids, names and marks, no content, and leave the server only as the answer of `GET /platform/tests/:id/cause`.
 
 ### Copies of decisions
 

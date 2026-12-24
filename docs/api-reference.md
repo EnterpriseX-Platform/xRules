@@ -327,8 +327,8 @@ From one day to another the rules of a project stay as they are.
 | `PUT /projects/:id/freeze` | Sets one, or changes the one there is: `{ "from": "2027-03-01", "to": "2027-03-15", "reason": "Compared with the old system", "exceptions": [{ "userId": "...", "why": "does the move" }] }`. Administrators of the project |
 | `DELETE /projects/:id/freeze` | Ends it. 404 when there is none. Administrators of the project |
 
-- Both days count, on the clock of the installation (`DISPLAY_TZ`), not in the time zone of the organization. At most 366 days and 20 `exceptions`, each a person with at least the role of an editor in the project.
-- A write that has to wait answers 409 `PROJECT_FROZEN`, with the days, the reason and who may change rules. The rights are checked first: who may not do it gets 403. Scripts, git and MCP get the same answer.
+- Both days count, on the clock of the installation (`DISPLAY_TZ`), not in the time zone of the organization. At most 366 days and 20 `exceptions`, each a person with at least the role of an editor in the project and a `why`.
+- A write that has to wait answers 409 `PROJECT_FROZEN`, with the days, the reason and who may change rules. The rights are checked first: who may not do it gets 403. Scripts, git and MCP get the same answer. An approval that has to wait answers 409 `APPROVAL_BLOCKED` with the same text, like every approval that is not possible yet.
 - `POST /platform/units/activate` is refused for now and for a frozen day, not for an `at` after the freeze. `/platform/units/rollback` always works. A roll back of the whole project is refused only when it goes to a release that is newer than the one that runs and never ran there.
 - A planned go-live that waits has `waitsUntil` in the overview of the units. The change history has `project.freeze`, `project.unfreeze`, `unit.activate.held` and `live_param.waits`.
 

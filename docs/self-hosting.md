@@ -268,7 +268,7 @@ is an error row when the engine runs the simulation, and a decision when the API
   callers get in an organization that works without approval.
 - Whether a release ran in an environment is read from the change history. Where old entries were removed, a release that ran long ago and is newer than the one
   that runs counts as new. Somebody named in the freeze, or with a fix session, can still go back to it.
-- A step that skipped a new version of a shared rule does not take it by itself when the freeze ends, only at the next approval of that rule.
+- A step that skipped a new version of a shared rule does not take it by itself when the freeze ends, only at the next approval of that rule, or when somebody sets the step to the latest version again.
 - An ended freeze leaves its entries in the change history and nothing else.
 
 **Segments.** Another copy of the server counts live decisions by the earlier conditions for up to 30 seconds after a change. Those figures are kept apart and do not
