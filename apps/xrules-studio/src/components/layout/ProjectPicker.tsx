@@ -36,9 +36,9 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
     </button>);
   const name = all ? 'All projects' : current?.name || 'No project';
   return (
-    <div className="relative w-[240px] min-w-0" ref={ref}>
+    <div className="relative max-w-[320px] min-w-0" ref={ref}>
       <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${name}`} onClick={() => setOpen(o => !o)}
-        className="w-full h-10 px-3 flex items-center gap-2.5 rounded-lg border border-[#525252] bg-[#262626] text-left text-white hover:bg-[#333333]">
+        className={`max-w-full h-10 px-3 flex items-center gap-2.5 rounded-lg text-left text-white hover:bg-[#333333] ${open ? 'bg-[#333333]' : ''}`}>
         <FolderKanban aria-hidden strokeWidth={1.6} className="hidden sm:block h-[18px] w-[18px] shrink-0 text-[#c6c6c6]" /><span className="min-w-0 flex-1"><span className="block text-[11px] leading-[14px] text-[#c6c6c6]">Project</span><span className="block truncate text-[13px] leading-[18px] font-semibold">{name}</span></span><ChevronDown aria-hidden className={`h-4 w-4 shrink-0 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (

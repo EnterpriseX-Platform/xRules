@@ -54,20 +54,20 @@ export function Topbar() {
     <header className="relative z-[45] h-14 shrink-0 bg-[#161616] text-white flex items-center">
       {/* the app switcher and the logo stand over the side menu, as wide as the open menu is */}
       {hasMenu && <button type="button" aria-label="Menu" className="sm:hidden h-14 w-12 shrink-0 flex items-center justify-center hover:bg-[#262626]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}><MenuIcon aria-hidden className="h-5 w-5" /></button>}
-      <div className={`h-full shrink-0 flex items-center sm:border-r border-[#393939] ${hasMenu && folded ? '' : 'sm:w-[252px]'}`}>
+      <div className={`h-full shrink-0 flex items-center ${hasMenu && folded ? '' : 'sm:w-[252px]'}`}>
         {!pathname.startsWith('/admin') && <AppSwitcher />}
         <Link href="/" aria-label="All apps" title="All apps" className="h-full flex items-center gap-2.5 px-1 sm:pr-4 text-white hover:text-white hover:no-underline">
           <Logo className="shrink-0 h-[30px] w-[30px]" />
           <span className="hidden sm:inline text-[16px] font-semibold">xRules</span>
         </Link>
       </div>
-      <nav className="h-full flex-1 flex items-center gap-2 pl-3 sm:pl-4 min-w-0" aria-label="Location">
+      <nav className="h-full flex-1 flex items-center gap-2 pl-1 sm:pl-3 min-w-0" aria-label="Location">
         {pathname.startsWith('/admin') ? <Fact label="Console" value="Platform" />
           : byProject && <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />}
         {envName && <Fact label="Environment" value={envName} warn={envProd} title={envProd ? 'Production: read-only except live settings and rollback' : undefined} />}
       </nav>
 
-      <button type="button" onClick={openSearch} className="hidden min-[900px]:flex h-10 w-[min(380px,30vw)] shrink-0 ml-4 px-3 items-center gap-2.5 rounded-lg border border-[#525252] bg-[#262626] text-left text-[13px] text-[#c6c6c6] hover:bg-[#333333]">
+      <button type="button" onClick={openSearch} className="hidden min-[900px]:flex h-10 w-[min(380px,30vw)] shrink-0 ml-4 px-3 items-center gap-2.5 rounded-lg bg-[#2a2a2a] text-left text-[13px] text-[#c6c6c6] hover:bg-[#333333]">
         <Search aria-hidden className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">Search rules, flows, APIs</span><kbd className="font-sans text-[12px]">⌘K</kbd></button>
       <div className="h-full shrink-0 flex items-center gap-1 pl-3">
         <button type="button" className={`${ICON} min-[900px]:hidden`} aria-label="Search" title="Search (⌘K)" onClick={openSearch}><Search aria-hidden className="h-5 w-5" strokeWidth={1.6} /></button>
@@ -104,10 +104,10 @@ export function Topbar() {
 const ICON = 'relative h-10 w-10 shrink-0 flex items-center justify-center rounded-lg text-white hover:bg-[#333333]';
 const openSearch = () => window.dispatchEvent(new CustomEvent('xrules:open-palette'));
 
-/** A name over its value, in the frame of the project menu. */
+/** A name over its value, like the project menu but nothing to press. */
 function Fact({ label, value, warn, title }: { label: string; value: string; warn?: boolean; title?: string }) {
   return (
-    <span title={title || value} className={`h-10 px-3 flex-col justify-center rounded-lg border min-w-0 whitespace-nowrap ${warn ? 'flex border-[#ff8389] text-[#ffb3b8]' : `${label === 'Environment' ? 'hidden lg:flex' : 'flex'} border-[#525252] bg-[#262626]`}`}>
+    <span title={title || value} className={`h-10 px-3 flex-col justify-center min-w-0 whitespace-nowrap ${warn ? 'flex text-[#ffb3b8]' : label === 'Environment' ? 'hidden lg:flex' : 'flex'}`}>
       <span className="text-[11px] leading-[14px] text-[#c6c6c6]">{label}</span><span className="text-[13px] leading-[18px] font-semibold truncate max-w-[220px]">{value}</span></span>
   );
 }
