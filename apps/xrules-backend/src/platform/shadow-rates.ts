@@ -24,5 +24,5 @@ export function ruleRates(rows: RuleCount[], known: Map<string, { name: string; 
 export async function ratesOf(fields: FieldCount[], rules: RuleCount[]): Promise<{ byField: FieldCount[]; byRule: RuleRate[] }> {
   const ids = [...new Set(rules.map(r => r.rule).filter((x): x is string => !!x && x !== UNKNOWN && x !== LIMITS))]; const which = { where: { id: { in: ids } }, select: { id: true, name: true } };
   const [rs, fs] = ids.length ? await Promise.all([prisma.rule.findMany(which), prisma.flow.findMany(which)]) : [[], []];
-  return { byField: fieldRates(fields), byRule: ruleRates(rules, new Map([...rs.map(x => [x.id, { name: x.name, kind: 'rule' as const }] as const), ...fs.map(x => [x.id, { name: x.name, kind: 'flow' as const }] as const)])) };
+  return { byField: fieldRates(fields), byRule: ruleRates(rules, new Map<string, { name: string; kind: 'rule' | 'flow' }>([...rs.map(x => [x.id, { name: x.name, kind: 'rule' as const }] as const), ...fs.map(x => [x.id, { name: x.name, kind: 'flow' as const }] as const)])) };
 }
