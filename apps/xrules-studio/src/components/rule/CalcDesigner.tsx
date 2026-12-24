@@ -294,10 +294,12 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     const plain = !l.table && !lookup; const shown = worth(l, i);
     return (
       <div data-calc-line={i} data-row={n} role="group" aria-label={`Line ${n}`} className="group border-b border-[#e0e0e0] last:border-b-0 outline-none">
-        <div className="flex items-center gap-1 min-h-12 pl-3 pr-1">
+        <div className="flex flex-wrap items-center gap-x-1 min-h-12 pl-3 pr-1">
           <span className="min-w-6 shrink-0 text-right pr-1 text-[13px] text-[#6f6f6f] tabular-nums">{n}</span>
           <ResultName index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} onFocus={() => setFocus(i)} />
           <span aria-hidden className="shrink-0 px-1 text-[16px] text-[#525252]">=</span>
+          {/* where the formula has no room beside its name it goes under it, with what stands after it */}
+          <div className="flex items-center gap-1 flex-1 min-w-[min(100%,420px)]">
           {plain ? <div className="relative flex-1 min-w-0">
             <GrowBox ref={el => { refs.current[i] = el; }} aria-label={`Formula ${n}`} title={draft?.i === i ? undefined : toLabels(l.expr, terms) || undefined}
               onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
@@ -327,6 +329,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
               { label: 'Add to the data list', onClick: () => { void addWord(i); }, hidden: !notWord },
               { label: 'Remove line', onClick: () => removeLine(i), danger: true, disabled: lines.length === 1 },
             ]} />}
+          </div>
         </div>
         {(error || noteOpen) && <div role="status" className="flex flex-wrap items-center gap-x-3 pl-10 pr-3 pb-2 text-[13px] leading-5">
           {error ? <span className="text-[#da1e28] break-words min-w-0">{error}</span> : <span className="text-[#525252]">{note}</span>}
