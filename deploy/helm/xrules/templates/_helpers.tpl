@@ -102,7 +102,7 @@ The settings of the backend, for the step that makes the tables and for the API 
 {{- range list "DATABASE_URL" "JWT_SECRET" "CONNECTION_ENC_KEY" }}
 {{ include "xrules.fromSecret" (dict "root" $ "name" .) }}
 {{- end }}
-{{- range list "JWT_REFRESH_SECRET" "ADMIN_PASSWORD" "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "LLM_API_KEY" "SSO_CLIENT_SECRET" }}
+{{- range list "JWT_REFRESH_SECRET" "XRULES_SIGNING_KEY" "ADMIN_PASSWORD" "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "LLM_API_KEY" "SSO_CLIENT_SECRET" }}
 {{ include "xrules.fromSecret" (dict "root" $ "name" . "optional" true) }}
 {{- end }}
 {{- with .Values.backend.extraEnv }}

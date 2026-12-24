@@ -73,11 +73,11 @@ get_code() {
     bold "==> Bringing the code in $dir up to date"
     [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || err "Files in $dir were changed by hand. Keep them elsewhere first; nothing was changed."
     [ -n "$(git -C "$dir" branch -r --contains HEAD 2>/dev/null)" ] || err "$dir holds commits of its own. Bring it up to date by hand and run ./install.sh there; nothing was changed."
-    git -C "$dir" fetch --depth=1 origin "$BRANCH"
+    git -C "$dir" fetch --depth=1 origin "$BRANCH" </dev/null
     git -C "$dir" reset --quiet --hard FETCH_HEAD
   else
     bold "==> Getting the code into $dir"
-    git clone --depth=1 --branch "$BRANCH" "$REPO_URL" "$dir"
+    git clone --depth=1 --branch "$BRANCH" "$REPO_URL" "$dir" </dev/null
   fi
   cd "$dir"
 }

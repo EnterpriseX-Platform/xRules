@@ -24,6 +24,8 @@ jwt:
   refreshSecret: ""
 encryption:
   connectionKey: ""          # encrypts the passwords of connections; with another value the stored ones cannot be read
+# Signs releases. Installations that take releases from each other have the same one; empty = made from jwt.secret.
+signingKey: ""
 # true: the backend does not start with a published or missing secret; false: it starts with a warning
 strictSecrets: false
 

@@ -26,6 +26,7 @@ x-backend-environment: &backend-environment
   JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
   CONNECTION_ENC_KEY: ${CONNECTION_ENC_KEY:?run ./install.sh or set it in .env to the output of "openssl rand -hex 32"}
   XRULES_STRICT_SECRETS: ${XRULES_STRICT_SECRETS:-}
+  XRULES_SIGNING_KEY: ${XRULES_SIGNING_KEY:-}
   ADMIN_EMAIL: ${ADMIN_EMAIL:-}
   ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
   PORT: "4000"
