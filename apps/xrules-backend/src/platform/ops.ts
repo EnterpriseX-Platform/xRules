@@ -16,7 +16,7 @@ import { currentEnvironment } from '../modules/index.js';
 import { localStamp } from '../utils/stamp';
 import { noteOf, said } from './move-notes.js';
 import { servingEnvironment } from './serving-env.js';
-import { dueInOrder, writeValue } from './due-changes.js';
+import { carryOutDue, dueInOrder } from './due-changes.js';
 import { parseWhen } from '../utils/when.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
@@ -808,12 +808,10 @@ export async function applyDueChanges(onlyId?: string) {
   let n = 0;
   for (const r of dueInOrder(due)) {
     try {
-      const s: any = r.snapshot || {}; const changes: any[] = [], skipped: any[] = [];
-      for (const c of s.changes || []) ((await writeValue(c)) ? changes : skipped).push(c);
-      const left = skipped.length ? { skipped } : {};                            // a setting that is gone: what was not changed is said
-      await prisma.reviewRequest.update({ where: { id: r.id }, data: { snapshot: { ...s, applied: true, appliedAt: new Date().toISOString(), ...left } } });
-      await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.apply', { request: r.id, changes, ...left, approvedBy: r.reviewedBy, requestedBy: r.submittedBy });
-      const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();
+      const made = await carryOutDue(r.id);
+      const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();   // also when another copy of the server made it
+      if (!made) continue;
+      await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.apply', { request: r.id, changes: made.changes, ...(made.skipped.length && { skipped: made.skipped }), approvedBy: r.reviewedBy, requestedBy: r.submittedBy });
       n++;
     } catch (e: any) {
       if (onlyId) throw e;

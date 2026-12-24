@@ -39,3 +39,9 @@ test('a change is not made before its date, nor twice', async () => {
   due('r1', 's1', 20, new Date(Date.now() + 60_000).toISOString()); assert.equal(await ops.applyDueChanges(), 0); assert.equal(values().Gold, 1);
   get('reviewRequest', 'r1').snapshot.effectiveAt = '2020-01-01'; assert.equal(await ops.applyDueChanges(), 1); get('productSetting', 's1').values = { Gold: 3 }; assert.equal(await ops.applyDueChanges(), 0); assert.equal(values().Gold, 3);
 });
+test('a copy of the server that is slower with the same list writes no older value over a newer one', async () => {
+  const real = any.reviewRequest.findMany; const slower = async (meanwhile: () => Promise<any>) => { let first = true; any.reviewRequest.findMany = async (a: any) => { const list = await real(a); if (first) { first = false; await meanwhile(); } return list; }; try { return await ops.applyDueChanges(); } finally { any.reviewRequest.findMany = real; } };
+  due('r1', 's1', 20, '2020-01-01'); assert.equal(await slower(async () => { await ops.applyDueChanges(); due('r2', 's1', 30, '2020-01-02'); await ops.applyDueChanges(); }), 0);
+  assert.equal(values().Gold, 30); assert.deepEqual(db('auditLog').filter(a => a.action === 'live_param.apply').map(a => a.details.request), ['r1', 'r2']);
+  due('r3', 's2', 5, '2020-01-01'); assert.equal(await slower(async () => { get('reviewRequest', 'r3').status = 'PENDING'; }), 0, 'its approval was taken back meanwhile'); assert.equal(values('s2').Gold, 1); assert.equal(applied('r3'), false);
+});
