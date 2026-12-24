@@ -22,7 +22,7 @@ export function parseDateTime(text: string, now = new Date()): string | null {
   return toLocal(d);
 }
 
-export function DateTimeField({ id, value, onChange, placeholder = 'On approval', className = '' }: { id?: string; value: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
+export function DateTimeField({ id, value, onChange, placeholder = 'On approval', className = '', onBad }: { id?: string; value: string; onChange: (v: string) => void; /** told on every key whether the text is no date, so that a form does not save the one before it */ onBad?: (bad: boolean) => void; placeholder?: string; className?: string }) {
   const [text, setText] = useState(showDateTime(value));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(showDateTime(value)); }, [value]);
@@ -30,7 +30,7 @@ export function DateTimeField({ id, value, onChange, placeholder = 'On approval'
   return (
     <div>
       <input id={id} type="text" inputMode="text" value={text} placeholder={placeholder} aria-invalid={bad || undefined}
-        onChange={e => { setText(e.target.value); setBad(false); }} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }}
+        onChange={e => { setText(e.target.value); setBad(false); onBad?.(parseDateTime(e.target.value) === null); }} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }}
         className={`w-full h-10 px-3 bg-[#f4f4f4] border-b ${bad ? 'border-[#da1e28]' : 'border-[#8d8d8d]'} text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] ${className}`} />
       {bad && <div className="mt-1 text-[12px] text-[#da1e28]">Not a date and time: use 2026-12-02 09:00</div>}
     </div>

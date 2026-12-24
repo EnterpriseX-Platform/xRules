@@ -26,6 +26,9 @@ test('a limit is tried, saved as it was typed, sent with a reason, and ended aft
   await act(async () => { root.render(<QueryClientProvider client={qc}><Limits projectId="p1" /></QueryClientProvider>); });
   await press('Highest line'); await press('Try on live decisions'); await until(() => /3 of the last 40 live decisions broke it/.test(document.body.textContent!), 'what it would have done'); assert.match(document.body.textContent!, /It always holds/);
   assert.deepEqual(sent.splice(0), [['post', '/limits/try', { when: live.when, effect: 'record', reasonCode: null, projectId: 'p1', topicId: null }]]);
+  // a start that is no date is not saved as the one before it
+  const start = document.getElementById('lim-start') as HTMLInputElement, first = start.value; const type = (value: string) => act(async () => { Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!.call(start, value); start.dispatchEvent(new w.Event('input', { bubbles: true })); });
+  await type('next week'); assert.equal(button('Save').disabled, true); await type(first); assert.equal(button('Save').disabled, false);
   await press('Save'); await until(() => sent.length > 0, 'saved'); assert.deepEqual(sent.splice(0), [['patch', '/limits/l1', { when: live.when, effect: 'record', reasonCode: null, name: 'Highest line', startsAt: live.startsAt }]]);
   await press('More for Highest line'); await press('Send for approval'); await press('Send for approval'); await until(() => sent.length > 0, 'sent'); assert.deepEqual(sent.splice(0), [['post', '/limits/l1/submit', {}]]);
   await press('More for Highest line'); await press('End'); assert.deepEqual(sent, []); await press('End'); await until(() => sent.length > 0, 'ended'); assert.deepEqual(sent.splice(0), [['del', '/limits/l1', undefined]]);

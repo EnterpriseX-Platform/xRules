@@ -258,7 +258,7 @@ export const apiKeysApi = {
   // seen from a project: only the keys that may call that project ("_" pages are tenant-level)
   list: (workspaceSlug: string, projectId?: string) => api.get<any[]>(`/api-keys?workspace=${workspaceSlug}${projectId && !projectId.startsWith('_') ? `&project_id=${projectId}` : ''}`),
   create: (body: any) => api.post<any>('/api-keys', body),
-  rotate: (id: string, body: { overlapDays?: number; expiresInDays: number | null }) => api.post<any>(`/api-keys/${id}/rotate`, body),
+  rotate: (id: string, body: { overlapDays?: number | string; expiresInDays: number | string | null }) => api.post<any>(`/api-keys/${id}/rotate`, body),
   remove: (id: string) => api.del<void>(`/api-keys/${id}`),
 };
 

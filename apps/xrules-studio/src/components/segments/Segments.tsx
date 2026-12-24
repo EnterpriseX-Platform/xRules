@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { appLocale } from '@/lib/locale';
 import { toastChanged } from '@/lib/listRemove';
 import { useCan } from '@/lib/perms';
-import { conditionWords, draftOf, OPS, rulesOf, sampleSaid, takes, useSegments, type Draft, type Segment } from '@/lib/segments';
+import { conditionWords, draftOf, OPS, rulesOf, sampleSaid, takes, useSegments, withOp, type Draft, type Segment } from '@/lib/segments';
 import { useTerms } from '@/lib/terms';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Btn, fmtTime, Input, Modal, Notice, Panel, Table, Td, TextArea } from '@/components/pipeline/ui';
@@ -57,7 +57,7 @@ function SegmentForm({ projectId, segment, onClose, onSaved }: { projectId: stri
         <fieldset key={i} className="m-0 p-0 border-0"><legend className="sr-only">Condition {i + 1}</legend>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px_minmax(0,1fr)_auto] items-end">
             <div><label htmlFor={`sg-field-${i}`} className={lbl}>Field</label><ValueCombo id={`sg-field-${i}`} block className="input w-full" placeholder="Choose a field" value={names.get(d.field) ?? d.field} values={Array.from(names.values())} onChange={v => set(i, { field: pathOf(v) })} /></div>
-            <div><label htmlFor={`sg-op-${i}`} className={lbl}>Condition</label><Dropdown id={`sg-op-${i}`} value={d.op} options={OPS} onChange={op => set(i, { op })} /></div>
+            <div><label htmlFor={`sg-op-${i}`} className={lbl}>Condition</label><Dropdown id={`sg-op-${i}`} value={d.op} options={OPS} onChange={op => set(i, withOp(d, op))} /></div>
             {kind === 'none' ? <span /> : kind === 'two' ? <div className="grid grid-cols-2 gap-2">{box('a', 'From')}{box('b', 'Up to')}</div> : kind === 'list' ? <TextArea id={`sg-a-${i}`} label="Values, one on each line" mono={false} rows={3} value={d.a} onChange={(a: string) => set(i, { a })} /> : box('a', 'Value')}
             <Btn kind="ghost" type="button" disabled={drafts.length < 2} onClick={() => setDrafts(ds => ds.filter((_, k) => k !== i))}>Remove</Btn>
           </div></fieldset>); })}

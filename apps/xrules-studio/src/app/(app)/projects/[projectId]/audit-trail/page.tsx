@@ -70,7 +70,7 @@ export default function AuditTrailPage() {
             <Fragment key={i}><dt className="text-[#525252] break-words">{f.label}</dt><dd className={`m-0 break-words whitespace-pre-line ${f.id ? 'font-mono text-[12px] text-[#525252]' : ''}`}>{ISO.test(f.value) ? fmtTime(f.value) : f.value}</dd></Fragment>))}</dl>
         </>}
       </div>}>
-      <GroupedList listKey="audit" groupDefault="none" server={{ total: pg?.total ?? 0, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
+      <GroupedList key={item} listKey="audit" groupDefault="none" server={{ total: pg?.total ?? 0, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
         rows={items.map(a => ({ ...a, name: said(a), owner: a.by, updatedAt: a.at, status: null }))}
         emptyText={isError ? 'The change history could not be read' : 'No changes yet'}
         onRowClick={(a: any) => setSel(a)} activeId={sel?.id}

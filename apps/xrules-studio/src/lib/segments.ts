@@ -30,6 +30,8 @@ export const draftOf = (r?: SegRule): Draft => {
   const v = r?.value, text = (x: any) => (x === undefined || x === null ? '' : String(x));
   return { field: r?.field ?? '', op: r?.op ?? 'eq', a: takes(r?.op ?? 'eq') === 'list' ? (v || []).map(text).join('\n') : text(Array.isArray(v) ? v[0] : v), b: Array.isArray(v) && r?.op === 'between' ? text(v[1]) : '' };
 };
+/** The draft with another condition. One value has one line: of a list that becomes one the first stays, where it can be seen. */
+export const withOp = (d: Draft, op: string): Draft => ({ ...d, op, a: ['one', 'two'].includes(takes(op)) ? d.a.split('\n').find(x => x.trim()) ?? '' : d.a });
 /** What the drafts say, or null while something is missing. A value nobody touched keeps its kind (yes or no, a number). */
 export function rulesOf(drafts: Draft[], was: SegRule[] = []): SegRule[] | null {
   const kept = (d: Draft) => was.find(r => { const x = draftOf(r); return x.field === d.field && x.op === d.op && x.a === d.a && x.b === d.b; });
