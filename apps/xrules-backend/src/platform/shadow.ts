@@ -212,7 +212,8 @@ const SIDE = Prisma.sql`CASE WHEN jsonb_typeof(d->'theirs') = 'number' AND jsonb
 export async function overview(topicId: string, q: { days?: any }, user: AuthUser) {
   const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const run = await prisma.shadowRun.findUnique({ where: { topicId: t.id } });
   if (!run) return { run: null, totals: totalsOf([]), days: [], patterns: [], fields: [], byField: [], byRule: [], counted: 0, moved: 0 };
-  const from = since(q.days); const tz = process.env.TZ || 'Asia/Bangkok';
+  // the days are those of the organization, as the day a request is answered on (dayOf)
+  const from = since(q.days); const tz = (await zoneOf(t.projectId)) || process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const window = { topicId: t.id, at: { gte: from } };
   const [days, patterns, fields, byField, byRule, counted, moved] = await Promise.all([
     prisma.$queryRaw<DayRow[]>`SELECT to_char(at AT TIME ZONE 'UTC' AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day, count(*)::int AS total, (count(*) FILTER (WHERE same))::int AS same, (count(*) FILTER (WHERE NOT same AND verdict IN ('ours', 'agreed')))::int AS settled, (count(*) FILTER (WHERE NOT same AND verdict = 'theirs'))::int AS tofix, (count(*) FILTER (WHERE error IS NOT NULL))::int AS failed FROM shadow_answers WHERE "topicId" = ${t.id} AND at >= ${from} GROUP BY 1 ORDER BY 1`,
@@ -220,8 +221,8 @@ export async function overview(topicId: string, q: { days?: any }, user: AuthUse
     prisma.$queryRaw<{ field: string; n: number }[]>`SELECT d->>'field' AS field, count(*)::int AS n FROM shadow_answers, jsonb_array_elements(diffs) d WHERE "topicId" = ${t.id} AND at >= ${from} AND NOT same GROUP BY 1 ORDER BY n DESC LIMIT 100`,
     prisma.$queryRaw<FieldCount[]>`SELECT f.field, count(*)::int AS total, (count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.diffs) d WHERE d->>'field' = f.field)))::int AS same FROM shadow_answers a, unnest(a.fields) AS f(field) WHERE a."topicId" = ${t.id} AND a.at >= ${from} AND a.error IS NULL GROUP BY 1`,
     prisma.$queryRaw<RuleCount[]>`SELECT r.rule, count(*)::int AS total, (count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.diffs) d WHERE d->>'field' = r.field)))::int AS same FROM shadow_answers a, jsonb_each_text(a.rules) AS r(field, rule) WHERE a."topicId" = ${t.id} AND a.at >= ${from} AND a.error IS NULL GROUP BY 1`,
-    // requests from before it was kept which answers were compared are in the totals only
-    prisma.shadowAnswer.count({ where: { ...window, error: null, answeredBy: { not: null } } }), prisma.shadowAnswer.count({ where: { ...window, moved: true } }),
+    // the requests byField and byRule are made from: those from before it was kept which answers were compared are in the totals only
+    prisma.shadowAnswer.count({ where: { ...window, error: null, fields: { isEmpty: false } } }), prisma.shadowAnswer.count({ where: { ...window, moved: true } }),
   ]);
   return { run, totals: totalsOf(days), days, patterns, fields, ...(await ratesOf(byField, byRule)), counted, moved };
 }
