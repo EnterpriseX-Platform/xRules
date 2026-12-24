@@ -318,7 +318,9 @@ const ERR = { type: 'object', required: ['error'], properties: { error: { type: 
   details: { type: 'array', description: 'What was wrong: the fields of the request, or the steps of the decision', items: { type: 'object', properties: { field: { type: 'string', examples: ['Application.AgeInYear'] }, step: { type: 'string', description: 'STEP_FAILED, NOT_PUBLISHED: the step of the decision', examples: ['Affordability'] }, message: { type: 'string', examples: ['must be number'] } } } } } } } };
 const DECISION_READ = { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['SUCCESS', 'FAILED', 'PENDING', 'RUNNING'] }, output: {}, error: { type: 'string' }, durationMs: { type: 'integer' }, requestId: { type: 'string' }, createTime: { type: 'string', format: 'date-time' } } };
 /** Fail closed: what a caller gets instead of a decision. */
-export const NO_DECISION = 'No decision. STEP_FAILED: a step could not be worked out (details names it); NOT_PUBLISHED: the product has rules nobody published yet; NO_DECISION_DATE: the field the decision date is read from is missing or no date; NOT_IN_FORCE: a rule that was called has not started or has ended; FLOW_ERROR: another part of the API failed. Not kept for Idempotency-Key: the same key may be sent again';
+export const NO_DECISION = 'No decision. STEP_FAILED: a step could not be worked out (details names it); NOT_PUBLISHED: the product has rules nobody published yet; FLOW_ERROR: another part of the API failed. Not kept for Idempotency-Key: the same key may be sent again';
+export const NO_DAY = 'No decision. NO_DECISION_DATE: the field the decision date is read from is missing or no date';
+export const OUT_OF_DAYS = 'No decision. NOT_IN_FORCE: a rule that was called has not started or has ended';
 const errResp = (d: string) => ({ description: d, content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } });
 
 /** OpenAPI 3.1 for one API, or for every published API of a tenant and version (specIds undefined). */
@@ -348,7 +350,7 @@ export async function openapi31(opts: { tenant: string; version: number; specIds
         ...(o.method !== 'GET' ? { requestBody: { required: true, ...(takesBoth(o.requestSchema) && { description: BOTH_SAID }), content: { 'application/json': { schema: req, ...(ex.request !== undefined ? { examples: { default: { value: ex.request } } } : {}) } } } } : {}),
         responses: {
           200: { description: 'The decision', content: { 'application/json': { schema: o.responseSchema ? to31(o.responseSchema) : { type: 'object' }, ...(ex.response !== undefined ? { examples: { default: { value: ex.response } } } : {}) } } },
-          400: errResp('The request does not match the schema; details lists each field'), 401: errResp('Missing or invalid API key'), 404: errResp('Not found (or not this key’s tenant)'),
+          400: errResp('The request does not match the schema; details lists each field'), 401: errResp('Missing or invalid API key'), 404: errResp('Not found (or not this key’s tenant)'), 409: errResp(OUT_OF_DAYS), 422: errResp(NO_DAY),
           429: errResp(`Too many requests${o.rateLimitPerMin ? ` (${o.rateLimitPerMin} a minute)` : ''}`), 500: errResp(NO_DECISION), ...errs,
         },
         ...(o.rateLimitPerMin ? { 'x-rate-limit-per-minute': o.rateLimitPerMin } : {}),

@@ -7,7 +7,7 @@ import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { canOpen, deeper, resolveRef, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { isFresh, memoryOf } from './fresh.js';
-import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
+import { callerLineage, callerText, inMode, isServing, NotPublishedError, OWN_STATUS, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { countedCalls, counting, noCalls, productOfFlow, type OutsideCalls } from './outside-calls.js';
@@ -46,14 +46,14 @@ export const callsFrom = (run: Run & { projectId: string }, trace: TraceStep[]) 
   callFlow: async (slug: string, sub: any) => {
     const r = await runArtifact(run.projectId, slug, sub, { subflow: isServing(), userId: run.userId, depth: deeper(run).depth });
     trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
-    if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
+    if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, OWN_STATUS[r.failure.code] ?? 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
     return r.output;
   },
 });
 
 export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string;
   /** a served decision that was refused: the code (STEP_FAILED, NOT_PUBLISHED) and the steps that are the reason */
-  failure?: { code: string; details?: FailedStep[]; /** 400: the caller sent something that cannot be worked with */ status?: number };
+  failure?: { code: string; details?: FailedStep[]; /** what a published API answers with; 500 without one */ status?: number };
   /** the error in words a caller may read (hosts, keys and users stay in error and the trace) */
   callerText?: string;
   /** the priced calls to other systems that were made and left out, sub-flows included; not there when nothing has a price */
@@ -81,7 +81,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     output = await (recordId ? underRecord(o.record!.targetType === 'test' ? null : recordId, work) : work());   // a try is no decision of a caller
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
-    if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }), ...(e.code === 'EMPTY_KEY' && e.statusCode < 500 && { status: e.statusCode }) };
+    if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }), ...(e.code === 'EMPTY_KEY' && e.statusCode < 500 ? { status: e.statusCode } : OWN_STATUS[e.code] && { status: OWN_STATUS[e.code] }) };
   }
   const ms = Date.now() - t0; const calls = await countedCalls(sums, art.projectId);
   let executionId: string | undefined;

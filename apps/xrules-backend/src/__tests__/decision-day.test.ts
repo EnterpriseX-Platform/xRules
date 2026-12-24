@@ -3,6 +3,7 @@
 // the time zone of the organization. A caller gets the approved settings, also of a rule that is called alone. The engine: src/sim/topic.rs.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
 import { chosenDay, cleanZone, dayIn, decisionDay, forgetZones, NoDecisionDateError, onFlowDay, startOf, zoneOf } from '../platform/decision-day.js';
@@ -11,7 +12,9 @@ import { compileTopic, runTopic, topicSettings } from '../platform/topic-run.js'
 import { executeRule } from '../services/execute.service.js';
 import { buildPlan } from '../platform/sim-plan.js';
 import { inMode } from '../platform/served.js';
-import { runArtifact } from '../platform/runner.js';
+import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
+import gateway, { invalidateRoutes } from '../routes/gateway.routes.js';
+import { forgetApiKeys } from '../services/apikeys.service.js';
 import { productIn } from '../platform/decision-record.js';
 import * as topics from '../platform/topics.js';
 
@@ -104,6 +107,27 @@ test('a flow whose product has no day to decide for says so, and which product i
   db('flow').push({ id: `f-${id}`, projectId: 'p1', topicId: null, name: 'Api', slug: `f-${id}`, alias: null, kind: 'DECISION', status: 'DRAFT', version: 1, graph, ...at() });
   const r = await runArtifact('p1', `f-${id}`, { a: 1 }, { draft: true }); assert.equal(r.failure?.code, 'NO_DECISION_DATE'); assert.match(r.callerText || '', /"application\.date" is missing/); assert.equal(productIn(r.trace).topicId, id);
   const good = await runArtifact('p1', `f-${id}`, on('2025-01-11'), { draft: true }); assert.equal(good.error, undefined); assert.equal(productIn(good.trace).topicId, id);
+});
+
+test('a published API answers a refusal of these with its own status, also from a flow that the flow calls', async () => {
+  product(FIELD); invalidateArtifacts(); invalidateRoutes(); forgetApiKeys(); const out = { id: 'out', type: 'output' }, KEY = 'xr_live_day';
+  const publish = (fid: string, step: any) => {
+    const graph = { nodes: [{ id: 'in', type: 'input' }, step, out], edges: [{ source: 'in', target: step.id }, { source: step.id, target: 'out' }] };
+    db('flow').push({ id: fid, projectId: 'p1', topicId: null, name: fid, slug: fid, alias: null, kind: 'API', status: 'PUBLISHED', version: 1, graph, tags: [], locked: false, challenger: null, ...at() }); db('flowVersion').push({ id: `v-${fid}`, flowId: fid, version: 1, status: 'PUBLISHED', graph, ...at() });
+    db('apiOperation').push({ id: `o-${fid}`, specId: 'days', flowId: fid, method: 'POST', path: `/${fid}` });
+  };
+  const old = { ...days, validTo: '2020-12-31' }; db('rule').push({ id: 'old', slug: 'old', alias: null, projectId: 'p1', topicId: null, name: 'Old', type: 'FORMULA', status: 'PUBLISHED', version: 1, tags: [], definition: old, ruleVariables: null, inputSchema: null, outputSchema: null, ...at() });
+  db('ruleVersion').push({ id: 'v-old', ruleId: 'old', version: 1, status: 'PUBLISHED', definition: old, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() });
+  db('apiSpec').push({ id: 'days', projectId: 'p1', workspaceId: 'ws1', basePath: 'days', version: 1, status: 'PUBLISHED' });
+  db('apiKey').push({ id: 'k', keyHash: createHash('sha256').update(KEY).digest('hex'), prefix: 'k', workspaceId: 'ws1', scopes: ['execute'], specIds: ['days'], operationIds: [], projectIds: [], rateLimitPerMin: 1000, active: true });
+  publish('noday', { id: 'd', type: 'topicCall', data: { topicId: id, cacheMs: 0 } }); publish('ended', { id: 'r', type: 'ruleCall', data: { ruleSlug: 'old' } }); publish('gone', { id: 'r', type: 'ruleCall', data: { ruleSlug: 'nobody' } }); publish('around', { id: 's', type: 'callDecisionFlow', data: { flow: 'ended' } });
+  const post = (path: string) => new Promise<any[]>((resolve, reject) => {
+    const req: any = { method: 'POST', url: `/demo/days/v1/${path}`, get path() { return this.url; }, headers: { 'x-api-key': KEY }, body: { a: 1 }, query: {}, ip: '::1', protocol: 'http', get: () => 'x' };
+    const res: any = { statusCode: 200, setHeader() {}, getHeader() {}, status(s: number) { this.statusCode = s; return this; }, json(b: any) { resolve([this.statusCode, b?.error?.code]); return this; } };
+    (gateway as any).handle(req, res, (e?: any) => (e ? reject(e) : resolve([404])));
+  });
+  assert.deepEqual(await post('noday'), [422, 'NO_DECISION_DATE']); assert.deepEqual(await post('ended'), [409, 'NOT_IN_FORCE']); assert.deepEqual(await post('around'), [409, 'NOT_IN_FORCE']);
+  assert.deepEqual(await post('gone'), [500, 'UNKNOWN_REFERENCE'], 'one that was there before keeps its status');
 });
 
 test('a caller gets the approved day, the Studio the one being worked on', async () => {

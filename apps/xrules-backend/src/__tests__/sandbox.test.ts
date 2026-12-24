@@ -12,6 +12,7 @@ import { runCalc, tryLocalExecutor } from '../services/execute.service.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { evaluateTable } from '../services/table-eval.js';
 import { stepSource } from '../platform/migrate/strategy-xml.js';
+import { AppError } from '../utils/errors.js';
 
 process.env.SANDBOX_TEST_SECRET = 'top-secret';
 after(() => { delete process.env.SANDBOX_TEST_SECRET; });
@@ -141,6 +142,16 @@ return { discountPercent: pct, subtotal, tax, freeShipping: !!tier?.freeShipping
   assert.deepEqual(await Promise.all(Array.from({ length: 8 }, () => js('return DR.solve("nested", {})'))), Array(8).fill(11));   // more than there are processes
   setSolveResolver(async (_s, input, opts) => runScripting({ source: 'return DR.solve("again", input)' }, input, {}, opts));
   await assert.rejects(js('return DR.solve("again", {})'), /too deep/);
+});
+test('a refusal of a rule that a script calls keeps its code, also when the script says it in other words', async () => {
+  const none = new AppError('NOT_IN_FORCE', 'Fee ended on 2026-03-31', 409, [{ step: 'Fee', message: 'ended' }]);
+  setSolveResolver(async slug => { throw slug === 'fee' ? none : Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); });
+  await assert.rejects(js('return DR.solve("fee", {})'), (e: any) => e === none);
+  assert.deepEqual(await js('try { await DR.solve("fee") } catch (e) { return [e.code, e.message] }'), ['NOT_IN_FORCE', 'Fee ended on 2026-03-31']);
+  await assert.rejects(js('try { await DR.solve("fee") } catch (e) { e.message = "No fee: " + e.message; throw e }'), (e: any) => e instanceof AppError && e.code === 'NOT_IN_FORCE' && e.statusCode === 409 && e.message === 'No fee: Fee ended on 2026-03-31' && e.details?.[0].step === 'Fee');
+  assert.equal(await js('try { await DR.solve("db") } catch (e) { return typeof e.code }'), 'undefined');
+  // a code that no rule gave is the script's own
+  await assert.rejects(js('throw Object.assign(new Error("x"), { code: "NOT_IN_FORCE" })'), (e: any) => !(e instanceof AppError));
 });
 
 const FIND = `const seen = new Set(), all = []; const look = (o, d) => { if (d > 4 || o === null || (typeof o !== 'object' && typeof o !== 'function') || seen.has(o)) return; seen.add(o); all.push(o); let ks = []; try { ks = Reflect.ownKeys(o); } catch {} for (const k of ks) { try { const x = Object.getOwnPropertyDescriptor(o, k); if (x) for (const v of [x.value, x.get, x.set]) look(v, d + 1); } catch {} } try { look(Object.getPrototypeOf(o), d + 1); } catch {} };
