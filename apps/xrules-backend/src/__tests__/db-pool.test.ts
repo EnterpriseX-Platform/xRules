@@ -3,7 +3,7 @@
 import { after, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { query, type ResolvedConfig } from '../data/connectors.js';
+import { pgClient, query, type ResolvedConfig } from '../data/connectors.js';
 import { closePools, withConnection } from '../data/pool.js';
 import { writeRows } from '../data/writers.js';
 
@@ -33,6 +33,12 @@ test('a connection that broke is not used again', async () => {
   await assert.rejects(query(rc(), 'select 1'), /ECONNRESET/); assert.equal(ended, 1);
   answer = sql => { if (/select/.test(sql)) throw sqlError('57P01'); if (sql === 'ROLLBACK') throw new Error('Connection terminated'); return { rows: [] }; };
   await assert.rejects(query(rc(), 'select 1'), { code: '57P01' }); assert.deepEqual([opened.length, ended], [2, 2]);
+});
+test('a connection that is cut while it is in use ends its query, not the server', async () => {
+  // an error event that nobody listens to is thrown, here by emit itself
+  answer = (sql, c) => { if (/select/.test(sql)) { assert.equal(c.emit('error', new Error('cut')), true); throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); } return { rows: [] }; };
+  await assert.rejects(query(rc(), 'select 1'), /ECONNRESET/); assert.equal(ended, 1);
+  assert.equal(pgClient({ host: 'db.test' }).emit('error', new Error('cut')), true, 'one that is not of a pool');
 });
 test('one that was cut while it lay idle is replaced before anything is asked', async () => {
   await query(rc(), 'select 1'); const first = opened[0]; answer = (_sql, c) => { if (c === first) throw new Error('Connection terminated unexpectedly'); return { rows: [{ n: 2 }] }; };

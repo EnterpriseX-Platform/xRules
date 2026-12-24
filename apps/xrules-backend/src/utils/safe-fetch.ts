@@ -138,7 +138,7 @@ const secure = new https.Agent({ keepAlive: true, timeout: 4000 });
 const own = new Map<string, https.Agent>();
 function agentOf(t?: TlsSettings): https.Agent {
   if (!t) return secure; const hit = own.get(t.id); if (hit) return hit;
-  if (own.size >= 50) { const [oldest, a] = own.entries().next().value!; own.delete(oldest); a.destroy(); }
+  if (own.size >= 50) own.delete(own.keys().next().value!);                     // calls under way end as they would have; its idle connections close by themselves
   const agent = new https.Agent({ keepAlive: true, timeout: 4000, secureContext: t.context } as https.AgentOptions); own.set(t.id, agent); return agent;
 }
 const MAX_REDIRECTS = 5;

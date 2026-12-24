@@ -16,6 +16,8 @@ function poolFor(cfg: Record<string, any>): Kept {
   tidy(1);
   const pool = new pg.Pool({ ...pgOptions(cfg), keepAlive: true, keepAliveInitialDelayMillis: 10_000, max: within(cfg.poolMax) || within(process.env.XRULES_DB_POOL_MAX) || 10, connectionTimeoutMillis: Number(process.env.XRULES_DB_POOL_WAIT_MS) || 10_000, idleTimeoutMillis: 30_000, maxLifetimeSeconds: 1800, allowExitOnIdle: true });
   pool.on('error', e => console.warn('[database] an idle connection was lost:', e.message));   // without this the process would end
+  // the pool listens to a connection only while it lies idle; one that is cut while it is in use is told by its query as well
+  pool.on('connect', c => { c.on('error', () => {}); });
   const kept = { pool, users: 0, at: Date.now() }; pools.set(id, kept);
   if (!timer) { timer = setInterval(() => tidy(), 60_000); timer.unref?.(); }
   return kept;

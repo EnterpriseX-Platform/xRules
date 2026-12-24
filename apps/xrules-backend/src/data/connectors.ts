@@ -100,7 +100,8 @@ export function pgOptions(cfg: any): pg.ClientConfig {
   if (cfg.url) return ssl ? { connectionString: withoutTls(String(cfg.url)), stream, ssl } : { connectionString: cfg.url, stream };
   return { stream, host: cfg.host, port: Number(cfg.port || 5432), user: cfg.user, password: cfg.password, database: cfg.database, ssl };
 }
-export const pgClient = (cfg: any) => new pg.Client(pgOptions(cfg));
+/** One connection of its own. When it is cut its next query says so; an error nobody listens to would end the process. */
+export const pgClient = (cfg: any) => { const c = new pg.Client(pgOptions(cfg)); c.on('error', () => {}); return c; };
 
 function normalizeRow(r: Row): Row {
   // Oracle returns UPPERCASE column names; keep them but also expose lowercase/camel-insensitive access via map step.
