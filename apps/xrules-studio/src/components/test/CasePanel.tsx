@@ -75,7 +75,7 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
     <div key={i} className="text-[13px] leading-5 mt-1 break-words">
       {!x.path ? <div className="text-[#da1e28]">{x.message || 'A check failed'}</div> : <>
         <div className="text-[#525252]">{label(x.path)}</div>
-        <div><span className="text-[#da1e28]">Got {showValue(x.got)}</span>, expected {showValue(x.expected)}</div>
+        <div>{'got' in x ? <><span className="text-[#da1e28]">Got {showValue(x.got)}</span>, expected </> : 'Expected '}{showValue(x.expected)}</div>
         {setBy(c.lastResult?.output?._trace, x.path).slice(0, 2).map(t => place(t.id, t.name, linesFor(t, x.path, decisions)[0], c.id))}</>}
     </div>);
 

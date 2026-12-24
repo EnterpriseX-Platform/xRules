@@ -5,13 +5,14 @@
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { pathsOf } from '../services/expr.js';
 import { decisionDateIn } from '../services/table-eval.js';
 import { assertViewItem } from '../services/view.js';
-import { DECISION_CASES, originOf, productsOf, readable, rowKey, type CaseSource, type SetOrigin, type Span } from './decision-cases.js';
+import { DECISION_CASES, changeOrigin, originOf, productsOf, readable, rowKey, type CaseSource, type SetOrigin, type Span } from './decision-cases.js';
+import { forgetCopies, goneOf } from './decision-cleanup.js';
 import { zoneOf } from './decision-day.js';
 import { range } from './explore.js';
 import { dayOf, hide, readsIn, type Reads } from './shadow.js';
@@ -29,7 +30,7 @@ const text = (v: any) => (blank(v) ? null : typeof v === 'object' ? JSON.stringi
 export function seenAs(output: any): { outcome: string; reason: string } {
   const o = output && typeof output === 'object' ? output : {}, b = o.body && typeof o.body === 'object' ? o.body : {};
   const passed = [o.passed, b.passed].map(text);
-  return { outcome: text(o.outcome) ?? text(b.outcome) ?? (passed.includes('false') ? 'fail' : passed.includes('true') ? 'pass' : 'ok'), reason: text(o.reason) ?? text(o.reasons?.[0]) ?? text(b.reason) ?? '—' };
+  return { outcome: text(o.outcome) ?? text(b.outcome) ?? (passed.includes('false') ? 'fail' : passed.includes('true') ? 'pass' : 'ok'), reason: text(o.reason) ?? text(Array.isArray(o.reasons) ? o.reasons[0] : null) ?? text(b.reason) ?? '—' };
 }
 /** The calls of the product itself that were answered. Prisma where. */
 const direct = (t: { id: string; projectId: string }) => ({ projectId: t.projectId, ruleId: null, flowId: null, targetType: { in: ['topic', 'release'] }, status: 'SUCCESS' as const, lineage: { path: ['topicId'], equals: t.id } });
@@ -88,7 +89,7 @@ const list = (v: any): string[] => [...new Set((Array.isArray(v) ? v : blank(v) 
 const whole = (v: any, usual: number, most: number, what: string) => { if (blank(v)) return usual; const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > most) throw new ValidationError(`${what} must be between 1 and ${most.toLocaleString('en-US')}`); return n; };
 
 interface Asked { from: Date; to: Date; outcomes: string[]; reasons: string[]; rows: number; pick: 'latest' | 'random'; seed: number }
-/** Which decisions: the ids, the newest first. more = there may be others that fit. */
+/** Which decisions, the newest first. more = there may be others that fit. */
 async function choose(t: Product, q: Asked) {
   const fit: { id: string; at: Date }[] = []; let looked = 0, more = false; let last: { id: string; createdAt: Date } | undefined;
   for (;;) {
@@ -98,11 +99,11 @@ async function choose(t: Product, q: Asked) {
     looked += page.length; last = page[page.length - 1]; if (page.length < PAGE) break;
     if (looked >= LOOKED || (q.pick === 'latest' && fit.length > q.rows)) { more = true; break; }
   }
-  if (q.pick === 'latest') return { ids: fit.slice(0, q.rows).map(x => x.id), found: fit.length, more };
+  if (q.pick === 'latest') return { chosen: fit.slice(0, q.rows), found: fit.length, more };
   // the same seed takes the same decisions of the same time
   const order = new Map(fit.map(x => [x.id, crypto.createHash('sha1').update(`${q.seed}|${x.id}`).digest('hex')]));
   const taken = new Set([...fit].sort((a, b) => (order.get(a.id)! < order.get(b.id)! ? -1 : 1)).slice(0, q.rows).map(x => x.id));
-  return { ids: fit.filter(x => taken.has(x.id)).map(x => x.id), found: fit.length, more };
+  return { chosen: fit.filter(x => taken.has(x.id)), found: fit.length, more };
 }
 /** The decisions in parts, in the order of the ids. One that was removed meanwhile is left out. */
 async function* parts(t: Product, ids: string[]): AsyncGenerator<Kept[]> {
@@ -120,24 +121,25 @@ export async function makeSet(body: any, user: AuthUser) {
   if (!blank(body.pick) && !['latest', 'random'].includes(body.pick)) throw new ValidationError('pick must be latest or random');
   const seed = blank(body.seed) ? 42 : Number(body.seed); if (!Number.isInteger(seed)) throw new ValidationError('The seed must be a whole number');
   const q: Asked = { from, to, outcomes: list(body.outcomes), reasons: list(body.reasons), rows: whole(body.rows, ROWS, MAX_ROWS, 'Rows'), pick: body.pick === 'random' ? 'random' : 'latest', seed };
-  const { ids, found, more } = await choose(t, q); if (!ids.length) throw new ValidationError('No decision matches');
+  const { chosen, found, more } = await choose(t, q); if (!chosen.length) throw new ValidationError('No decision matches'); const ids = chosen.map(x => x.id);
   const w = await writer(t, requests(parts(t, ids)));
   const base = generateSlug(name); let slug = base, n = 1; while (await prisma.dataset.findUnique({ where: { projectId_slug: { projectId: t.projectId, slug } } })) slug = `${base}-${n++}`;   // never into one that is there: its rows are not decisions
   const asked = { from: from.toISOString(), to: to.toISOString(), outcomes: q.outcomes, reasons: q.reasons, pick: q.pick, ...(q.pick === 'random' && { seed }) };
-  // it says from the first moment whose decisions it holds
+  // it says from the first moment whose decisions it holds, and before the first row where they are and of which days: a server that stops here leaves rows that still go (decision-cleanup.ts)
   const ds = await prisma.dataset.create({ data: { projectId: t.projectId, slug, name, format: 'snapshot', keyFields: [], createdBy: user.email || user.userId, origin: { kind: 'decisions', topicId: t.id, topic: t.name, ...asked } as any } });
   try {
     const snap = await prisma.datasetSnapshot.create({ data: { datasetId: ds.id, status: 'RUNNING', qualityReport: { decisions: true } } });
-    let rows = 0, newest = '', oldest = '';
+    await changeOrigin(ds.id, was => ({ ...was!, snapshotId: snap.id, found, more, oldest: chosen[chosen.length - 1].at.toISOString(), newest: chosen[0].at.toISOString() }));
+    let rows = 0; const copied: { id: string }[] = [];
     for await (const part of parts(t, ids)) {
       if (!part.length) continue;
       await prisma.datasetRow.createMany({ data: part.map((x, i) => ({ snapshotId: snap.id, idx: rows + i, key: rowKey(x), data: w.input(x), answer: { ...seenAs(x.output), ...maskRow(answered(t, x.output), new Set()) } })) });
-      rows += part.length; newest ||= part[0].createdAt.toISOString(); oldest = part[part.length - 1].createdAt.toISOString();
+      rows += part.length; copied.push(...part.map(x => ({ id: x.id })));
     }
     if (!rows) throw new ValidationError('No decision matches');
     await prisma.datasetSnapshot.update({ where: { id: snap.id }, data: { status: 'VALIDATED', rowCount: rows } });
-    const said = { hidden: [...w.hidden].sort(), kept: [...w.kept].sort() }; const origin: SetOrigin = { kind: 'decisions', topicId: t.id, topic: t.name, snapshotId: snap.id, ...asked, found, more, rows, ...said, oldest, newest };
-    await prisma.dataset.update({ where: { id: ds.id }, data: { origin: origin as any } });
+    if ((await goneOf(copied)).length || (await prisma.datasetRow.count({ where: { snapshotId: snap.id } })) !== rows) throw new AppError('CONFLICT', 'Some of these decisions were deleted while they were saved. Save them again', 409);
+    const said = { hidden: [...w.hidden].sort(), kept: [...w.kept].sort() }; await changeOrigin(ds.id, was => ({ ...was!, rows: was!.rows ?? rows, ...said }));
     await (await import('../data/datasets-runtime.js')).activate(ds.id, snap.id);
     await audited(t, user, 'dataset.from_decisions', 'dataset', ds.id, { name, topicId: t.id, product: t.name, ...asked, rows, found });
     return { id: ds.id, slug, name, projectId: t.projectId, rows, found, more, ...said };
@@ -155,7 +157,9 @@ export async function makeCases(body: any, user: AuthUser) {
     const e = found.get(id); const its = e && (e.lineage as any)?.topicId === t.id;
     // one of another product is not told apart from one that is not there
     const why = !e || !its ? 'It is not a decision of this product' : e.projectId !== t.projectId || e.ruleId || e.flowId || !['topic', 'release'].includes(String(e.targetType)) ? 'It was not a call of the product itself'
-      : String(e.status) !== 'SUCCESS' ? 'It has no answer' : '';
+      : String(e.status) !== 'SUCCESS' ? 'It has no answer'
+      // a case runs on the product, and that answers without the changes of the challenger
+      : (e.lineage as any)?.arm === 'challenger' ? 'It was answered by the challenger of an experiment' : '';
     if (why) skipped.push({ id, why }); else good.push(e as Kept);
   }
   const w = await writer(t, good.map(x => x.input));
@@ -169,7 +173,9 @@ export async function makeCases(body: any, user: AuthUser) {
   });
   if (!rows.length) throw new ValidationError(ids.length === 1 ? `Nothing was saved: ${skipped[0].why.replace(/^I/, 'i')}` : 'None of these decisions can be saved as a test case', skipped.map(x => ({ message: `${x.id}: ${x.why}` })));
   const made = await (await import('./topic-run.js')).writeCases({ projectId: t.projectId, targetType: 'topic', targetId: t.id, rows });
+  const gone = await goneOf(good); if (gone.length) await prisma.$transaction(tx => forgetCopies(tx, [t.projectId], gone.map(x => ({ id: x.id, createdAt: x.createdAt, lineage: { topicId: t.id } }))));
   await audited(t, user, 'case.from_decisions', 'topic', t.id, { ...made, name: t.name, cases: rows.slice(0, 50).map(r => r.name), skipped: skipped.length });
+  if (gone.length) throw new AppError('CONFLICT', 'Some of these decisions were deleted while they were saved, and their test cases with them. The others were saved', 409);
   return { ...made, skipped, hidden: [...w.hidden].sort(), kept: [...w.kept].sort() };
 }
 
@@ -177,18 +183,21 @@ export async function makeCases(body: any, user: AuthUser) {
 /** A large data set made up from a small one or from the cases of a product (simulation.ts, scaleDataset). It keeps the rows it started from, so where these are
  *  decisions it says so: the same people may open it, and it goes when they do. */
 export async function scaleSet(data: any, user: AuthUser) {
-  const out = await (await import('./simulation.js')).scaleDataset(data, user);
-  const snap = await prisma.datasetSnapshot.findUnique({ where: { id: out.snapshotId }, select: { datasetId: true } }); const ds = snap && await prisma.dataset.findUnique({ where: { id: snap.datasetId }, select: { id: true, projectId: true, origin: true } });
-  const span = ds && await spanOf(ds.projectId, data); if (!ds || !span) return out;
-  const was = originOf(ds); const topicId = was?.topicId ?? span.topics[0]; const others = [...new Set([...(was ? productsOf(was) : []), ...span.topics])].filter(id => id !== topicId);
-  const origin: SetOrigin = { ...(was ?? { kind: 'made' as const }), topicId, ...(others.length && { with: others }), made: { ...was?.made, [out.snapshotId]: span } };
-  await prisma.dataset.update({ where: { id: ds.id }, data: { origin: origin as any } });
+  // asked before and after the rows are read: a decision may be deleted, or another saved as a case, in between
+  const before = await spanOf(data); const out = await (await import('./simulation.js')).scaleDataset(data, user);
+  const snap = await prisma.datasetSnapshot.findUnique({ where: { id: out.snapshotId }, select: { datasetId: true } }); const ds = snap && await prisma.dataset.findUnique({ where: { id: snap.datasetId }, select: { id: true, projectId: true } });
+  const spans = [before, ds && await spanOf({ ...data, projectId: ds.projectId })].filter((x): x is Span => !!x); if (!ds || !spans.length) return out; const days = spans.flatMap(x => [x.oldest, x.newest]).sort();
+  const span: Span = { topics: [...new Set(spans.flatMap(x => x.topics))], oldest: days[0], newest: days[days.length - 1] };
+  await changeOrigin(ds.id, was => {
+    const topicId = was?.topicId ?? span.topics[0], others = [...new Set([...(was ? productsOf(was) : []), ...span.topics])].filter(id => id !== topicId);
+    return { ...(was ?? { kind: 'made' as const }), topicId, ...(others.length && { with: others }), made: { ...was?.made, [out.snapshotId]: span } };
+  });
   return out;
 }
 /** The time of the decisions behind the rows it started from; null = none of them is one. */
-async function spanOf(projectId: string, data: any): Promise<Span | null> {
+async function spanOf(data: any): Promise<Span | null> {
   const of = (topics: string[], days: (string | null | undefined)[]): Span | null => { const at = days.filter((x): x is string => !!x).sort(); return at.length ? { topics, oldest: at[0], newest: at[at.length - 1] } : null; };
   if (!data.fromDataset) return of([String(data.fromTopic)], (await prisma.testCase.findMany({ where: DECISION_CASES(String(data.fromTopic)), select: { source: true } })).map(c => (c.source as any)?.at));
-  const o = originOf(await prisma.dataset.findFirst({ where: { projectId, slug: String(data.fromDataset) }, select: { origin: true } })); if (!o) return null;
+  const o = originOf(await prisma.dataset.findFirst({ where: { projectId: String(data.projectId), slug: String(data.fromDataset) }, select: { origin: true } })); if (!o) return null;
   return of(productsOf(o), [o.oldest, o.newest, ...Object.values(o.made || {}).flatMap(x => [x.oldest, x.newest])]);
 }

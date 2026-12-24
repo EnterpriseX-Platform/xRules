@@ -2,6 +2,7 @@
 // Who reads one is asked as for the decision itself: View on the product and the right to see the inputs of its decisions (services/access.service.ts,
 // inputsVisible), whenever it is read, not only when it is made. Everybody else sees that a case is there and whether it passes, and no value of it.
 // They stay in this installation: a bundle, git, a release and a copy of the product leave them out. How they are made: decision-sets.ts; how they go again: decision-cleanup.ts.
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { stable } from '../services/live-version.js';
@@ -23,6 +24,12 @@ export const fromDecision = (c: { source?: unknown } | null | undefined): boolea
 export const withoutDecisions = <T>(cases: T[]): T[] => cases.filter(c => !fromDecision(c as any));
 export const originOf = (d: { origin?: unknown } | null | undefined): SetOrigin | null => { const o = d?.origin as any; return (o?.kind === 'decisions' || o?.kind === 'made') && o.topicId ? o : null; };
 export const productsOf = (o: SetOrigin): string[] => [...new Set([o.topicId, ...(o.with || [])].map(String))];
+/** A data set, read to change what it says about itself, and held until the transaction ends: that is written back whole, and two copies of the server may do so at once. null = it is gone. */
+export async function holdSet(tx: Prisma.TransactionClient, id: string) {
+  if (!(await tx.dataset.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count) return null;
+  return tx.dataset.findUnique({ where: { id }, select: { id: true, projectId: true, name: true, origin: true, activeSnapshotId: true } });
+}
+export const changeOrigin = (id: string, to: (was: SetOrigin | null) => SetOrigin) => prisma.$transaction(async tx => { const d = await holdSet(tx, id); if (d) await tx.dataset.update({ where: { id }, data: { origin: to(originOf(d)) as any } }); });
 /** The cases of a product that were made from decisions. Prisma where. */
 export const DECISION_CASES = (topicId: string) => ({ targetType: 'topic', targetId: topicId, source: { path: ['kind'], equals: 'decision' } });
 

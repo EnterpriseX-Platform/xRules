@@ -320,12 +320,13 @@ export async function importCases(data: { projectId?: string; topicId?: string; 
 }
 /** The cases themselves, without the check: for a project that is being filled by the system (template, import). */
 export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any>; /** the recorded decision it is made from (decision-cases.ts) */ source?: any }[] }) {
-  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true } });
+  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true, source: true } });
   const { NOT_RUN } = await import('./testing.js'); const mark = await (await import('./decision-cases.js')).markFor(targetType, targetId); let created = 0, updated = 0;
   for (const [i, row] of (rows || []).entries()) {
     const name = String(row.name || `Case ${i + 1}`).trim().slice(0, 200);
     const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value })); const source = row.source ?? mark(row.input);
-    const hit = existing.find(e => e.name === name);
+    // a recorded decision that has a case is that case, whatever it is called by now
+    const its = row.source ? existing.filter(e => (e.source as any)?.executionId === row.source.executionId) : []; const hit = its.find(e => e.name === name) ?? its[0] ?? existing.find(e => e.name === name);
     if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, ...NOT_RUN, ...(source && { source }) } }); updated++; }
     else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any, ...(source && { source }) } }); created++; }
   }

@@ -93,10 +93,13 @@ export async function deleteAudits(ids: string[], user: AuthUser, workspaceId: s
   const own = (await prisma.project.findMany({ where: { workspaceId }, select: { id: true } })).map(p => p.id);
   const gone = await prisma.execution.findMany({ where: { id: { in: ids }, ...ofProjects(own) }, select: { id: true, createdAt: true, lineage: true } }); const found = gone.map(e => e.id);
   if (!found.length) return { deleted: 0 };
-  return prisma.$transaction(async tx => {
+  const done = await prisma.$transaction(async tx => {
     await forgetRecords(tx, found); const copies = await forgetCopies(tx, own, gone);   // test cases and rows of data sets made from them
     const { count } = await tx.execution.deleteMany({ where: { id: { in: found } } });
     if (count) await tx.auditLog.create({ data: { workspaceId, userId: user.userId, action: 'decisions.delete', resource: 'member', resourceId: workspaceId, details: { removed: count, ids: found.slice(0, 100), ...(Object.values(copies).some(Boolean) && { copies }) } } });
     return { deleted: count };
   }, { timeout: 60_000, maxWait: 10_000 });
+  // once more: a copy written while they were being deleted could not be seen, and whoever wrote it still saw them (platform/decision-cleanup.ts, goneOf)
+  await prisma.$transaction(tx => forgetCopies(tx, own, gone), { timeout: 60_000, maxWait: 10_000 }).catch(e => console.error('[decisions] copies of deleted decisions', e?.message || e));
+  return done;
 }

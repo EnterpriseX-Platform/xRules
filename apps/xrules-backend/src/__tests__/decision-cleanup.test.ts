@@ -47,10 +47,28 @@ test('a data set that a run still reads waits; one that lost all its rows is emp
   assert.deepEqual([who('a'), one('a').rowCount, one('a').origin.oldest], [[], 0, null]); await cleanCopies('ws1', 'boss', BEFORE); assert.equal(log('dataset.clean').length, 1);
 });
 
+test('one that a server left by half is cleaned as well and is never read; one that fails does not keep the others', async t => {
+  set('half', [['new', 3], ['old', 40]], { activeSnapshotId: null, rowCount: 0 }); db('datasetSnapshot')[0].status = 'RUNNING'; set('bad', [['old', 40]]); set('last', [['old', 40]]);
+  const said = t.mock.method(console, 'error', () => {}); const sets = prisma.dataset as any, was = sets.updateMany; sets.updateMany = async (a: any) => { if (a.where.id === 'bad') throw new Error('no connection'); return was(a); };
+  try { await cleanCopies('ws1', 'boss', BEFORE); } finally { sets.updateMany = was; }
+  assert.deepEqual([who('half'), one('half').activeSnapshotId, db('datasetSnapshot')[0].status], [[[0, 'new']], null, 'RUNNING']); assert.deepEqual([who('bad').length, who('last').length], [1, 0]); assert.equal(said.mock.callCount(), 1);
+});
+
+test('what another server wrote about a data set meanwhile stays', async () => {
+  set('a', [['new', 3], ['old', 40]]); const sets = prisma.dataset as any, was = sets.updateMany; sets.updateMany = async (a: any) => { one('a').origin.made = { v9: span(['t1'], 5, 3) }; return was(a); };
+  try { await cleanCopies('ws1', 'boss', BEFORE); } finally { sets.updateMany = was; } assert.deepEqual([who('a').length, Object.keys(one('a').origin.made)], [1, ['v9']]);
+});
+
 test('the clean-up of an organization takes the copies along, once it keeps decisions for a period', async () => {
   set('a', [['new', 3], ['old', 40]]); testCase('c-old', 40); await keep.clean({ now, pauseMs: 0 }); assert.equal(who('a').length, 2, 'kept for good');
   db('systemSetting').push({ key: 'decisions-keep:ws1', value: { keepDays: 30, by: 'boss', at: ago(5).toISOString() } }); db('auditLog').push({ id: 'set', workspaceId: 'ws1', userId: 'boss', action: 'tenant.decisions_keep', details: { after: 30 }, createdAt: ago(5) });
   await keep.clean({ now, pauseMs: 0 }); assert.deepEqual([who('a'), db('testCase').length], [[[0, 'new']], 0]);
+});
+
+test('what was prepared from rows that are not kept any more goes when a decision of their time is deleted', async () => {
+  db('execution').push({ id: 'e2', projectId: 'p1', targetType: 'topic', status: 'SUCCESS', lineage: { topicId: 't1' }, input: {}, createdAt: ago(2) }, { id: 'e9', projectId: 'p1', targetType: 'topic', status: 'SUCCESS', lineage: { topicId: 't1' }, input: {}, createdAt: ago(9) });
+  set('a', [['e1', 1], ['e2', 2], ['e3', 3]]); snapshot('a', 'prepared', { prepared: { from: 's-a' } }, 'ACTIVE'); one('a').activeSnapshotId = 'prepared'; await prisma.datasetSnapshot.deleteMany({ where: { id: 's-a' } });
+  await deleteAudits(['e9'], boss, 'ws1'); assert.equal(db('datasetSnapshot').length, 1, 'of another time'); await deleteAudits(['e2'], boss, 'ws1'); assert.deepEqual([db('datasetSnapshot').length, one('a').activeSnapshotId, one('a').rowCount], [0, null, 0]);
 });
 
 test('a decision an administrator deletes is gone from its copies as well, and the rows behind it close up', async () => {

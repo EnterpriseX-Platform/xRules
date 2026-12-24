@@ -160,7 +160,7 @@ export async function backtest(id: string, data: { source?: 'cases' | 'synthetic
   const st = settingsOf(e);
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: e.topicId }, orderBy: { createdAt: 'asc' } });
   const base = cases.map((c: any) => ({ name: c.name, input: c.input as any, recorded: fromDecision(c) }));
-  const set = data.source === 'synthetic' ? synthetic(base.map((b: any) => b.input), Math.min(Math.max(Number(data.n) || 1000, 1), 5000), data.seed || e.salt).map((input: any, i: number) => ({ name: input['Application.ApplicantId'] || `Synthetic ${i + 1}`, input, recorded: false })) : base;
+  const set = data.source === 'synthetic' ? synthetic(base.map((b: any) => b.input), Math.min(Math.max(Number(data.n) || 1000, 1), 5000), data.seed || e.salt).map((input: any, i: number) => ({ name: input['Application.ApplicantId'] || `Synthetic ${i + 1}`, input, recorded: base.some(b => b.recorded) }))   /* made from them, most values are the same */ : base;
   // both sides as live calls would run them; while nothing is approved yet, on the working copies
   const t = await prisma.topic.findFirst({ where: { id: e.topicId, deletedAt: null } }); const plan = (t && await planOrNull(t)) || undefined;
   const ov = overridesOf(e); const reads = plan?.product && (await beyondOf(e, e.changes))?.reads; const run: Run = { projectId: e.projectId, userId: user.userId };

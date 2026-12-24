@@ -44,10 +44,17 @@ test('a chosen decision becomes a case that expects what was answered, and it pa
   const log = db('auditLog').filter(x => x.action === 'case.from_decisions'); assert.equal(log.length, 2); assert.doesNotMatch(said(log), /717|Ann Lee/);
 });
 
+test('a case that got another name is still the case of its decision; a decision deleted meanwhile leaves none', async () => {
+  const ann = person('ann'); decided('d1'); decided('d2'); await makeCases({ topicId: 't1', ids: ['d1'] }, ann); only().name = 'Ann, the first'; const r = await makeCases({ topicId: 't1', ids: ['d1'] }, ann);
+  assert.deepEqual([r.created, r.updated, db('testCase').map(c => c.name)], [0, 1, ['Ann, the first']]);
+  const cases = prisma.testCase as any, was = cases.create; cases.create = async (a: any) => { const c = await was(a); await prisma.execution.deleteMany({ where: { id: 'd2' } }); return c; };
+  try { await refused(makeCases({ topicId: 't1', ids: ['d1', 'd2'] }, ann), 409, /deleted while/); } finally { cases.create = was; } assert.deepEqual(db('testCase').map(c => c.source.executionId), ['d1']);
+});
+
 test('what cannot be a case is left out with the reason', async () => {
-  const ann = person('ann'); decided('good'); decided('failed', { status: 'FAILED', output: null }); decided('flow', { flowId: 'f1', targetType: 'operation' }); decided('other', { lineage: { topicId: 't2' } }); decided('empty', { output: { reasonText: 'x' } });
-  const r = await makeCases({ topicId: 't1', ids: ['good', 'failed', 'flow', 'other', 'none', 'empty', 'good'] }, ann); assert.equal(r.created, 1);
-  assert.deepEqual(r.skipped, [{ id: 'failed', why: 'It has no answer' }, { id: 'flow', why: 'It was not a call of the product itself' }, { id: 'other', why: 'It is not a decision of this product' }, { id: 'none', why: 'It is not a decision of this product' }, { id: 'empty', why: 'Its answer holds nothing to compare' }]);
+  const ann = person('ann'); decided('good'); decided('failed', { status: 'FAILED', output: null }); decided('flow', { flowId: 'f1', targetType: 'operation' }); decided('other', { lineage: { topicId: 't2' } }); decided('empty', { output: { reasonText: 'x' } }); decided('side', { lineage: { topicId: 't1', arm: 'challenger' } });
+  const r = await makeCases({ topicId: 't1', ids: ['good', 'failed', 'flow', 'other', 'none', 'side', 'empty', 'good'] }, ann); assert.equal(r.created, 1);
+  assert.deepEqual(r.skipped, [{ id: 'failed', why: 'It has no answer' }, { id: 'flow', why: 'It was not a call of the product itself' }, { id: 'other', why: 'It is not a decision of this product' }, { id: 'none', why: 'It is not a decision of this product' }, { id: 'side', why: 'It was answered by the challenger of an experiment' }, { id: 'empty', why: 'Its answer holds nothing to compare' }]);
   await refused(makeCases({ topicId: 't1', ids: ['failed'] }, ann), 400, /Nothing was saved: it has no answer/); await refused(makeCases({ topicId: 't1', ids: [] }, ann), 400, /Choose the decisions/);
   await refused(makeCases({ topicId: 't1', ids: Array.from({ length: 201 }, (_, i) => `x${i}`) }, ann), 400, /at most 200/); await refused(makeCases({ topicId: 't1', ids: ['good'], expect: 'some' }, ann), 400);
 });

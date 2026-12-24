@@ -364,10 +364,10 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   // what each step did, short: reasons raised / cleared and its values, to say why a case changed
   const steps = (tr: any[]) => new Map((tr || []).map((s: any) => [String(s.name), { added: s.added || [], cleared: s.cleared || [], decision: s.decision ?? null, error: s.error || null, output: s.output && typeof s.output === 'object' ? s.output : {} }]));
   const one = (r: any) => ({ out: pick(r.output), steps: steps(r.trace) });
-  const fail = (e: any) => ({ out: { outcome: 'Error', line: null, reasons: String(e?.message || e) }, steps: new Map() });
+  const fail = (seen: boolean) => (e: any) => ({ out: { outcome: 'Error', line: null, reasons: seen ? String(e?.message || e) : 'Could not run' }, steps: new Map() });   // the message may name a value of the request
   const rows: any[] = []; const open = await openTo(cases, user);
   for (const c of cases) {
-    const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail), runTopic(id, c.input, { run }).then(one).catch(fail)]));
+    const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail(open(c))), runTopic(id, c.input, { run }).then(one).catch(fail(open(c)))]));
     const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
     const why: any[] = [];
     if (changed && open(c)) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {   // the steps show values of the request

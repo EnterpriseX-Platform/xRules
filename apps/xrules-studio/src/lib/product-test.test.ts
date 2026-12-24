@@ -33,7 +33,7 @@ test('a run that stopped is a message, not the first expected value', () => {
 test('a case of a recorded decision says which value was wrong, and what came out is not there', () => {
   const run = { recorded: true, checks: [{ ok: true, message: 'outcome' }, { ok: false, message: 'a.Limit' }, { ok: false, message: 'missing E01 at high' }] };
   const mine = checksOf(c('a', 'FAIL', { expectations: [eq('outcome', 'Approve'), eq('a.Limit', 500)], lastResult: run })), other = checksOf({ ...c('a', 'FAIL', { expectations: [], lastResult: { checks: run.checks } }), inputHidden: true });
-  assert.deepEqual(mine.failed, [{ path: 'a.Limit', expected: 500, message: '' }, { path: '', message: 'missing E01 at high' }]); assert.deepEqual(other.failed.map(k => [k.path, k.expected]), [['a.Limit', undefined], ['', undefined]]); assert.deepEqual(other.matched.map(k => k.path), ['outcome']);
+  assert.deepEqual(mine.failed, [{ path: 'a.Limit', expected: 500, message: '' }, { path: '', message: 'missing E01 at high' }]); assert.deepEqual(other.failed.map(k => [k.path, k.expected]), [['a.Limit', undefined], ['', undefined]]); assert.deepEqual(other.matched.map(k => k.path), ['outcome']); assert.ok(mine.failed.every(k => !('got' in k)), 'that nothing came out is not said');
 });
 test('a value is found by path, and by a name that has a dot', () => {
   assert.equal(readPath({ a: { b: 1 } }, '$.a.b'), 1); assert.equal(readPath({ 'a.b': 2 }, 'a.b'), 2); assert.equal(readPath(null, 'a'), undefined);

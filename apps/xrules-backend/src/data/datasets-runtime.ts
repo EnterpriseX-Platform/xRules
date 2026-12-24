@@ -116,9 +116,11 @@ async function snapshotMeta(datasetId: string, snapshotId: string) {
   return v;
 }
 
+/** Without the rows a made-up snapshot starts from (platform/simulation.ts, scaleDataset): a list says what is there, the rows have an address of their own. */
 export async function listSnapshots(datasetId: string) {
   const rows = await prisma.datasetSnapshot.findMany({ where: { datasetId }, orderBy: { createdAt: 'desc' }, take: 100 });
-  return rows.map(s => ({ ...s, createdAt: s.createdAt.toISOString(), activatedAt: s.activatedAt?.toISOString() }));
+  const report = (q: any) => { if (!q || typeof q !== 'object' || !('seeds' in q)) return q; const { seeds: _rows, ...rest } = q; return rest; };
+  return rows.map(s => ({ ...s, qualityReport: report(s.qualityReport), createdAt: s.createdAt.toISOString(), activatedAt: s.activatedAt?.toISOString() }));
 }
 
 export async function previewRows(snapshotId: string, limit = 100) {

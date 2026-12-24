@@ -7,6 +7,8 @@ import { prisma } from '../config/database.js';
 import { makeSet, scaleSet, seenAs } from '../platform/decision-sets.js';
 import * as ml from '../platform/ml.js';
 import * as sets from '../services/datasets.service.js';
+import { listSnapshots } from '../data/datasets-runtime.js';
+import dataRoutes from '../routes/data.routes.js';
 import { productionReadOnly } from '../modules/index.js';
 import { assertViewItem } from '../services/view.js';
 
@@ -31,8 +33,8 @@ beforeEach(() => { reset(); product(); });
 const ask = (o: any = {}) => ({ topicId: 't1', name: 'March', from: FROM, to: TO, ...o });
 
 test('the outcome and the reason are the ones Explore shows', () => {
-  assert.deepEqual([seenAs({ outcome: 'Decline', reason: 'R1' }), seenAs({ outcome: '', reasons: ['R2', 'R3'], passed: false }), seenAs({ body: { outcome: 'Approve', reason: 'R4' } }), seenAs({ passed: true }), seenAs(null)],
-    [{ outcome: 'Decline', reason: 'R1' }, { outcome: 'fail', reason: 'R2' }, { outcome: 'Approve', reason: 'R4' }, { outcome: 'pass', reason: '—' }, { outcome: 'ok', reason: '—' }]);
+  assert.deepEqual([seenAs({ outcome: 'Decline', reason: 'R1' }), seenAs({ outcome: '', reasons: ['R2', 'R3'], passed: false }), seenAs({ body: { outcome: 'Approve', reason: 'R4' } }), seenAs({ passed: true }), seenAs(null), seenAs({ reasons: 'R5' })],
+    [{ outcome: 'Decline', reason: 'R1' }, { outcome: 'fail', reason: 'R2' }, { outcome: 'Approve', reason: 'R4' }, { outcome: 'pass', reason: '—' }, { outcome: 'ok', reason: '—' }, { outcome: 'ok', reason: '—' }]);
 });
 
 test('the answered calls of the product itself in that time, the newest first, with what was answered beside the request', async () => {
@@ -68,6 +70,15 @@ test('a name that is taken gets a data set of its own; a write that fails leaves
   try { await assert.rejects(makeSet(ask(), ann), /disk full/); } finally { rows.createMany = was; } assert.equal(db('dataset').length, 2);
 });
 
+test('before its first row is written it says where they are and of which days; a decision that is deleted meanwhile is not kept', async () => {
+  const ann = person('ann'); decided('a', day(5)); decided('b', day(7)); const rows = prisma.datasetRow as any, was = rows.createMany; let said: any, gone = '';
+  rows.createMany = async (x: any) => { said = structuredClone(db('dataset').at(-1).origin); const r = await was(x); if (gone) await prisma.execution.deleteMany({ where: { id: gone } }); return r; };
+  try {
+    await makeSet(ask(), ann); assert.deepEqual([said.snapshotId, said.oldest, said.newest], [db('datasetSnapshot')[0].id, day(5).toISOString(), day(7).toISOString()]);
+    gone = 'a'; await refused(makeSet(ask({ name: 'Again' }), ann), 409, /deleted while/); assert.deepEqual(db('dataset').map(d => d.slug), ['march']);
+  } finally { rows.createMany = was; }
+});
+
 test('making one asks for the data, the product and the right to see what decisions were made on', async () => {
   const p = people(); decided('a', day(5)); await makeSet(ask(), p.cp); const vic = person('vic', 'VIEWER');
   await refused(makeSet(ask(), p.dk), 403, /may not see the data/); await refused(makeSet(ask(), p.ck), 403); await refused(makeSet(ask(), vic), 403); await refused(makeSet(ask({ topicId: 'none' }), p.cp), 404);
@@ -87,6 +98,12 @@ test('a data set made up from one of decisions, or from their test cases, is clo
   const p = people(); decided('a', day(5)); const { slug } = await makeSet(ask(), p.cp); const open = (id: string, u: any) => assertViewItem('dataset', id, u).then(() => true, () => false);
   await scaleSet({ projectId: 'p1', name: 'Big', rows: 10, fromDataset: slug }, p.cp); const big = db('dataset').find(d => d.slug === 'big');
   assert.deepEqual([big.origin.kind, big.origin.topicId, Object.values(big.origin.made)], ['made', 't1', [{ topics: ['t1'], oldest: day(5).toISOString(), newest: day(5).toISOString() }]]); assert.deepEqual([await open(big.id, p.cp), await open(big.id, p.dk)], [true, false]);
+  // a second one of the same name keeps the mark of the first, and the list of the snapshots does not hold the rows they start from
+  await scaleSet({ projectId: 'p1', name: 'Big', rows: 20, fromDataset: slug }, p.cp); assert.equal(Object.keys(db('dataset').find(d => d.slug === 'big').origin.made).length, 2);
+  const list = await listSnapshots(big.id); assert.equal(list.find(s => s.status === 'ACTIVE')!.qualityReport.rows, 20); assert.doesNotMatch(JSON.stringify(list), /seeds|Score/);
+  const use = (dataRoutes as any).stack.find((l: any) => l.route?.path === '/datasets/:id/snapshots/:sid/activate').route.stack.at(-1).handle;
+  const uses = async (u: any) => { let out: any; await use({ params: { id: big.id, sid: list[0].id }, user: u }, { status: () => ({ json: (x: any) => { out = x.data; } }) }, (e: any) => { throw e; }); return out.some((s: any) => 'qualityReport' in s); };
+  assert.deepEqual([await uses(p.cp), await uses(p.dk)], [true, false], 'who keeps the data and may not read the decisions gets no report');
   db('testCase').push({ id: 'c1', projectId: 'p1', targetType: 'topic', targetId: 't1', input: { Score: 1 }, deletedAt: null }); await scaleSet({ projectId: 'p1', name: 'Plain', rows: 10, fromTopic: 't1' }, p.cp);
   assert.equal(db('dataset').find(d => d.slug === 'plain').origin ?? null, null, 'cases somebody wrote close nothing'); assert.equal(await open(db('dataset').find(d => d.slug === 'plain').id, p.dk), true);
   db('testCase')[0].source = { kind: 'decision', executionId: 'a', at: day(5).toISOString() }; await scaleSet({ projectId: 'p1', name: 'Cases', rows: 10, fromTopic: 't1' }, p.cp); assert.equal(await open(db('dataset').find(d => d.slug === 'cases').id, p.dk), false);
