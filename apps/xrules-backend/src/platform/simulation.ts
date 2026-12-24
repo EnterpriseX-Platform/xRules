@@ -20,6 +20,7 @@ import { closeJobs, enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLo
 import { mayRunTests } from './reach-out.js';
 import { chosenDay } from './decision-day.js';
 import { inForce } from './limits-run.js';
+import { reviewOf, reviewSetting } from './review-load.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -330,7 +331,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
-    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }), ...(limits.length && { limits }),
+    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }), ...(limits.length && { limits }), review: await reviewSetting(t.id),
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
@@ -527,7 +528,7 @@ async function finishIfDone(runId: string) {
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
   const s = summarise(g, !!sim.riskField, !!sim.rateField, sim.lgd ?? 1);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
-  const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
+  const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v, ...(sim.review && { review: reviewOf(v.outcomes, g.n, sim.review) }) })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
     swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
     speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };

@@ -57,6 +57,22 @@ test('an alert on a broken limit fires at the first one, without a baseline, and
   await refused(monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1, limitId: 'nothing' }, ann), 404, /Limit/);
 });
 
+// ---------------------------------------------------------------- manual review
+test('manual review: the share now and before, by the usual words or those that were chosen, beside the capacity', async () => {
+  roll(30, 10, {}); db('decisionRollup')[0].outcomes = { Approve: 9, Refer: 1 }; roll(1, 20, {}); db('decisionRollup')[1].outcomes = { Approve: 10, Refer: 5, 'Call customer': 5 };
+  const of = async () => (await monitor.live(T, { from: hourAgo(24), to: new Date(), baseline: 'previous' }, ann)).review;
+  const usual = await of(); assert.deepEqual([usual.outcomes, usual.capacity, usual.n, usual.share, usual.before], [[], null, 5, 0.25, 0.1]); assert.deepEqual(usual.days.map(d => [d.n, d.over]), [[5, null]]);
+  await monitor.setProfile(T, { reviewOutcomes: [' refer ', 'Call customer', ''], reviewCapacity: '8' }, ann); assert.deepEqual([profile().reviewOutcomes, profile().reviewCapacity], [['refer', 'Call customer'], 8]);
+  const chosen = await of(); assert.deepEqual([chosen.n, chosen.share, chosen.days.map(d => [d.n, d.over])], [10, 0.5, [[10, 2]]]);
+  for (const reviewCapacity of [0, -1, 1.5, 'many']) await refused(monitor.setProfile(T, { reviewCapacity }, ann), 400, /whole number above 0/);
+  await monitor.setProfile(T, { reviewCapacity: null }, ann); assert.equal(profile().reviewCapacity, null); await monitor.setProfile(T, { approveOutcomes: ['Approve'] }, ann); assert.deepEqual(profile().reviewOutcomes, ['refer', 'Call customer']);
+});
+test('an alert on manual reviews reads today against the capacity, and says nothing without one', async () => {
+  roll(0, 20, {}); db('decisionRollup')[0].outcomes = { Approve: 8, Refer: 12 }; const rule = alert('decision_review_load', { minDecisions: 1 }, { threshold: 100 });
+  assert.equal((await monitor.measureDecision(rule)).noData, true);
+  await monitor.setProfile(T, { reviewCapacity: 10 }, ann); const m = await monitor.measureDecision(rule); assert.equal(m.value, 120); assert.equal(m.message, 'Gold Card: 12 for manual review today, 10 a day are possible'); assert.equal(m.details.n, 20);
+});
+
 // ---------------------------------------------------------------- outcomes
 test('a file of outcomes finds the latest decision by a field of the request, and names every line it did not store', async () => {
   ran('first', { application_id: 'UL-1' }, { createdAt: hourAgo(50) }); ran('second', { application_id: 'UL-1' }); ran('two', { application_id: 'UL-2' }); ran('three', { application_id: 'UL-3' });
