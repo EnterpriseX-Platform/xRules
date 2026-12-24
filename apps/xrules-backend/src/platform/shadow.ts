@@ -133,7 +133,7 @@ export async function record(topicId: string, body: any, by: { userId?: string }
   const same = kept.filter(k => k.same).length; return { kept: kept.length, same, different: kept.filter(k => !k.same && !k.error).length, failed: kept.filter(k => k.error).length, items: kept };
 }
 /** The day a request names itself, when it has come. */
-async function dayIn(input: any): Promise<string | undefined> {
+async function dayNamed(input: any): Promise<string | undefined> {
   const { decisionDateIn, toDate } = await import('../services/table-eval.js'); const d = toDate(decisionDateIn(input));
   return d && +d <= Date.now() + 86_400_000 ? d.toISOString().slice(0, 10) : undefined;
 }
@@ -147,7 +147,7 @@ export async function readFile(topicId: string, body: { base64?: string; fileNam
   if (!cases.length) throw new ValidationError('No request was found in the file'); if (cases.length > 20_000) throw new ValidationError(`The file has ${cases.length} requests. Send at most 20,000 at a time`);
   const count = new Map<string, number>(); const nameOf = (c: typeof cases[number]) => c.key ?? (c.counted ? undefined : c.name); const named = cases.map(nameOf).filter(Boolean).map(String); for (const n of named) count.set(n, (count.get(n) || 0) + 1);
   // "Case 1" was made up here, and the next file counts its rows from 1 again: only the numbers of the old system itself may take the place of an earlier request
-  const items = await Promise.all(cases.map(async c => { const k = nameOf(c); const at = c.at || (await dayIn(c.input)) || body.at; return { ...(k && !/^Case \d+$/.test(String(k)) && count.get(String(k)) === 1 && { key: String(k) }), ...(at && { at }), input: c.input, answer: c.answer ?? c.expected }; }));
+  const items = await Promise.all(cases.map(async c => { const k = nameOf(c); const at = c.at || (await dayNamed(c.input)) || body.at; return { ...(k && !/^Case \d+$/.test(String(k)) && count.get(String(k)) === 1 && { key: String(k) }), ...(at && { at }), input: c.input, answer: c.answer ?? c.expected }; }));
   await audit(t.projectId, user, 'shadow.upload', t.id, { file: body.fileName || null, requests: items.length }); return { items };
 }
 /** Requests a person sends from the page. */
