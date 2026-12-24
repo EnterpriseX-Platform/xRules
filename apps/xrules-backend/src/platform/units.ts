@@ -524,7 +524,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     const r = await prisma.release.findUnique({ where: { id: s.releaseId } }); const e = await prisma.environment.findUnique({ where: { id: s.env } });
     if (!r || !e) throw new NotFoundError('Release or environment');
     const st = stateOf(e); const pin = st.units[s.unit] || { history: [] };
-    if (s.at && new Date(s.at) > new Date()) { pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, requestedBy: review.submittedBy }; st.units[s.unit] = pin; await saveState(e, st); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at }); return { scheduled: s.at }; }
+    if (s.at && new Date(s.at) > new Date()) { delete pin.missed; pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, requestedBy: review.submittedBy }; st.units[s.unit] = pin; await saveState(e, st); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at }); return { scheduled: s.at }; }
     return { activated: await activate(e.id, { ...s, approvedBy: who(approver), requestedBy: review.submittedBy }, approver) };
   }
   if (review.targetType === 'unit_rollback') {
@@ -555,7 +555,7 @@ async function activate(envId: string, s: any, user: AuthUser) {
     const st = stateOf(e); const pin = st.units[s.unit] || { history: [] };
     if (!pin.releaseId) throw new ValidationError('A canary needs a release already live for the other calls');
     pin.canary = { releaseId: s.releaseId, percent: s.canaryPercent, seed: `canary-${s.releaseId}`, since: new Date().toISOString(), approvedBy: s.approvedBy };
-    delete pin.scheduled; st.units[s.unit] = pin; await saveState(e, st);
+    delete pin.scheduled; delete pin.missed; st.units[s.unit] = pin; await saveState(e, st);
     await audit(e.projectId, user, 'unit.canary.start', s.releaseId, { env: e.name, percent: s.canaryPercent });
     await afterSwitch(e.id, s.unit, s.releaseId, user, s);
     return { canary: s.canaryPercent };
@@ -569,7 +569,7 @@ async function switchPin(envId: string, unit: string, releaseId: string, user: A
   if (unit.startsWith('product:')) await loadSlot(e.projectId, e.id, unit, releaseId);
   const st = stateOf(e); const pin = st.units[unit] || { history: [] };
   const from = pin.releaseId || null;
-  pin.releaseId = releaseId; pin.since = new Date().toISOString(); delete pin.canary; delete pin.scheduled;
+  pin.releaseId = releaseId; pin.since = new Date().toISOString(); delete pin.canary; delete pin.scheduled; delete pin.missed;
   pin.history = [...(pin.history || []), { releaseId, name: r.name, at: pin.since, why, by: who(user), approvedBy: meta.approvedBy || null, requestedBy: meta.requestedBy || null, from }].slice(-50);
   st.units[unit] = pin; await saveState(e, st);
   // scorecards are read by products: their loaded slots are rebuilt with the new scorecard
@@ -627,12 +627,23 @@ export async function checkWatches() {
   const envs = (await prisma.environment.findMany()).filter(e => e.overrides);
   let n = 0;
   for (const e of envs) {
-    const st = stateOf(e); let dirty = false;
-    for (const [unit, pin] of Object.entries<any>(st.units)) {
+    let st = stateOf(e), dirty = false;
+    // a switch writes the state of the environment itself: what is held here is read again after one, or the next save would undo it
+    const again = async () => { st = stateOf(await prisma.environment.findUnique({ where: { id: e.id } }) || e); dirty = false; };
+    for (const unit of Object.keys(st.units)) {
+      const pin: any = st.units[unit];
       // scheduled activations whose time has come
-      if (pin?.scheduled && new Date(pin.scheduled.at) <= new Date()) { const s = pin.scheduled; delete pin.scheduled; st.units[unit] = pin; await saveState(e, st);
+      if (pin?.scheduled && new Date(pin.scheduled.at) <= new Date()) { const s = pin.scheduled; delete pin.scheduled; st.units[unit] = pin; await saveState(e, st); dirty = false;
         const u = await prisma.user.findUnique({ where: { id: s.approverId } }).catch(() => null);
-        await activate(e.id, { ...s, at: null }, { userId: s.approverId, email: u?.email } as any).catch(() => {}); n++; continue; }
+        const by = { userId: s.approverId, email: u?.email } as any;
+        try { await activate(e.id, { ...s, at: null }, by); await again(); }
+        catch (err: any) {
+          // nobody is at the screen when the time comes: what stopped it is kept beside the unit and in the change history
+          const message = String(err?.message || err); await again(); const now: any = st.units[unit] ||= { history: [] };
+          if (now.releaseId !== s.releaseId && now.canary?.releaseId !== s.releaseId) { now.missed = { releaseId: s.releaseId, at: s.at, message }; await saveState(e, st);
+            await audit(e.projectId, by, 'unit.activate.failed', s.releaseId, { env: e.name, unit, at: s.at, message }).catch(() => {}); }
+        }
+        n++; continue; }
       const w = pin?.watch; if (!w || w.ended || new Date(w.until) < new Date(Date.now() - 60_000)) continue;
       const th = w.thresholds || DEFAULT_TH; const since = new Date(w.since);
       const now = await metrics(e.name, w.releaseId, since);
@@ -648,7 +659,7 @@ export async function checkWatches() {
       for (const a of alerts) if (!w.alerts.some((x: any) => x.message === a)) w.alerts.push({ at: new Date().toISOString(), kind: 'threshold', message: a });
       if (new Date(w.until) < new Date()) w.ended = 'watch over';
       pin.watch = w; st.units[unit] = pin; dirty = true;
-      if (alerts.length && w.autoRollback) { await saveState(e, st); dirty = false; await autoRollback(e.id, unit, { userId: w.by } as any, alerts[0]); n++; }
+      if (alerts.length && w.autoRollback) { await saveState(e, st); dirty = false; await autoRollback(e.id, unit, { userId: w.by } as any, alerts[0]); await again(); n++; }
     }
     if (dirty) await saveState(e, st);
   }
@@ -699,7 +710,7 @@ export async function overview(projectIdOrSlug: string, user: AuthUser) {
     environments: envs.map(e => ({ id: e.id, name: e.name })),
     units: units.map(u => {
       const mine = rels.filter(r => (r.manifest as any).unit === u.id);
-      const live = Object.fromEntries(envs.map(e => { const pin = stateOf(e).units[u.id] || {}; return [e.name, { releaseId: pin.releaseId || null, release: name(pin.releaseId), canary: pin.canary ? { release: name(pin.canary.releaseId), percent: pin.canary.percent } : null, scheduled: pin.scheduled ? { release: name(pin.scheduled.releaseId), at: pin.scheduled.at } : null, smoke: pin.smoke || null, watch: pin.watch || null, history: (pin.history || []).slice(-10) }]; }));
+      const live = Object.fromEntries(envs.map(e => { const pin = stateOf(e).units[u.id] || {}; return [e.name, { releaseId: pin.releaseId || null, release: name(pin.releaseId), canary: pin.canary ? { release: name(pin.canary.releaseId), percent: pin.canary.percent } : null, scheduled: pin.scheduled ? { release: name(pin.scheduled.releaseId), at: pin.scheduled.at } : null, missed: pin.missed ? { release: name(pin.missed.releaseId), at: pin.missed.at, message: pin.missed.message } : null, smoke: pin.smoke || null, watch: pin.watch || null, history: (pin.history || []).slice(-10) }]; }));
       // a shared rule with a newer approved release than the version this product runs: adopt when ready
       const updates = u.kind === 'product' ? edges.filter(e => e.from === u.id && e.to.startsWith('shared_rule:')).map(e => {
         const latest = latestShared.get(e.to); const pinned = (mine.find(r => r.status === 'PUBLISHED')?.manifest as any)?.pins?.find((x: any) => x.unit === e.to)?.version ?? null;

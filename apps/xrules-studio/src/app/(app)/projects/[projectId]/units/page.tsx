@@ -124,13 +124,13 @@ export default function UnitsPage() {
           </Table></div>}
         <h2 className={ov.pending?.length ? 'text-[16px] mb-2' : 'sr-only'}>Units</h2>
         <Table head={[{ label: 'Unit', width: '28%' }, { label: 'Latest release', width: '26%' }, 'Live', { label: '', width: '110px' }, { label: '', width: '48px' }]} empty={units.length ? null : <Empty>No product, scorecard, model or shared rule to release yet</Empty>}>
-          {units.map(u => { const at = envs.map(e => ({ e, l: u.live[e.name] || {} })); const lives = at.filter(x => x.l.release || x.l.canary || x.l.scheduled);
+          {units.map(u => { const at = envs.map(e => ({ e, l: u.live[e.name] || {} })); const lives = at.filter(x => x.l.release || x.l.canary || x.l.scheduled || x.l.missed);
             const ready = mayRelease && u.latest?.status === 'approved' && at.some(x => x.l.releaseId !== u.latest.id); return (
             <tr key={u.id}>
               <Td className={cell}><button type="button" title={`Releases of ${u.name}`} className="text-left font-semibold text-[#0f62fe] hover:underline" onClick={() => { setPick(u.id); setTab('Releases'); }}>{u.name}</button>
                 <div className={small}>{u.label}</div>{u.updates?.length > 0 && <div className="text-[12.5px] leading-[18px] text-[#8a3800]">{updateWords(u)}</div>}</Td>
               <Td className={cell}>{u.latest ? <><div>{u.latest.name}</div><div className="text-[12.5px]"><ReleaseState status={u.latest.status} /></div></> : 'None yet'}</Td>
-              <Td className={cell}>{!lives.length ? 'Nowhere' : lives.map(({ e, l }) => { const alert: string = l.watch?.alerts?.length > 0 ? l.watch.alerts[l.watch.alerts.length - 1].message : ''; const facts = liveFacts(l); return (
+              <Td className={cell}>{!lives.length ? 'Nowhere' : lives.map(({ e, l }) => { const alert: string = l.missed ? `${l.missed.release} did not go live at ${fmtTime(l.missed.at)}: ${l.missed.message}` : l.watch?.alerts?.length > 0 ? l.watch.alerts[l.watch.alerts.length - 1].message : ''; const facts = liveFacts(l); return (
                 <div key={e.id} className="mb-1 last:mb-0"><span className="text-[#525252]">{e.name}</span> {l.release || 'nothing'}{(alert || facts) && <div className={small}>{alert && <span className="text-[#da1e28]">{alert}{facts && ' · '}</span>}{facts}</div>}</div>); })}</Td>
               <Td className="!px-1">{ready && <Btn kind="tertiary" className="!h-8" aria-label={`Put ${u.latest.name} live`} onClick={() => startLive(u.latest)}>Put live</Btn>}</Td>
               <Td className="!px-2"><OverflowMenu small label={`More actions for ${u.name}`} items={[

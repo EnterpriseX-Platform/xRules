@@ -218,3 +218,17 @@ test('requests that wait for the sign-off of Validation are counted for Validati
   assert.deepEqual((await gov.pending('p1', P.mv)).toDecide.map((r: any) => r.id), ['calc']); assert.equal((await gov.counts('p1', P.none)).forMe, 0); assert.equal((await gov.counts('p1', P.pa)).forMe, 3);
   setTeams([team('Policy Approver', ['pa']), team('Readers', ['mv'], { rights: { products: ['view'] } })]); assert.equal((await gov.counts('p1', P.mv)).forMe, 0);
 });
+
+test('a planned go-live is kept when another unit of the environment is watched, and one that cannot happen is told', async () => {
+  const past = new Date(Date.now() - 60_000).toISOString(), later = new Date(Date.now() + 1_200_000).toISOString();
+  release('R1'); release('R2');
+  const plan = (releaseId: string) => ({ history: [], scheduled: { releaseId, at: past, approverId: 'ops', approvedBy: 'ops', smoke: false } });
+  env('live', 'Live', { overrides: { units: { 'scorecard:a': { ...plan('R2'), releaseId: 'R1' }, 'scorecard:gone': plan('nowhere'), 'scorecard:z': { releaseId: 'R1', history: [], watch: { releaseId: 'R1', since: past, until: later, alerts: [] } } } } });
+  for (const u of ['scorecard:a', 'scorecard:gone']) { const o = get('environment', 'live').overrides; o.units[u].scheduled.unit = u; }
+  await units.checkWatches();
+  const at = get('environment', 'live').overrides.units;
+  assert.equal(at['scorecard:a'].releaseId, 'R2'); assert.equal(at['scorecard:a'].scheduled, undefined); assert.equal(at['scorecard:a'].missed, undefined);
+  assert.ok(at['scorecard:z'].watch.last);   // the watch of the other unit was saved after it
+  assert.equal(at['scorecard:gone'].releaseId, undefined); assert.equal(at['scorecard:gone'].missed.releaseId, 'nowhere'); assert.match(at['scorecard:gone'].missed.message, /release/i);
+  assert.ok(db('auditLog').some(a => a.action === 'unit.activate.failed'));
+});
