@@ -10,6 +10,7 @@ import { Notice, PageHead, Table, Td, Tag, Btn, Modal, Panel, SearchBox, Tabs, f
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Empty } from '@/components/ui/frame';
 import { BULK_STATUS as STATUS } from '@/components/pipeline/status';
+import { RunStatsLine, RunStatsTable } from './RunStats';
 
 const ROW: Record<string, [any, string]> = { PASSED: ['green', 'Passed'], FAILED: ['orange', 'Failed'], ERROR: ['red', 'Error'], PENDING: ['gray', 'Pending'] };
 
@@ -63,6 +64,7 @@ export default function BulkRunPage() {
           {rate > 0 && <span className="tabular-nums text-[14px] text-[#525252]">{rate.toFixed(1)} rows/s</span>}
         </div>}
         <div className="text-[14px] tabular-nums">Passed <b>{r.passed.toLocaleString()}</b> · Failed <b>{r.failed.toLocaleString()}</b> · Errors <b>{r.errored.toLocaleString()}</b>{!goes && <span className="text-[#525252]"> · {r.processed.toLocaleString()} of {r.total.toLocaleString()} rows{rate > 0 ? `, ${rate.toFixed(1)} rows/s` : ''}</span>}</div>
+        <RunStatsLine stats={r.summary?.stats} />
       </Panel>
       <Tabs tabs={['Rows', 'By rule', 'Compare']} value={tab} onChange={setTab} />
       {tab === 'Rows' && (notYours(rowsError) ? <Notice>{notYours(rowsError)}</Notice> : <>
@@ -86,6 +88,7 @@ export default function BulkRunPage() {
         {notYours(cmpError) && <Notice>{notYours(cmpError)}</Notice>}
         {cmp && <>
           <div className="text-[14px] mb-3">Changed: <b>{cmp.changed}</b> rows · {Object.entries(cmp.counts).map(([k, v]) => `${k.split('→').map(p => cased(p.trim())).join(' → ')} ${v}`).join(' · ') || 'None'}</div>
+          <RunStatsTable stats={cmp.stats} />
           <Table head={['Row', 'Before', 'Now']} empty={cmp.rows.length ? null : <Empty>No row changed</Empty>}>{cmp.rows.map((x: any) => <tr key={x.idx}><Td>Row {x.idx + 1}</Td><Td>{ROW[x.before][1]}</Td><Td><Tag tone={ROW[x.now][0]}>{ROW[x.now][1]}</Tag></Td></tr>)}</Table>
         </>}
       </>}

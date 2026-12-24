@@ -17,6 +17,7 @@ import { TEAMS, hasTeam, teamsFor } from './teams.js';
 import { contractOf, evaluate } from './scorecards.js';
 import { isOver } from '../services/effective.js';
 import { dayIn, zoneOf } from './decision-day.js';
+import { ksAuc } from './ranking.js';
 
 export type Line = { ok: boolean; name: string; detail?: string; value?: any };
 export type SuiteResult = { key: string; artifact: string; artifactType: 'topic' | 'scorecard' | 'api'; artifactName: string; team: string; suite: string; blocking: boolean; lines: Line[]; ok: boolean; ms: number; reused?: boolean; at: string };
@@ -76,16 +77,6 @@ function runner(userId?: string) {
 const expected = (c: CaseRun, path: string) => { const e = c.exps.find((x: any) => x.kind === 'equals' && String(x.path || '').replace(/^\$\.?/, '') === path); return e ? e.value : undefined; };
 
 // ---------- statistics
-function ksAuc(scores: number[], bad: boolean[]) {
-  const n = scores.length; const nb = bad.filter(Boolean).length; const ng = n - nb;
-  if (!nb || !ng) return { ks: null as number | null, auc: null as number | null };
-  // higher score = better (less likely bad)
-  const idx = scores.map((s, i) => i).sort((a, b) => scores[a] - scores[b]);
-  let cb = 0, cg = 0, ks = 0;
-  for (let k = 0; k < n; k++) { const i = idx[k]; if (bad[i]) cb++; else cg++; if (k === n - 1 || scores[idx[k + 1]] !== scores[i]) ks = Math.max(ks, Math.abs(cb / nb - cg / ng)); }
-  let wins = 0; for (let i = 0; i < n; i++) if (bad[i]) for (let j = 0; j < n; j++) if (!bad[j]) wins += scores[j] > scores[i] ? 1 : scores[j] === scores[i] ? 0.5 : 0;
-  return { ks, auc: wins / (nb * ng) };
-}
 function psi(base: number[], cur: number[], bins = 10) {
   if (!base.length || !cur.length) return null;
   const s = [...base].sort((a, b) => a - b); const cuts = Array.from({ length: bins - 1 }, (_, i) => s[Math.floor(((i + 1) * s.length) / bins)]);
