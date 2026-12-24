@@ -7,6 +7,7 @@ import { useDevMode } from '@/lib/devmode';
 import { checksOf, leafPaths, readPath, setBy, showValue, stepActed, stepErrors, stepValues, type Checked } from '@/lib/product-test';
 import { SetRows } from '@/components/test/SetBy';
 import { linkCls, stepHref } from './step-link';
+import { CaseCause } from './CaseCause';
 
 type Label = (p: string) => string;
 /** A section that starts closed: "Show 4 that match". */
@@ -76,6 +77,7 @@ export function CaseDetail({ projectId, topicId, c, label, decisions }: { projec
       {failed.length > 0 ? <section><h3 className="m-0 text-[14px] font-semibold text-[#161616]">{failed.length} value{failed.length === 1 ? '' : 's'} failed</h3>
           <div className="divide-y divide-[#e0e0e0]">{failed.map((k, i) => <Failed key={i} k={k} label={label} trace={trace} projectId={projectId} decisions={decisions} caseId={c.id} />)}</div></section>
         : <div className="text-[14px] text-[#161616]">{c.lastStatus === 'PASS' ? 'Every value matches' : 'Not run yet'}</div>}
+      <CaseCause c={c} label={label} />
       {notes.length > 0 && <ul className="m-0 p-0 list-none text-[13px] text-[#6f6f6f]">{notes.map((k, i) => <li key={i} className="py-0.5 break-words">{k.message}</li>)}</ul>}
       <StepList projectId={projectId} trace={trace} label={label} decisions={decisions} caseId={c.id} about={failed.map(k => k.path).filter(Boolean)} />
       {c.inputHidden && <div className="text-[14px] text-[#525252]">Recorded decision: you may not see its data</div>}
