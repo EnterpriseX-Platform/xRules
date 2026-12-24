@@ -101,7 +101,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
                 {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v, c?.type) === 'unknown' && !!words;
                   return <td key={ci} className={`${td} ${ci === 0 ? 'border-l-2 border-l-[#8d8d8d]' : ''}`}>
                     <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'No data with this name: put text in quotes, or type the name of the data' : resultOf(v) || undefined}
-                      className={`${FIELD} !h-10 ${typeof v === 'number' ? 'text-right' : ''} ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}
+                      className={`${FIELD} !h-10 ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}
                 {hasWhy && <td className={`${td} !px-2`}><span className="block truncate max-w-[260px]" title={why(r)}>{why(r)}</span></td>}
                 {hasState && <td className={`${td} !px-2 text-[13px] ${changed!.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed!.get(ri) || ''}</td>}
                 <td className={td}><EditText value={r.annotation || ''} aria-label={`Note, line ${n}`} title={r.annotation || undefined} className={`${FIELD} !h-10`} onDone={t => onChange(setLine(latest.current, ri, { annotation: t }))} /></td>
