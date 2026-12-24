@@ -4,6 +4,8 @@ const DAY = 86_400_000; const HOUR = 3_600_000; const MINUTE = 60_000;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const span = (ms: number) => (ms >= DAY ? count(Math.floor(ms / DAY), 'day') : ms >= HOUR ? count(Math.floor(ms / HOUR), 'hour') : count(Math.max(1, Math.floor(ms / MINUTE)), 'minute'));
 const day = (at: number) => new Date(at).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
+/** A calendar day ("2027-03-15") in words: the same day wherever it is read. */
+export const dayWord = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 /** "just now", "3 hours ago", and the date itself once it is more than 30 days back. Empty without a time. */
 export function timeAgo(at?: string | null, now = Date.now()): string {

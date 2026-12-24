@@ -11,6 +11,7 @@ import { api, downloadFile } from '@/lib/api';
 import { PageHead, Panel, Table, Td, Btn, Input, Modal, Notice, DropZone, SearchBox, fmtTime } from '@/components/pipeline/ui';
 import { Empty, OverflowMenu, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { dayWord } from '@/lib/when-words';
 import { afterGoLive } from '@/lib/after-live';
 import { useCan, usePerms } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
@@ -42,7 +43,7 @@ function unitWords(ref: string, units: any[]): string {
 }
 
 // what is under way in one environment, in one line
-const liveFacts = (l: any): string => [l.canary && `${l.canary.percent}% of calls: ${l.canary.release}`, l.scheduled && `${l.scheduled.release} at ${fmtTime(l.scheduled.at)}`,
+const liveFacts = (l: any): string => [l.canary && `${l.canary.percent}% of calls: ${l.canary.release}`, l.scheduled && `${l.scheduled.release} ${l.scheduled.waitsUntil ? `waits for the freeze that ends on ${dayWord(l.scheduled.waitsUntil)}` : `at ${fmtTime(l.scheduled.at)}`}`,
   l.smoke && (l.smoke.error ? 'Cases failed' : `${l.smoke.passed} of ${l.smoke.total} cases pass`), l.watch && !l.watch.ended && `watching until ${fmtTime(l.watch.until)}`].filter(Boolean).join(' · ');
 /** What needs a look: first what is wrong with the release that is live, then a planned one that did not go live. */
 const alertOf = (l: any): string => { const a = (l.watch?.alerts || []) as any[]; return [(a.find(x => x.kind === 'rollback') || a[a.length - 1])?.message, l.missed && `${l.missed.release} did not go live at ${fmtTime(l.missed.at)}: ${l.missed.message}`].filter(Boolean).join(' · '); };

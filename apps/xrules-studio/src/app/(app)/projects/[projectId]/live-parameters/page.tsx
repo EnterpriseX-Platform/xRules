@@ -12,13 +12,14 @@ import { api, projectsApi } from '@/lib/api';
 import { PageHead, Btn, Input, Modal, Notice, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Empty, WorkArea } from '@/components/ui/frame';
+import { dayWord } from '@/lib/when-words';
 import { settingSource, sourceText } from '@/lib/setting-source';
 import { showValue } from '@/lib/product-test';
 import { usePerms, useCan } from '@/lib/perms';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const key = (id: string, p: string) => `${id}|${p}`;
-const stateOf = (r: any): [tone: 'green' | 'blue' | 'orange' | 'red' | 'gray', word: string, since?: string] => r.status === 'APPROVED' ? (r.snapshot?.applied ? ['green', 'Live', `since ${fmtTime(r.snapshot.appliedAt)}`] : ['blue', 'Approved', `live at ${fmtTime(r.snapshot?.effectiveAt)}`])
+const stateOf = (r: any): [tone: 'green' | 'blue' | 'orange' | 'red' | 'gray', word: string, since?: string] => r.status === 'APPROVED' ? (r.snapshot?.applied ? ['green', 'Live', `since ${fmtTime(r.snapshot.appliedAt)}`] : ['blue', 'Approved', r.snapshot?.waited ? `waits for the freeze that ends on ${dayWord(r.snapshot.waited.until)}` : `live at ${fmtTime(r.snapshot?.effectiveAt)}`])
   : r.status === 'PENDING' ? ['orange', 'Waiting for approval'] : r.status === 'REJECTED' ? ['red', 'Rejected'] : ['gray', 'Withdrawn'];
 const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[12.5px] leading-[18px] text-[#525252]';
 
@@ -131,7 +132,7 @@ export default function LiveParametersPage() {
       </Table>}
 
       {tab === 'history' && <Table head={['Change', { label: 'What', width: '190px' }, { label: 'By', width: '22%' }, { label: 'When', width: '180px' }]} empty={!data || data.audit?.length ? null : <Empty>Nothing has changed yet</Empty>}>
-        {(data?.audit || []).map((a: any, i: number) => <tr key={i}><Td className={cell}>{whatOf(a) || '—'}</Td><Td className={cell}>{a.action === 'live_param.apply' ? 'Went live' : a.action === 'live_param.request' ? 'Asked for' : a.action === 'live_param.tunable' ? (a.details?.tunable ? 'Made a live setting' : 'No longer a live setting') : 'Changed'}</Td>
+        {(data?.audit || []).map((a: any, i: number) => <tr key={i}><Td className={cell}>{whatOf(a) || '—'}</Td><Td className={cell}>{a.action === 'live_param.apply' ? 'Went live' : a.action === 'live_param.request' ? 'Asked for' : a.action === 'live_param.waits' ? 'Waits for the end of a freeze' : a.action === 'live_param.tunable' ? (a.details?.tunable ? 'Made a live setting' : 'No longer a live setting') : 'Changed'}</Td>
           <Td className={cell}>{a.by || a.details?.approvedBy || '—'}</Td><Td>{fmtTime(a.at)}</Td></tr>)}
       </Table>}
     </div>
