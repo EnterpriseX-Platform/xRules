@@ -4,8 +4,10 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { db, person, reset } from './fakes.js';
+import { createBulkRun } from '../platform/bulk.js';
 import { invalidateGateway } from '../platform/gateway-flow.js';
 import { invalidateArtifacts } from '../platform/runner.js';
+import { runCase } from '../platform/testing.js';
 import gateway, { invalidateRoutes } from '../routes/gateway.routes.js';
 import { forgetApiKeys } from '../services/apikeys.service.js';
 import { openapi31 } from '../services/apiops.service.js';
@@ -97,6 +99,16 @@ test('"Try it" takes the body as the API does, and the description says so', asy
   const doc = async () => ((await openapi31({ tenant: 'demo', version: 1 })).paths['/loan'].post.requestBody); const said = await doc();
   assert.equal(said.description, 'Send the fields as shown. Dotted names and nested objects are both accepted.'); assert.doesNotMatch(JSON.stringify(said), /x-body/);
   db('apiOperation')[0].requestSchema = NEEDS; assert.equal('description' in await doc(), false);
+});
+test('a test case and a run over many rows take the body as the API does', async () => {
+  api({ ...NEEDS, ...BOTH }); const boss = person('boss', 'ADMIN');
+  const kase = (id: string, body: any, expectations: any[]) => db('testCase').push({ id, projectId: 'p1', name: id, targetType: 'operation', targetId: 'o1', input: { body }, expectations, deletedAt: null, ...at() });
+  kase('flat', { 'Application.Id': 'a1' }, [{ kind: 'equals', path: 'Application.Id', value: 'a1' }]); kase('two', { Age: 3 }, [{ kind: 'status', value: 400 }, { kind: 'equals', path: 'error.code', value: 'INVALID_REQUEST' }]);
+  for (const id of ['flat', 'two']) assert.equal((await runCase(id, boss)).pass, true, id);
+  const run = (rows: any[]) => createBulkRun({ projectId: 'p1', targetType: 'operation', target: 'o1', source: { kind: 'rows', rows } }, boss);
+  await run([{ 'Application.Id': 'a1' }, { Id: 'a2' }]); assert.deepEqual(db('bulkRunRow').map(r => r.input), [{ Application: { Id: 'a1' } }, { Application: { Id: 'a2' } }]);
+  await assert.rejects(run([{ Id: 'a' }, { Age: 3 }]), /Row 2: Age is in Application and Applicant/); assert.equal(db('bulkRun').length, 1);
+  db('apiOperation')[0].requestSchema = NEEDS; db('bulkRunRow').length = 0; await run([{ 'Application.Id': 'a1' }]); assert.deepEqual(db('bulkRunRow').map(r => r.input), [{ 'Application.Id': 'a1' }]);
 });
 test('the choice is a change of the contract, and a schema that is made again keeps it', () => {
   const words = (a: any, b: any) => diff('POST /loan', { request: a }, { request: b }).map(c => [c.path, c.change, c.breaking]);
