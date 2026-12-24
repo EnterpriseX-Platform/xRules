@@ -34,7 +34,7 @@ export function signinPage(o) {
   <input id="email" name="email" type="text" inputmode="email" autocapitalize="none" spellcheck="false" required autocomplete="username"${known ? "" : " autofocus"} value="${esc(o.email)}"${bad}></div>
   <div><label for="password">Password</label>
   <input id="password" name="password" type="password" required autocomplete="current-password"${known ? " autofocus" : ""}${bad}></div>
-  ${o.error ? `<p id="err" class="notice" role="alert">${esc(o.error)}</p>` : ""}
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}
   <button type="submit" class="primary">Sign in</button>
 </form>` });
 }
