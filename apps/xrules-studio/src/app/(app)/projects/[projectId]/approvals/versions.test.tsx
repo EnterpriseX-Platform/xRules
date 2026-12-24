@@ -19,14 +19,16 @@ test('a model version opens with its figures beside the live ones, and a rule sa
   const base = { projectId: 'p1', status: 'PENDING', submittedBy: 'ann@example.com', createdAt: '2024-01-01T00:00:00Z' };
   qc.setQueryData(['tenant'], { role: 'MEMBER', perms: { admin: false, integrate: false, write: true, approve: true } }); qc.setQueryData(['project', 'p1'], { id: 'p1', myRole: 'EDITOR' });
   qc.setQueryData(['reviews', 'p1'], [{ ...base, id: 'm', targetType: 'model_version', targetId: 'v2', title: 'Risk version 2', due: '2024-01-02T00:00:00Z', hasEvidence: true, snapshot: { modelId: 'mo', version: 2, liveVersion: 1, metrics: { auc: 0.75 }, liveMetrics: { auc: 0.7 } }, evidence: { readsChanged: ['List Provinces changed'] } },
-    { ...base, id: 'r', targetType: 'rule', targetId: 'r1', title: 'Age', snapshot: { type: 'DECISION_TABLE', definition: {} } }]);
-  for (const id of ['m', 'r']) qc.setQueryData(['review-gate', id, true], { canApprove: true, blocks: [] });
+    { ...base, id: 'r', targetType: 'rule', targetId: 'r1', title: 'Age', snapshot: { type: 'DECISION_TABLE', definition: {} } },
+    { ...base, id: 'g', targetType: 'release_promote', targetId: 'rel', title: 'R2 to UAT', snapshot: { stage: 'UAT', release: 'R2' }, evidence: { tests: { total: 5, passed: 5 }, checks: { at: '2024-01-01T00:00:00Z', gate: 'all', products: [{ product: 'Gold Card', checks: 12, passed: 12 }], tests: { total: 5, passed: 5 } } } }]);
+  for (const id of ['m', 'r', 'g']) qc.setQueryData(['review-gate', id, true], { canApprove: true, blocks: [] });
   qc.setQueryData(['rule', 'r1'], { id: 'r1', name: 'Age', type: 'DECISION_TABLE', topicId: 't1', topic: { id: 't1' } });
   const root = createRoot(document.getElementById('root')!); const settle = () => act(() => new Promise<void>(r => setTimeout(r, 60)));
   t.after(async () => { await act(async () => root.unmount()); qc.clear(); dom.window.close(); });
   const open = async (q: string) => { await act(async () => { root.render(<AppRouterContext.Provider value={{} as any}><PathParamsContext.Provider value={{ projectId: 'p1' }}><SearchParamsContext.Provider value={new URLSearchParams(q)}>
     <QueryClientProvider client={qc}><ApprovalsPage key={q} /></QueryClientProvider></SearchParamsContext.Provider></PathParamsContext.Provider></AppRouterContext.Provider>); }); await settle(); return document.body.textContent || ''; };
   const list = await open('tab=all'); assert.match(list, /Due/); assert.match(list, /overdue/); assert.match(list, /Attached/); assert.match(list, /Model version/);
+  await open('review=g'); assert.match(document.querySelector('[data-testid="go-live-checks"]')?.textContent || '', /^Gold Card 12 of 12 checks · 5 of 5 tests/, 'what was checked is read before the move is approved');
   const m = await open('review=m'); assert.match(m, /AUC/); assert.match(m, /0\.75/); assert.match(m, /Also taken alongList Provinces changed/); assert.match(m, /Approve and put live/); assert.match(m, /Open the model/); assert.deepEqual(sent, [], 'no test run for a version');
   assert.match(await open('review=r'), /Approve and go live/);
 });
