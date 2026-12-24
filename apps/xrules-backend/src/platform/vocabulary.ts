@@ -152,7 +152,9 @@ export async function upsertTerm(data: { id?: string; projectId: string; term: s
   if (/[\s]/.test(data.path)) throw new ValidationError('path must not contain spaces');
   const fields = wordRow(data);
   const clash = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, term: fields.term, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
-  if (data.id || clash) { await assertEdit(p.id, user, 'data'); await assertNotFrozen(p.id, user); }   // an existing word changes; a new one is read by nothing yet
+  if (data.id || clash) { await assertEdit(p.id, user, 'data'); await assertNotFrozen(p.id, user); }   // an existing word changes
+  // a new one is read by nothing yet, unless there is a word for the same data: its type, list and total are those of all its words
+  else if (await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, path: fields.path, deletedAt: null }, select: { id: true } })) await assertNotFrozen(p.id, user);
   if (data.id) {
     if (clash) throw new ValidationError(`"${fields.term}" is already a term`);
     const t = await prisma.vocabularyTerm.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');

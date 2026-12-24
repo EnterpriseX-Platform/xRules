@@ -422,6 +422,8 @@ export async function envValues(projectId: string, env: string, user: AuthUser) 
 }
 export async function setEnvValues(data: { projectId: string; env: string; values: { key: string; value?: any; secretRef?: string; override?: boolean; remove?: boolean }[] }, user: AuthUser) {
   const p = await assertReleaser(data.projectId, user); const e = await envOf(p.id, data.env);
+  // a value is part of what a release is asked (decide), so it waits for the end of a freeze; a reference to a secret is not, and is changed when the secret is
+  const now: Record<string, any> = stateOf(e).values; if ((data.values || []).some(v => { const was = now[String(v.key || '').trim()]; return (!v.remove && !v.secretRef) || (was && !was.secretRef); })) await assertNotFrozen(p.id, user);
   await changeState(e.id, s => {
     for (const v of data.values || []) {
       const k = String(v.key || '').trim(); if (!/^[A-Za-z][\w.-]*$/.test(k)) throw new ValidationError(`"${k}" is not a key name (letters, digits, dot)`);
