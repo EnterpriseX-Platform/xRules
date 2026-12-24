@@ -90,6 +90,12 @@ test('a whole release: another one waits, one that ran there before goes back', 
   await waits(envs.pinRelease('live', 'R3', P.ops)); assert.equal(get('environment', 'live').releaseId, 'R2'); await envs.pinRelease('live', 'R1', P.ops); assert.equal(get('environment', 'live').releaseId, 'R1');
   frozen(named('ops')); await envs.pinRelease('live', 'R3', P.ops); assert.equal(get('environment', 'live').releaseId, 'R3');
 });
+test('a value of an environment waits, for a release is asked with it; a reference to a secret does not', async () => {
+  env('prod', 'PROD', { overrides: { values: { rate: { value: 7 }, key: { secretRef: 'env:A' } } } }); frozen(); const set = (v: any) => units.setEnvValues({ projectId: 'p1', env: 'PROD', values: [v] }, P.ops); const values = () => get('environment', 'prod').overrides.values;
+  for (const v of [{ key: 'rate', value: 8 }, { key: 'cap', value: 1 }, { key: 'rate', remove: true }, { key: ' rate ', secretRef: 'env:B' }, { key: 'key', value: 1 }]) await waits(set(v));
+  assert.deepEqual(values(), { rate: { value: 7 }, key: { secretRef: 'env:A' } }); await set({ key: 'key', secretRef: 'env:B' }); assert.equal(values().key.secretRef, 'env:B'); await set({ key: 'key', remove: true }); assert.deepEqual(values(), { rate: { value: 7 } });
+  over(); await set({ key: 'rate', value: 8 }); assert.equal(values().rate.value, 8);
+});
 
 // ---------------------------------------------------------------- the way back
 test('a unit is rolled back during a freeze: asked for, approved, done', async () => {
@@ -103,6 +109,19 @@ test('a release that fails its checks is taken out by itself, also with a plan t
 });
 test('the whole project goes back to an earlier release', async () => {
   frozen(); release('R1'); release('R2'); env('main', 'UAT', { releaseId: 'R2' }); process.env.XRULES_ENV = 'UAT'; const next: any = await ops.performRollback('R1', P.boss); assert.equal(get('environment', 'main').releaseId, next.release.id);
+});
+test('a roll back does not go forward to a release that never ran, neither asked for nor approved', async () => {
+  const on = (n: number) => ({ createdAt: new Date(1_600_000_000_000 + n * 60_000) }); release('R1', on(1)); release('R2', on(2)); release('R3', on(3)); env('main', 'UAT', { releaseId: 'R2' }); process.env.XRULES_ENV = 'UAT';
+  const forward = /frozen .+R3 is newer than the release that runs and never ran itself/; const ask = (id: string, by = P.ops) => ops.requestRollback(id, undefined, by) as Promise<any>; const runs = () => get('release', get('environment', 'main').releaseId);
+  const early = await ask('R3'); frozen(); await waits(gov.decide(early.id, 'APPROVED', undefined, P.pa), forward); assert.equal(runs().id, 'R2'); await waits(ask('R3'), forward);
+  // to an earlier one it goes, whether it ran here or not
+  const back = await ask('R1'); await gov.decide(back.id, 'APPROVED', undefined, P.pa); assert.equal(runs().manifest.rolledBackFrom, 'R1');
+  // the release a roll back makes is new, what it holds is not; the one it replaced ran here
+  await waits(ask('R3'), forward); const again = await ask('R2'); await gov.decide(again.id, 'APPROVED', undefined, P.pa); assert.equal(runs().manifest.rolledBackFrom, 'R2');
+  frozen(named('ops')); const now = await ask('R3'); await gov.decide(now.id, 'APPROVED', undefined, P.pa); assert.equal(runs().manifest.rolledBackFrom, 'R3', 'asked for by somebody who is named');
+});
+test('without a release on this server a roll back always goes back', async () => {
+  release('R1'); process.env.XRULES_ENV = 'UAT'; frozen(); await ops.requestRollback('R1', undefined, P.ops); env('main', 'UAT'); await ops.requestRollback('R1', undefined, P.ops); assert.equal(db('reviewRequest').filter(r => r.status === 'PENDING').length, 1);
 });
 test('a fix session repairs a rule in production, and takes that back', async () => {
   frozen(); settings({ breakglass: { members: ['boss'], sessions: [{ id: 's', userId: 'boss', email: 'boss@x', reason: 'x', minutes: 60, status: 'ACTIVE', requestedAt: minutes(-1), startedAt: minutes(-1), expiresAt: minutes(60) }] } });

@@ -27,6 +27,7 @@ import * as scorecards from '../platform/scorecards.js';
 import * as optimise from '../platform/optimise.js';
 import * as cowork from '../platform/cowork.js';
 import * as ops from '../platform/ops.js';
+import * as ml from '../platform/ml.js';
 import * as testing from '../platform/testing.js';
 import * as monitor from '../platform/decision-monitor.js';
 import * as simulation from '../platform/simulation.js';
@@ -120,6 +121,7 @@ const HELD: [string, (u: any) => Promise<any>, (() => void)?][] = [
   ['a line of a shared rule', u => library.toggleLine('step', { key: 'n:approved', off: true }, u)],
   ['a newer version of a shared rule', u => library.takeNew('step', { force: true }, u)],
   ['an edit of a word', u => vocab.upsertTerm({ id: 'w1', projectId: 'p1', term: 'channel', path: 'channel', type: 'number' }, u)],
+  ['another word for data that has one', u => vocab.upsertTerm({ projectId: 'p1', term: 'way in', path: 'channel', type: 'number' }, u)],
   ['a word removed', u => vocab.deleteTerm('w1', u)],
   ['words imported', u => vocab.bulkTerms({ projectId: 'p1', terms: [{ term: 'branch', path: 'branch' }] }, u)],
   ['a value more of a word', u => vocab.addValue({ projectId: 'p1', path: 'channel', value: 'Branch' }, u)],
@@ -149,6 +151,8 @@ const HELD: [string, (u: any) => Promise<any>, (() => void)?][] = [
   ['a candidate of an optimisation', u => optimise.createDraft('op1', 0, u), () => { db('simulation').push({ id: 'op1', projectId: 'p1', kind: 'OPTIMISE', name: 'O', status: 'SUCCESS', createdAt: new Date(), result: { points: [{ v: [700] }] }, config: { topicId: 't1', params: [{ id: 'x', label: 'x', kind: 'cell', ruleId: 'calc', path: 'lines.0.expr', from: 9, to: 12, original: '650', current: 650 }] } }); }],
   ['a deleted rule back', u => trash.restore('ws1', 'item:del1', u)],
 ];
+const bundle = (parts: any): any => ({ format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: 'elsewhere', project: 'x', environment: 'UAT' }, parts });
+const TRIGGER = { nodes: [{ id: 't', type: 'trigger' }], edges: [] };
 const WHAT = ['topic', 'rule', 'ruleVersion', 'flow', 'flowVersion', 'vocabularyTerm', 'valueSet', 'reasonCode', 'productSetting', 'decisionLimit', 'model', 'project', 'deletedItem', 'reviewRequest', 'auditLog'];
 const written = () => JSON.stringify(WHAT.map(t => db(t)));
 for (const [what, run, before] of HELD) test(`waits: ${what}`, async () => {
@@ -170,6 +174,16 @@ const OPEN: [string, (u: any) => Promise<any>][] = [
   ['tags, notes and folders', async u => { await rules.updateRule('calc', { tags: ['a'], description: 'x' } as any, u); await flows.updateFlow('f1', { tags: ['a'] }, u); await topics.update('t1', { goal: 'Fewer losses' }, u); await folders.moveItem('rule', 'calc', 'fo1', u); }],
   ['a lock', u => rules.setLock('calc', true, u)],
   ['flows that decide nothing', u => flows.updateFlow('f2', { graph: { nodes: [{ id: 't', type: 'trigger' }], edges: [] } }, u)],
+  ['a bundle of flows that decide nothing', async u => {
+    await ops.applyBundle('p1', bundle({ flows: [{ key: 'f2', name: 'f2', kind: 'DATA', graph: TRIGGER }] }), u); assert.deepEqual(get('flow', 'f2').graph, TRIGGER);
+    // neither a decision flow in the file, nor one that is here
+    for (const f of [{ key: 'f2', name: 'f2', kind: 'DECISION', graph: {} }, { key: 'f1', name: 'f1', kind: 'DATA', graph: TRIGGER }]) await held(ops.applyBundle('p1', bundle({ flows: [f] }), u), `${f.key} as ${f.kind}`);
+  }],
+  ['a model back to a version that was live before', async u => {
+    const version = (id: string, v: number, status: string) => db('modelVersion').push({ id, modelId: 'm1', version: v, status, config: { algorithm: 'logistic' }, report: {}, error: null, createdById: 'boss', trainedAt: new Date(), publishedAt: null, createdAt: new Date(), updatedAt: new Date() });
+    version('mv1', 1, 'RETIRED'); version('mv2', 2, 'PUBLISHED'); version('mv3', 3, 'READY');
+    await held(ml.publish('mv3', u), 'a new version'); await ml.publish('mv1', u); assert.deepEqual(['mv1', 'mv2', 'mv3'].map(id => get('modelVersion', id).status), ['PUBLISHED', 'RETIRED', 'READY']);
+  }],
   ['a word nobody reads yet', u => vocab.upsertTerm({ projectId: 'p1', term: 'branch', path: 'branch' }, u)],
   ['what a product is watched for', async u => { await monitor.setProfile('t1', { expectedBad: 0.02 }, u); assert.ok(db('decisionMonitorProfile')[0].expectedBad); }],
   ['alerts', async u => { await monitor.addAlert({ metric: 'decision_psi', topicId: 't1', threshold: 0.2 }, u); assert.equal(db('alertRule').length, 1); }],
@@ -181,7 +195,7 @@ const OPEN: [string, (u: any) => Promise<any>][] = [
   ['running beside the old system', async u => { await shadow.start('t1', {}, u); assert.equal(db('shadowRun').length, 1); await shadow.end('t1', u); }],
   ['asking for a new share, and stopping a challenger', async u => { await experiments.request('e1', { action: 'split', percent: 50 } as any, u); await experiments.request('e1', { action: 'pause' }, u); assert.equal(db('reviewRequest').at(-1).snapshot.action, 'pause'); }],
 ];
-for (const [what, run] of OPEN) test(`goes on: ${what}`, async () => { frozen(); await run(['alerts', 'flows that decide nothing'].includes(what) ? P.boss : P.ann); });   // integration is no work of an editor
+for (const [what, run] of OPEN) test(`goes on: ${what}`, async () => { frozen(); await run(['alerts', 'flows that decide nothing', 'a bundle of flows that decide nothing'].includes(what) ? P.boss : P.ann); });   // integration is no work of an editor
 test('goes on: decisions on calls', async () => {
   frozen(); db('experiment').length = 0; const { output }: any = await runTopic('t1', { score: 700 }, { serve: true, scorecards: false } as any); assert.equal(output.approved, true);
 });
@@ -197,6 +211,7 @@ test('what puts a change live cannot be approved, whatever it is a change of', a
   assert.deepEqual([await of('experiment', { action: 'promote' }), await of('experiment', { action: 'split', percent: 20 }), await of('experiment', { action: 'split', percent: 0 }), await of('experiment', { action: 'pause' }), await of('experiment', { action: 'rollback' })], [true, true, false, false, false]);
   for (const t of ['param_change', 'unit_activate']) { const k = t === 'param_change' ? 'effectiveAt' : 'at'; assert.deepEqual([await of(t), await of(t, { [k]: soon }), await of(t, { [k]: after }), await of(t, { [k]: '2020-01-01T00:00:00Z' })], [true, true, false, true], t); }
   for (const t of ['rollback', 'unit_rollback', 'unit_release', 'api_spec', 'release_promote']) assert.equal(await of(t), false, t);
+  db('modelVersion').push({ id: 'mv1', modelId: 'm1', version: 1, status: 'RETIRED' }, { id: 'mv3', modelId: 'm1', version: 3, status: 'READY' }); assert.deepEqual([await of('model_version', {}, 'mv1'), await of('model_version', {}, 'mv3')], [false, true], 'a version that was live before goes back');
   assert.ok(n > 20); assert.equal(await of('rule', {}, 'x', { projectId: 'p2' }), false);
 });
 test('the approver reads why; the one who was named may approve, and what he asked for may be approved', async () => {
