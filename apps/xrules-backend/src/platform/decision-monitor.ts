@@ -13,9 +13,10 @@ import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, emptyCuts, addDecision, mergeRollup, cutFrom, binOf, binLabels,
-  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, badField, badRates, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
+  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, badField, badRates, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ANY_LIMIT, ENOUGH, MISSING, OTHER,
 } from './drift.js';
 import { savedRates } from './expected-bad.js';
+import { limitsFor } from './limits.js';
 
 export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
 export const WM_KEY = 'decision-monitor-watermark';
@@ -95,7 +96,7 @@ export async function profileOf(topicId: string, create = true) {
 
 // ---------------------------------------------------------------- rollups
 // Timestamp columns hold UTC; raw SQL compares Date parameters in UTC (QA's database session runs Asia/Bangkok).
-type Row = { id: string; at: Date; status: string; input: any; output: any; topic: string | null };
+type Row = { id: string; at: Date; status: string; input: any; output: any; topic: string | null; limits?: any };
 
 async function fold(rows: Row[]) {
   const acc = new Map<string, { topicId: string; projectId: string; hour: Date; r: Rollup }>();
@@ -107,7 +108,7 @@ async function fold(rows: Row[]) {
     const hour = floorHour(new Date(e.at));
     const k = `${e.topic}|${hour.toISOString()}`;
     const a = acc.get(k) || acc.set(k, { topicId: e.topic, projectId: p.projectId, hour, r: emptyRollup() }).get(k)!;
-    addDecision(a.r, toProfile(p), e.input, e.output, e.status !== 'SUCCESS');
+    addDecision(a.r, toProfile(p), e.input, e.output, e.status !== 'SUCCESS', Array.isArray(e.limits) ? e.limits.map(String) : []);
   }
   for (const a of acc.values()) {
     await prisma.$transaction(async tx => {
@@ -122,7 +123,7 @@ async function fold(rows: Row[]) {
   return acc.size;
 }
 
-const SELECT_ROWS = `SELECT e.id, e."createdAt" AS at, e.status, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic
+const SELECT_ROWS = `SELECT e.id, e."createdAt" AS at, e.status, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, e.lineage->'limits' AS limits
   FROM executions e LEFT JOIN flows f ON f.id = e."flowId"`;
 
 /** Fold executions written since the last tick into the hourly rollups. Cursor (createdAt, id) so ties are never counted twice. */
@@ -228,6 +229,13 @@ async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: 
   return { total: s.total, label: 'Earlier period', from: from.toISOString(), to: to.toISOString() };
 }
 
+/** How often each limit of the product was broken: the ones in force now, and those that were broken in the window. Tests and backtests say nothing of it. */
+async function limitRows(t: { id: string; projectId: string }, cur: Rollup, base: Rollup | null) {
+  const live = await limitsFor(t.projectId, t.id); const gone = Object.keys(cur.limits).filter(id => id !== ANY_LIMIT && !live.some(l => l.id === id));
+  const old = gone.length ? await prisma.decisionLimit.findMany({ where: { id: { in: gone }, projectId: t.projectId }, select: { id: true, live: true } }) : [];
+  const ok = cur.n - cur.errors; const row = (id: string, name: string, effect: string | null) => ({ id, name, effect, n: cur.limits[id] || 0, share: rate(cur.limits[id] || 0, ok), before: base ? base.limits[id] || 0 : null });
+  return { any: cur.limits[ANY_LIMIT] || 0, rows: [...live.map(l => row(l.id, l.name, l.effect as string)), ...old.map(l => row(l.id, String((l.live as any)?.name || l.id), (l.live as any)?.effect ?? null))].sort((a, b) => b.n - a.n) };
+}
 const few = (n: number, base: number | null) => n < ENOUGH || (base !== null && base < ENOUGH);
 /** Everything the Decisions page shows for one topic in one window. */
 export async function live(topicId: string, w: Window, user: AuthUser) {
@@ -256,7 +264,7 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
     current: stats(cur.total),
     series: hourly(cur.rows, w.from, w.to),
     score: { field: p.scoreField, psi: scorePsi, n: scoreN, baseN: scoreBaseN, verdict: verdict(scorePsi, few(scoreN, scoreBaseN)), rows: scoreRows },
-    fields, reasons,
+    fields, reasons, limits: await limitRows(t, cur.total, w.baseline === 'expected' ? null : B),
     outcomes: await outcomeTable(topicId, p, w, cur.total, cuts),
     profile: { scoreField: p.scoreField, limitField: p.limitField, approveOutcomes: p.approveOutcomes, keyFields: p.keyFields, expectedBad: p.expectedBad,
       expected: p.expected ? { source: p.expected.source, name: p.expected.name, at: p.expected.at, n: p.expected.n } : null },
@@ -463,6 +471,7 @@ export const DECISION_METRICS: Record<string, { label: string; unit: string }> =
   decision_volume_change: { label: 'Volume change', unit: '%' },
   decision_limit_change: { label: 'Average limit change', unit: '%' },
   decision_bad_rate_gap: { label: 'Bad rate gap to expected', unit: 'points' },
+  decision_limit_breaches: { label: 'Limits broken', unit: 'decisions' },
 };
 
 const BAD_DAYS = 90;     // outcomes come long after the decision: the bad rate is read over these days, whatever the window of the alert
@@ -471,10 +480,11 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
   const topicId = rule.target;
   const t = topicId ? await prisma.topic.findUnique({ where: { id: topicId }, select: { id: true, name: true, product: true, projectId: true } }) : null;
   if (!t) return { value: 0, message: 'Product not found' };
-  const cfg = (rule.config || {}) as { baseline?: BaselineMode; minDecisions?: number };
+  const cfg = (rule.config || {}) as { baseline?: BaselineMode; minDecisions?: number; limitId?: string };
   // whole hours inside the window (rollups are hourly): the last hour at 16:05 is 16:00–16:05, never 15:00–16:05
-  const late = rule.metric === 'decision_bad_rate_gap';
-  const to = new Date(); const start = to.getTime() - (late ? BAD_DAYS * 1440 : Math.max(60, rule.windowMin)) * 60_000; const from = new Date(Math.ceil(start / HOUR) * HOUR);
+  // a broken limit counts from the start of the first hour, or one just before the hour would never be seen
+  const late = rule.metric === 'decision_bad_rate_gap', broken = rule.metric === 'decision_limit_breaches';
+  const to = new Date(); const start = to.getTime() - (late ? BAD_DAYS * 1440 : Math.max(60, rule.windowMin)) * 60_000; const from = new Date((broken ? Math.floor(start / HOUR) : Math.ceil(start / HOUR)) * HOUR);
   const p = await profileOf(topicId);
   const cur = (await sum(topicId, from, to)).total;
   const minN = cfg.minDecisions ?? 30;
@@ -484,6 +494,10 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
       : `&baseline=custom&base_from=${encodeURIComponent(new Date(from.getTime() - 7 * 86400_000).toISOString())}&base_to=${encodeURIComponent(from.toISOString())}`) + (late ? '&tab=outcomes' : ''),
     explore: `/p/${t.projectId}/monitor/explore?from=${encodeURIComponent(floorHour(from).toISOString())}&to=${encodeURIComponent(to.toISOString())}&f=${encodeURIComponent(JSON.stringify({ topic: [t.name] }))}` } as any;
   const what = `${t.product || t.name}`;
+  if (broken) {      // one is enough: no baseline, and no smallest number of decisions
+    const n = cur.limits[cfg.limitId || ANY_LIMIT] || 0; const one = cfg.limitId ? await prisma.decisionLimit.findUnique({ where: { id: cfg.limitId }, select: { live: true } }) : null;
+    return { value: n, message: `${what}: ${n} of ${cur.n} decision${cur.n === 1 ? '' : 's'} broke ${cfg.limitId ? `the limit "${(one?.live as any)?.name || cfg.limitId}"` : 'a limit'}`, details: { ...details, n: cur.n, ...(cfg.limitId && { limitId: cfg.limitId }) } };
+  }
   if (late) {
     const o = await outcomeTable(topicId, p, { from, to, baseline: 'previous' }, cur, p.cuts || {});
     if (o.received < minN) return { value: 0, message: `${o.received} outcomes in ${BAD_DAYS} days (needs ${minN})`, details, noData: true };
@@ -576,8 +590,10 @@ export async function addAlert(body: any, user: AuthUser) {
   await assertEdit(hub.id, user, 'integration');
   const threshold = Number(body.threshold);
   if (!Number.isFinite(threshold) || threshold <= 0) throw new ValidationError('Threshold must be a number above 0');
-  const m = DECISION_METRICS[body.metric];
-  const name = `${t.product || t.name}: ${m.label} over ${threshold}${m.unit === '%' ? '%' : m.unit ? ` ${m.unit}` : ''}`;
+  const m = DECISION_METRICS[body.metric]; const broken = body.metric === 'decision_limit_breaches';
+  const limit = broken && body.limitId ? await prisma.decisionLimit.findFirst({ where: { id: String(body.limitId), projectId: t.projectId, deletedAt: null, OR: [{ topicId: null }, { topicId: t.id }] }, select: { id: true, draft: true, live: true } }) : null; if (broken && body.limitId && !limit) throw new NotFoundError('Limit');
+  const name = broken ? `${t.product || t.name}: ${limit ? `limit "${((limit.live || limit.draft) as any)?.name}"` : 'a limit'} broken by ${threshold} decision${threshold === 1 ? '' : 's'} or more`
+    : `${t.product || t.name}: ${m.label} over ${threshold}${m.unit === '%' ? '%' : m.unit ? ` ${m.unit}` : ''}`;
   return prisma.alertRule.create({ data: { name, metric: body.metric, threshold, windowMin: Number(body.windowMin) || 60, target: t.id, projectId: hub.id,
-    config: { baseline: body.baseline === 'expected' ? 'expected' : 'previous', minDecisions: Number(body.minDecisions) ? leastOf(body.minDecisions) : 30 }, channels: body.channels || [] } });
+    config: { baseline: body.baseline === 'expected' ? 'expected' : 'previous', minDecisions: broken ? 1 : Number(body.minDecisions) ? leastOf(body.minDecisions) : 30, ...(limit && { limitId: limit.id }) }, channels: body.channels || [] } });
 }
