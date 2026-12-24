@@ -107,6 +107,19 @@ test('a caller gets the published version while a draft is open; the Studio read
   assert.equal((await runTopic(topic.id, { score: 640 }, { serve: true })).trace[0].version, 1, 'the trace names the version that ran');
 });
 
+test('a step that approves in spite of a reason gives the text of an approval; the reason stays listed', async () => {
+  for (const [code, text, outcome, priority] of [['M004', 'Income too low', 'Reject', 18], ['RF00', 'Approve', 'Approve', 999]] as const) await prisma.reasonCode.create({ data: { projectId: 'p1', code, text, outcome, result: null, priority, deletedAt: null } } as any);
+  T.topic.find(t => t.id === topic.id)!.settings = { noReason: { outcome: 'Approve', result: 'Refer', code: 'RF00' } };
+  const table = (decision?: string) => ({ hitPolicy: 'STANDARD', inputs: [{ name: 'score' }], outputs: [], rules: [{ inputs: ['>= 600'], outputs: [], reasons: ['M004'], ...(decision && { decision }) }] });
+  Object.assign(row(rule.id), { type: 'DECISION_TABLE', definition: table() }); invalidateArtifacts();
+  const said = async () => { const o = (await runTopic(topic.id, { score: 640 })).output; return [o.outcome, o.reasonText, o.reasons]; };
+  assert.deepEqual(await said(), ['Reject', 'Income too low', ['M004']]);
+  row(rule.id).definition = table('approve'); invalidateArtifacts();
+  assert.deepEqual(await said(), ['approve', 'Approve', ['M004']]);
+  row(rule.id).definition = table('Refer'); invalidateArtifacts();
+  assert.deepEqual(await said(), ['Refer', 'Income too low', ['M004']], 'any other decision keeps the reason');
+});
+
 test('a cached draft run never answers a served call', async () => {
   await writeLive(rule, { message: 'v1', userId: 'u1' });
   Object.assign(row(rule.id), { definition: cut(600), status: 'DRAFT', version: 2 });

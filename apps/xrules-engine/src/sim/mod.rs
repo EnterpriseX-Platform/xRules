@@ -350,6 +350,28 @@ mod tests {
         assert_eq!(js::to_json(o.get("flag").unwrap()), json!("none"));
     }
 
+    /// A step that approves in spite of a reason gives the text of an approval; the reason stays listed
+    #[test]
+    fn an_approval_gives_its_own_text() {
+        for (decision, text) in [("Approve", "Approved"), ("Refer", "Low score")] {
+            let mut v = plan();
+            v["catalogue"].as_array_mut().unwrap().push(
+                json!({ "code": "R00", "text": "Approved", "outcome": "Approve", "result": null, "priority": 999 }),
+            );
+            v["topic"]["noReason"]["code"] = json!("R00");
+            v["steps"] = json!([{ "kind": "table", "name": "last", "formulas": {}, "results": {},
+                "def": { "hitPolicy": "STANDARD", "inputs": [ { "name": "score" } ], "outputs": [],
+                    "rules": [ { "inputs": ["< 600"], "reasons": ["R01"], "decision": decision } ] } }]);
+            let o = topic::Plan::load(&v)
+                .expect("plan loads")
+                .decide(&js::from_json(&json!({ "score": 500 })))
+                .unwrap();
+            assert_eq!(js::to_json(o.get("outcome").unwrap()), json!(decision));
+            assert_eq!(js::to_json(o.get("reasonText").unwrap()), json!(text));
+            assert_eq!(js::to_json(o.get("reasons").unwrap()), json!(["R01"]));
+        }
+    }
+
     /// The API compiles only results that name a word or look like a formula: any other text is the result itself,
     /// in a table with groups or reasons too. Such a product was refused before.
     #[test]

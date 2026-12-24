@@ -484,16 +484,20 @@ impl Plan {
             Rc::from("reason"),
             top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N),
         );
-        // no reason raised: the catalogue's default entry (the topic's "no reason" code) gives the text
-        let rtext = match top.as_ref().and_then(|t| t.text.as_deref()) {
-            Some(t) => V::s(t),
-            None => self
-                .nr_code
-                .as_ref()
-                .and_then(|c| self.cat.by_code.get(c))
-                .and_then(|i| self.cat.list[*i].text.as_deref())
-                .map(V::s)
-                .unwrap_or(V::N),
+        // no reason raised, or a step approved in spite of them: the catalogue's default entry (the topic's "no reason" code) gives the text
+        let plain = self
+            .nr_code
+            .as_ref()
+            .and_then(|c| self.cat.by_code.get(c))
+            .and_then(|i| self.cat.list[*i].text.as_deref());
+        let approved = decision
+            .as_ref()
+            .is_some_and(|d| d.trim().to_lowercase() == self.nr_outcome.trim().to_lowercase());
+        let rtext = match (plain, top.as_ref().and_then(|t| t.text.as_deref())) {
+            (Some(p), _) if approved => V::s(p),
+            (_, Some(t)) => V::s(t),
+            (Some(p), None) => V::s(p),
+            (None, None) => V::N,
         };
         fin.insert(Rc::from("reasonText"), rtext);
         let outcome = match (&decision, &top) {
