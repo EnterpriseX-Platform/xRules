@@ -142,7 +142,7 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
   }
   // an engine that does not know this way to find the day must refuse the plan: it passes over a key it does not know, never a kind of step
   if ((day || set.decisionDateField) && steps[0]?.kind !== 'dated') steps.splice(0, 1, dated(steps[0] ?? { kind: 'calc', name: 'Decision date', lines: [] }));
-  const kept = limitsStep(prep.limits || [], { made: prep.made, outcomes: set.outcomes, words: calcPaths }); if (kept.why) return { why: kept.why }; if (kept.step) steps.push(kept.step);
+  const kept = limitsStep(prep.limits || [], { made: prep.made, outcomes: set.outcomes }); if (kept.why) return { why: kept.why }; if (kept.step) steps.push(kept.step);
   return { plan: {
     product, steps, types, today: dayIn(await zoneOf(t.projectId)).getTime(), ...(day && { day }),
     catalogue: Array.from(prep.base as any[]).map((x: any) => ({ code: x.code, text: x.text ?? null, outcome: x.outcome, result: x.result ?? null, priority: x.priority })),
@@ -150,11 +150,10 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
   } };
 }
 /** The answers live traffic already got, as a version of a run: the limits are counted on them and change none of them. */
-export async function recordedPlan(t: any, sample: any[], limits: Limit[]): Promise<PlanResult> {
+export async function recordedPlan(t: any, limits: Limit[]): Promise<PlanResult> {
   if (!limits.length) return { plan: { recorded: true, steps: [] } };
   const where = { topicId: t.id }, set = topicSettings(t);
   const [rules, flows] = await Promise.all([prisma.rule.findMany({ where, select: { definition: true } }), prisma.flow.findMany({ where, select: { outputSchema: true } })]);
-  const words = [...new Set(sample.slice(0, 50).flatMap(({ __recorded, ...row }: any) => [...pathsOf(row), ...pathsOf(__recorded || {})]))];
-  const { step, why } = limitsStep(limits, { made: madeBy(rules, flows), outcomes: set.outcomes, words }); if (why) return { why };
+  const { step, why } = limitsStep(limits, { made: madeBy(rules, flows), outcomes: set.outcomes }); if (why) return { why };
   return { plan: { recorded: true, steps: step ? [step] : [], today: dayIn(await zoneOf(t.projectId)).getTime(), topic: { decisionDate: set.decisionDate, ...(set.decisionDateField && { decisionDateField: set.decisionDateField }) } } };
 }

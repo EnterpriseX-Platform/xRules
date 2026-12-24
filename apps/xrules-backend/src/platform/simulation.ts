@@ -343,7 +343,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     const { buildPlan, recordedPlan } = await import('./sim-plan.js');
     const { settingOverrides } = await import('./product-settings.js');
     // a candidate's live settings fill the rules as that candidate has them
-    const ps = await Promise.all(V.map((v: any) => (v.recorded ? recordedPlan(t, sample, limits) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day, limits)) : buildPlan(t, v.overrides, sample, v.plan, day, limits))));
+    const ps = await Promise.all(V.map((v: any) => (v.recorded ? recordedPlan(t, limits) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day, limits)) : buildPlan(t, v.overrides, sample, v.plan, day, limits))));
     if (ps.every(p => p.plan)) {
       const plans = ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
@@ -781,7 +781,8 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
     rows = rows.slice(0, n);
   }
   const { buildPlan } = await import('./sim-plan.js');
-  const p = await buildPlan(t, V.overrides, rows, V.plan, day);
+  const limits = await (await import('./limits.js')).limitsFor(t.projectId, t.id);   // the same ones for both
+  const p = await buildPlan(t, V.overrides, rows, V.plan, day, limits);
   if (!p.plan) return { version: V.label, path: 'api', why: p.why };
   const sim = { approve: ['Approve'], lineField: null, riskField: null, segments: [], mask: [] };
   // a made-up dataset: the engine makes the rows itself, and they are compared with the rows the API makes
@@ -790,7 +791,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const key = `check:${(await import('node:crypto')).createHash('sha1').update(body).digest('hex')}`;
   const r = await engineCall(key, async () => body, '/sim/decide', virt ? { side: 'a', from, to: from + rows.length } : { side: 'a', from, rows });
   const inputsSame = virt ? rows.filter((x, i) => JSON.stringify(x) === JSON.stringify(r[i]?.input)).length : null;
-  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan, day });
+  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan, day, limits });
   const close = (a: any, b: any): boolean => {
     if (typeof a === 'number' && typeof b === 'number') return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => close(x, b[i]));

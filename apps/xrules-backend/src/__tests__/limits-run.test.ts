@@ -53,6 +53,11 @@ test('one that reads a result the run did not work out is not looked at; a missi
   assert.equal(run([limit('c', 'income < 10')], { ctx: { income: undefined } }).trace.limits[0].id, 'c');
   assert.equal(run([limit('d', 'nobody > 1', why('L1', 'Decline'))]).trace, null);                                  // a word nobody knows
 });
+test('a caller cannot name a field of the request like the condition and answer it that way', () => {
+  const l = limit('a', 'DSR > 0.6', why('L1', 'Decline')), m = limit('b', 'income - loan * 2 < 10', why('L2', 'Decline'));
+  for (const key of ['DSR > 0.6', 'DSR > 0', '> 0.6', 'DSR >']) assert.equal(run([l], { ctx: { [key]: false } }).output.outcome, 'Decline', key);
+  for (const key of ['income - loan', 'loan * 2', 'loan * 2 < 10', '2 < 10']) assert.equal(run([m], { ctx: { [key]: 9e9 } }).output.outcome, 'Decline', key);
+});
 test('one that cannot be worked out stops the decision when it is enforced, and is a warning when it is only recorded', () => {
   const text = (l: Limit): Limit => ({ ...l, when: '"yes"' });
   const r = run([text(limit('a', 'DSR > 1', why('L1', 'Decline')))]); assert.match(r.trace.error, /the limit "Limit a" can't be worked out: its condition gives no yes or no/); assert.deepEqual(r.output, answer());
@@ -88,6 +93,8 @@ test('what a condition reads is kept with it: the types, what it asks to be blan
 });
 test('what cannot be worked out is refused before anybody approves it', () => {
   for (const [when, says] of [['', /Say when/], ['DSR >', /not finished/], ['DSR > (1', /bracket is open/], ['FOO(DSR) > 1', /"FOO" is not a function/], ['1 > 2', /name a data field/], ['DSR > max DSR of this product', /cannot read a setting/], ['@nothing > 1', /not a total/]] as const) assert.throws(() => readsOf(when, words(), MADE), says, when);
+  for (const [w, type] of [['state', 'text'], ['birth', 'date']]) assert.throws(() => readsOf(`(${w})`, words({ types: { [w]: type } }), MADE), new RegExp(`compare "${w}" with a value`));
+  for (const ok of ['reviewed', 'income', 'birth = TODAY()']) assert.doesNotThrow(() => readsOf(ok, words(), MADE), ok);
   const other = (o: any) => words({ project: { aggs: { '@debt': { list: 'loans', field: 'left', fn: 'sum', ...o } }, sets: { s: { groups: { Closed: ['C', 9] } } } } });
   assert.throws(() => readsOf('@debt > 1', other({ where: [{ field: 'left', cell: '> income * 2' }] })), /worked out from other data/); assert.throws(() => readsOf('@debt > 1', other({ where: [{ field: 'state', cell: 'GROUP: Gone' }] })), /in no list/);
   assert.deepEqual(readsOf('@debt > 1', other({ where: [{ field: 'state', cell: '!= GROUP: Closed' }] })).reads.groups, { Closed: ['C', '9'] });

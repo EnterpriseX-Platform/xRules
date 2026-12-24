@@ -25,10 +25,11 @@ test('the limits are the last step, of a kind of its own, for a version and for 
   for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting', 'decisionLimit']) if ((prisma as any)[m]) stub(m, 'findMany', []);
   stub('rule', 'findMany', rules); stub('vocabularyTerm', 'findMany', []); const t = { id: 't', projectId: 'p', stages: [], settings: {} };
   const reads = { words: ['score', 'band'], types: { score: 'number' }, blanks: [] }; const limit: any = { id: 'a', name: 'Low score', when: 'score < 10 and band == "High"', effect: 'record', reason: null, startsAt: null, owner: 'u', reads };
-  const { plan } = await buildPlan(t, {}, [{ score: 25 }], undefined, '2026-01-31', [limit]); assert.deepEqual(plan.steps.map((s: any) => s.kind), ['dated', 'limits']);
+  const { plan } = await buildPlan(t, {}, [{ score: 25, 'score < 10': false }], undefined, '2026-01-31', [limit]); assert.deepEqual(plan.steps.map((s: any) => s.kind), ['dated', 'limits']);
   assert.deepEqual(plan.steps[1].limits.map((l: any) => [l.id, l.enforce, l.needs, l.types]), [['a', false, ['band'], { score: 'number' }]]);
-  const then = await recordedPlan(t, [{ score: 25, __recorded: { band: 'High' } }], [limit]); assert.equal(then.plan.recorded, true); assert.deepEqual(then.plan.steps, [plan.steps[1]]); assert.ok(then.plan.today > 0);
+  assert.equal(plan.steps[1].limits[0].code, '__get("score") < 10 && __get("band") == "High"');   // a column named like the condition stands for nothing
+  const then = await recordedPlan(t, [limit]); assert.equal(then.plan.recorded, true); assert.deepEqual(then.plan.steps, [plan.steps[1]]); assert.ok(then.plan.today > 0);
   // without limits the plan is the one an older engine takes too
-  assert.deepEqual(await recordedPlan(t, [], []), { plan: { recorded: true, steps: [] } }); assert.deepEqual((await buildPlan(t, {}, [], undefined, null, [])).plan.steps.map((s: any) => s.kind), ['table']);
-  const total = { ...limit, name: 'Debt', reads: { ...reads, totals: { '@debt': {} } } }; for (const r of [await buildPlan(t, {}, [], undefined, null, [total]), await recordedPlan(t, [], [total])]) assert.match(r.why!, /the limit "Debt" uses a total over a list/);
+  assert.deepEqual(await recordedPlan(t, []), { plan: { recorded: true, steps: [] } }); assert.deepEqual((await buildPlan(t, {}, [], undefined, null, [])).plan.steps.map((s: any) => s.kind), ['table']);
+  const total = { ...limit, name: 'Debt', reads: { ...reads, totals: { '@debt': {} } } }; for (const r of [await buildPlan(t, {}, [], undefined, null, [total]), await recordedPlan(t, [total])]) assert.match(r.why!, /the limit "Debt" uses a total over a list/);
 });

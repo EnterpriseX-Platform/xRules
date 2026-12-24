@@ -1,7 +1,7 @@
 // What the condition of a limit reads, found when it is written and kept with it (limits-run.ts `Reads`), and the same condition as code for the
 // rules engine. Compiled as a line of a calculation is (services/execute.service.ts runCalc), so a limit means what the formula means there.
 import { ValidationError } from '../utils/errors.js';
-import { compileExpr, textArgs } from '../services/expr.js';
+import { compileExpr, copiedWord, textArgs } from '../services/expr.js';
 import { dateWords } from '../services/date-words.js';
 import { CALC_FUNCS, plainCalcError } from '../services/execute.service.js';
 import { readExpression } from '../services/sandbox.service.js';
@@ -50,6 +50,8 @@ export function readsOf(when: string, words: Known, made: string[] = []): { read
   for (const m of plain.matchAll(/@[\p{L}_][\p{L}\p{M}\w.-]*/gu)) if (!words.some(p => p[0] === '@' && plain.startsWith(p, m.index))) throw new ValidationError(`Broken when: "${m[0]}" is not a total of this project`);
   const all = words.types || {}, results = [...made, ...RUN_WORDS, ...ANSWER]; const code = checked(when, [...words, ...results], all);
   const read = wordsIn(code, '__get'), blanks = wordsIn(code, '__blank'), used = [...new Set([...read, ...blanks])]; if (!used.length) throw new ValidationError('Broken when: name a data field or a result');
+  // a text or a date by itself says neither yes nor no, and an enforced limit that cannot be answered stops every decision
+  const alone = copiedWord(code); if (alone !== null && ['text', 'date'].includes(all[alone])) throw new ValidationError(`Broken when: compare "${alone}" with a value`);
   const totals: Record<string, any> = {}, groups: Record<string, string[]> = {};
   for (const w of used) if (w.startsWith('@')) { if (words.project?.aggs?.[w]) totals[w] = totalOf(w, words.project, groups); else if (!words.includes(w)) throw new ValidationError(`Broken when: "${w}" is not a total of this project`); }
   const reads: Reads = { words: used, types: Object.fromEntries(used.filter(w => w in all).map(w => [w, all[w]])), blanks, ...(Object.keys(totals).length && { totals }), ...(Object.keys(groups).length && { groups }) };
@@ -60,15 +62,15 @@ export function readsOf(when: string, words: Known, made: string[] = []): { read
 export const assertReadable = (l: LimitContent) => { checked(l.when, l.reads.words, l.reads.types); };
 
 /** The limits as the last step of a plan (sim-plan.ts). A step of a kind of its own: an engine from before it refuses the plan instead of leaving the limits out.
- *  words: what the rows of the simulation name, for conditions written with dots and spaces. */
-export function limitsStep(limits: Limit[], o: { made?: string[]; outcomes: OutcomeRow[] | null; words?: string[]; now?: Date }): { step?: any; why?: string } {
+ *  The code is made with the words approved with the limit and no others, as for a live decision. */
+export function limitsStep(limits: Limit[], o: { made?: string[]; outcomes: OutcomeRow[] | null; now?: Date }): { step?: any; why?: string } {
   const on = limits.filter(l => inForce(l, o.now)); if (!on.length) return {};
   const total = on.find(l => l.reads.totals); if (total) return { why: `the limit "${total.name}" uses a total over a list` };
   const ranks = ranksOf(o.outcomes);
   try {
     return { step: { kind: 'limits', name: 'Limits', ranks, limits: on.map(l => {
       const enforce = l.effect === 'enforce' && !!l.reason, r = l.reason;
-      return { id: l.id, code: codeOf(l.when, [...l.reads.words, ...(o.words || [])], l.reads.types), types: l.reads.types, needs: needsOf(l, o.made), enforce,
+      return { id: l.id, code: codeOf(l.when, l.reads.words, l.reads.types), types: l.reads.types, needs: needsOf(l, o.made), enforce,
         ...(enforce && r && { rank: ranks[r.outcome.trim().toLowerCase()] ?? 2, reason: r.code, text: r.text, outcome: r.outcome, sent: r.result || sentAs(o.outcomes, r.outcome), priority: r.priority }) };
     }) } };
   } catch (e: any) { return { why: `a limit cannot be read (${e?.message || e})` }; }

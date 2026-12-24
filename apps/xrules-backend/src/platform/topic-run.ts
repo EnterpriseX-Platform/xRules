@@ -112,9 +112,11 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const { onDay } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts);
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
+  // read once, so that every row and every product in the rows is held to the same ones
+  const limits = opts.limits ?? await (await import('./limits.js')).limitsFor(t.projectId, t.id);
   const preps = new Map<string, Promise<PreparedSteps>>();
   const prepFor = (product: string | null) => {
-    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan, opts.limits); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
+    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan, limits); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
     return p;
   };
   return {

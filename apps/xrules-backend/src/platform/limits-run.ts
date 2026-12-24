@@ -41,12 +41,12 @@ const blank = (v: any) => v === undefined || v === null || v === '' || Number.is
  *  One that is asked about with ISBLANK is the business of the condition. */
 export const needsOf = (l: Pick<Limit, 'reads'>, made: Iterable<string> = []): string[] => { const by = new Set(made); return l.reads.words.filter(w => !l.reads.blanks.includes(w) && (by.has(w) || !(w in l.reads.types))); };
 const lists = new WeakMap<object, string[]>();
-/** The words as a calculation takes them, with their types and the totals. */
+/** The words as a calculation takes them, with their types and the totals. only: no word is taken from the request, whose keys the caller chooses. */
 export function wordsOf(l: Pick<Limit, 'reads'>): string[] {
   let w = lists.get(l.reads);
   if (!w) {
     const { words, types, totals, groups } = l.reads; const sets = groups ? { '': { name: '', rows: [], columns: [], groups } } : {};
-    lists.set(l.reads, w = Object.assign([...words], { types, ...(totals && { project: { words: [], types, aggs: totals, sets } }) }));
+    lists.set(l.reads, w = Object.assign([...words], { only: true, types, ...(totals && { project: { words: [], types, aggs: totals, sets } }) }));
   }
   return w;
 }

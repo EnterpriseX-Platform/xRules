@@ -9,6 +9,7 @@
 // batch path) and decides the rows in process. The large-scale simulation service can be put in its place
 // (setEvaluator) without touching the search.
 import type { ServedPlan } from './served.js';
+import type { Limit } from './limits-run.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
@@ -33,7 +34,7 @@ export interface OptimiseConfig {
   params: Param[]; targets: Targets; economics?: Economics; budget?: number; sample?: number;
 }
 /** plan: what is live (approved versions with their variables, and flows); definitions are put on top of it */
-export interface Candidate { definitions: Record<string, any>; settings: Record<string, Record<string, any>>; plan?: ServedPlan }
+export interface Candidate { definitions: Record<string, any>; settings: Record<string, Record<string, any>>; plan?: ServedPlan; /** the same for every candidate of a search */ limits?: Limit[] }
 export interface RowOutcome { outcome: any; output: any; error?: string }
 export interface Evaluator { name: string; evaluate(topicId: string, c: Candidate, rows: any[]): Promise<RowOutcome[]> }
 /** overLimit: approved lines above the line cap; only where a cap was asked for. */
@@ -48,7 +49,7 @@ export const inlineEvaluator: Evaluator = {
     const { compileTopic } = await import('./topic-run.js');
     const { settingOverrides } = await import('./product-settings.js');
     return settingOverrides.run(c.settings, async () => {
-      const t = await compileTopic(topicId, { overrides: c.definitions, plan: c.plan });
+      const t = await compileTopic(topicId, { overrides: c.definitions, plan: c.plan, limits: c.limits });
       const out: RowOutcome[] = new Array(rows.length);
       for (let i = 0; i < rows.length; i++) {
         try { const r = await t.decide(rows[i]); out[i] = { outcome: r.output?.outcome, output: r.output }; }
@@ -106,12 +107,12 @@ export async function numbers(topicId: string, user: AuthUser) {
   };
 }
 
-type Base = { overrides: Record<string, any>; release: string | null; plan?: ServedPlan };
+type Base = { overrides: Record<string, any>; release: string | null; plan?: ServedPlan; limits: Limit[] };
 /** What runs as Live: the release serving the product, else the latest approved versions; the working copies while nothing is approved. */
 async function baseDefinitions(t: any): Promise<Base> {
   const { planOrNull, planOverrides } = await import('./served.js');
-  const plan = await planOrNull(t);
-  return { overrides: planOverrides(plan), release: plan?.release?.name || null, plan: plan || undefined };
+  const [plan, limits] = await Promise.all([planOrNull(t), import('./limits.js').then(m => m.limitsFor(t.projectId, t.id))]);
+  return { overrides: planOverrides(plan), release: plan?.release?.name || null, plan: plan || undefined, limits };
 }
 
 /** A rule named by a number to vary: one of the product's own project. */
@@ -135,9 +136,9 @@ async function buildCandidate(t: any, params: Param[], values: number[], base: B
     const src = base.overrides[ruleId] ?? (await ruleOf(ruleId, t.projectId)).definition;
     definitions[ruleId] = patch(src, list);
   }
-  return { definitions, settings, plan: base.plan };
+  return { definitions, settings, plan: base.plan, limits: base.limits };
 }
-const liveCandidate = (base: Base): Candidate => ({ definitions: base.plan ? {} : base.overrides, settings: {}, plan: base.plan });
+const liveCandidate = (base: Base): Candidate => ({ definitions: base.plan ? {} : base.overrides, settings: {}, plan: base.plan, limits: base.limits });
 
 /** Put values into a definition: per text, right to left so earlier positions stay where they are. */
 export function patch(def: any, list: { p: Param; v: number }[]) {

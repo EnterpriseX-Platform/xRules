@@ -197,7 +197,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
   const names = (def.lines || []).map((l: any) => String(l?.name || '')).filter(Boolean);
-  const paths = [...words, ...names, ...pathsOf(ctx)];
+  // a condition approved with its words (limits-run.ts wordsOf) knows only these: a key of the request named "amount > 5" must not stand for the comparison
+  const paths = (words as any).only ? [...words, ...names] : [...words, ...names, ...pathsOf(ctx)];
   const types: Record<string, string> = (words as any).types || {};
   const raw = getter(ctx); const made = new Set<string>();
   const copies = new Set<string>();   // results that are the plain copy of a text word: they go on as that word
