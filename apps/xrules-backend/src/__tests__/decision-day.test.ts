@@ -11,6 +11,8 @@ import { compileTopic, runTopic, topicSettings } from '../platform/topic-run.js'
 import { executeRule } from '../services/execute.service.js';
 import { buildPlan } from '../platform/sim-plan.js';
 import { inMode } from '../platform/served.js';
+import { runArtifact } from '../platform/runner.js';
+import { productIn } from '../platform/decision-record.js';
 import * as topics from '../platform/topics.js';
 
 for (const [t, k] of [['ruleVersion', 'ruleId'], ['flowVersion', 'flowId']] as const) Object.assign((prisma as any)[t], { groupBy: async (a: any) => {
@@ -86,6 +88,22 @@ test('a product, a rule alone and a batch use the same day', async () => {
   }
   assert.equal((await (await compileTopic(id, { day: '2025-01-02' })).decide({ decisionDate: '2025-01-06' })).output.days, 1);
   topic().settings = FIELD; await assert.rejects(ran({ a: 1 }), { code: 'NO_DECISION_DATE' }); await assert.rejects(alone({ a: 1 }), { code: 'NO_DECISION_DATE' });
+});
+
+test('when the database does not answer, the time zone read last goes on, and a rule does not go on with today', async () => {
+  db('workspace').find(w => w.id === 'ws1').settings = { timeZone: 'Asia/Bangkok' }; assert.equal(await zoneOf('p1'), 'Asia/Bangkok'); product(FIELD);
+  const down = async () => { throw new Error('down'); }; const now = Date.now, { findUnique } = prisma.project, { findFirst } = prisma.topic;
+  try {
+    Object.assign(prisma.project, { findUnique: down }); Date.now = () => now() + 61_000; assert.equal(await zoneOf('p1'), 'Asia/Bangkok'); assert.equal(await zoneOf('p2'), undefined);
+    Object.assign(prisma.project, { findUnique }); Date.now = now; Object.assign(prisma.topic, { findFirst: down }); await assert.rejects(alone({ a: 1 }), /down/);
+  } finally { Date.now = now; Object.assign(prisma.project, { findUnique }); Object.assign(prisma.topic, { findFirst }); }
+});
+
+test('a flow whose product has no day to decide for says so, and which product it was', async () => {
+  product(FIELD); const graph = { nodes: [{ id: 'in', type: 'input' }, { id: 'd', type: 'topicCall', data: { topicId: id, cacheMs: 0 } }, { id: 'out', type: 'output' }], edges: [{ source: 'in', target: 'd' }, { source: 'd', target: 'out' }] };
+  db('flow').push({ id: `f-${id}`, projectId: 'p1', topicId: null, name: 'Api', slug: `f-${id}`, alias: null, kind: 'DECISION', status: 'DRAFT', version: 1, graph, ...at() });
+  const r = await runArtifact('p1', `f-${id}`, { a: 1 }, { draft: true }); assert.equal(r.failure?.code, 'NO_DECISION_DATE'); assert.match(r.callerText || '', /"application\.date" is missing/); assert.equal(productIn(r.trace).topicId, id);
+  const good = await runArtifact('p1', `f-${id}`, on('2025-01-11'), { draft: true }); assert.equal(good.error, undefined); assert.equal(productIn(good.trace).topicId, id);
 });
 
 test('a caller gets the approved day, the Studio the one being worked on', async () => {

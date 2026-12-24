@@ -15,7 +15,10 @@ import { isServing } from './served.js';
 
 export type DaySettings = { decisionDate?: any; decisionDateField?: string | null };
 /** The field a product reads its day from does not say one. */
-export class NoDecisionDateError extends AppError { constructor(message: string) { super('NO_DECISION_DATE', message, 422); } }
+export class NoDecisionDateError extends AppError {
+  /** the product that gave no decision, for the record of the call */ topicId?: string;
+  constructor(message: string) { super('NO_DECISION_DATE', message, 422); }
+}
 const blank = (v: any) => v === undefined || v === null || (typeof v === 'string' && !v.trim());
 
 /** The day the run, the case or the product names; null where none of them does. A field with a time in it is the day that is written. */
@@ -51,11 +54,12 @@ export async function onRuleDay<T>(rule: any, input: any, fn: () => Promise<T>):
 export function onFlowDay<T>(input: any, fn: () => T): T {
   const own = runDay() ? null : toDate(decisionDateIn(input)); return own ? onDay({ asOf: own, by: 'case' }, fn) : fn();
 }
-/** What a caller gets of the settings is approved with the product: read again when its approved copy was written again. */
+/** What a caller gets of the settings is approved with the product: read again when its approved copy was written again. When they cannot be read
+ *  there is no answer: without them the rule would go on with today. */
 const approved = new Map<string, DaySettings | null>();
 async function settingsAt(rule: { topicId: string; projectId: string }): Promise<DaySettings | null> {
   const where = { id: rule.topicId, projectId: rule.projectId };
-  const t = await prisma.topic.findFirst({ where, select: { settings: true, approvedVersion: true, updatedAt: true } }).catch(() => null); if (!t) return null;
+  const t = await prisma.topic.findFirst({ where, select: { settings: true, approvedVersion: true, updatedAt: true } }); if (!t) return null;
   const live: DaySettings | null = t.settings as any; if (!isServing() || !t.approvedVersion) return live;
   // without approval the live rows are what callers get, also when a copy is still there
   if (!(await (await import('../services/governance.service.js')).reviewRequired(rule.projectId))) return live;
@@ -71,25 +75,32 @@ async function settingsAt(rule: { topicId: string; projectId: string }): Promise
 // ---------------------------------------------------------------- the time zone
 /** An IANA name such as Europe/London; undefined = the zone of the server. */
 export type Zone = string | undefined;
-const zones = new Map<string, { at: number; v: Promise<Zone> }>();
-/** The time zone of the organization of a project (Organization settings), read once a minute. */
+const zones = new Map<string, { at: number; v: Promise<Zone> }>(), lastZone = new Map<string, Zone>();
+/** The time zone of the organization of a project (Organization settings), read once a minute. When it cannot be read, the one that was read last goes on. */
 export async function zoneOf(projectId: string | undefined): Promise<Zone> {
   if (!projectId) return undefined;
   const kept = memoryOf(zones); const c = kept.get(projectId); if (c && Date.now() - c.at < 60_000) return c.v;
   const v = (async (): Promise<Zone> => { const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspace: { select: { settings: true } } } }); return (p?.workspace?.settings as any)?.timeZone || undefined; })()
-    .catch(() => { kept.delete(projectId); return undefined; });
+    .then(zone => { lastZone.set(projectId, zone); return zone; }, () => { kept.delete(projectId); return lastZone.get(projectId); });
   kept.set(projectId, { at: Date.now(), v }); return v;
 }
 /** Organization settings were saved here; other copies of the server read them within a minute. */
-export const forgetZones = () => zones.clear();
+export const forgetZones = () => { zones.clear(); lastZone.clear(); };
 /** The setting as it is saved: '' clears it. */
 export function cleanZone(v: any): string {
   const zone = String(v ?? '').trim(); if (!zone) return '';
   try { return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { throw new ValidationError(`"${zone}" is not a time zone`); }
 }
+/** Costly to make, and asked for every row of a batch. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockOf(zone: string): Intl.DateTimeFormat {
+  let c = clocks.get(zone);
+  if (!c) clocks.set(zone, c = new Intl.DateTimeFormat('en-US', { timeZone: zone, calendar: 'gregory', numberingSystem: 'latn', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }));
+  return c;
+}
 /** What the clock on the wall says there, as if it were UTC. */
 function wall(zone: string, at: number): number {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, calendar: 'gregory', numberingSystem: 'latn', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(at).map(x => [x.type, Number(x.value)]));
+  const p = Object.fromEntries(clockOf(zone).formatToParts(at).map(x => [x.type, Number(x.value)]));
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
 }
 /** The day of the calendar there, as midnight UTC, which is how the rules count days. */

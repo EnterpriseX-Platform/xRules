@@ -10,7 +10,7 @@ import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { memoryOf } from './fresh.js';
-import { dayFor } from './decision-day.js';
+import { dayFor, NoDecisionDateError } from './decision-day.js';
 import { recordUnder } from './decision-record.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
@@ -88,7 +88,7 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
   const { plan, overrides, release } = await sourcesOf(row, opts, opts.cacheMs);
   // a caller gets the approved steps and settings, the Studio the ones being worked on
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
-  const day = await dayFor(t.projectId, input, set, opts);
+  const day = await dayFor(t.projectId, input, set, opts).catch((e: any) => { throw e instanceof NoDecisionDateError ? Object.assign(e, { topicId: t.id }) : e; });
   const res: any = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
