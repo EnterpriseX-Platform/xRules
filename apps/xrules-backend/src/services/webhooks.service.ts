@@ -1,14 +1,12 @@
-// Webhook CRUD + dispatcher with HMAC-SHA256 signing and exponential retry.
+// Webhook CRUD + dispatcher. Sending, signing, later tries and the log are in platform/webhook-deliveries.ts.
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertWorkspaceAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { assertOutbound, isRefused, safeFetch } from '../utils/safe-fetch.js';
+import { assertOutbound } from '../utils/safe-fetch.js';
 import { rehearsing } from '../platform/reach-out.js';
-
-const RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 5 * 60_000, 30 * 60_000]; // 5 attempts: 1s, 5s, 30s, 5m, 30m
-const DELIVERY_TIMEOUT = Number(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS || 10_000);
+import * as deliveries from '../platform/webhook-deliveries.js';
 
 const fmt = (w: any, includeSecret = false) => ({
   id: w.id, name: w.name, url: w.url, events: w.events,
@@ -30,10 +28,12 @@ export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?
     where = { workspaceId, OR: [{ ruleIds: { isEmpty: true } }, { ruleIds: { hasSome: mine } }] };
   }
   const LQ = await import('../platform/listquery.js');
-  if (LQ.wantsEnvelope(q)) { const r = await LQ.runList<any>(prisma.webhook, LQ.parseList(LQ.SPECS.webhooks, q, where)); return { ...r, items: r.items.map(w => fmt(w)) }; }
+  if (LQ.wantsEnvelope(q)) { const r = await LQ.runList<any>(prisma.webhook, LQ.parseList(LQ.SPECS.webhooks, q, where)); return { ...r, items: await withLast(r.items) }; }
   const rows = await prisma.webhook.findMany({ where, orderBy: { createdAt: 'desc' } });
-  return rows.map(w => fmt(w));
+  return withLast(rows);
 }
+/** With how the last message to each went. */
+const withLast = (rows: any[]) => Promise.all(rows.map(async w => ({ ...fmt(w), lastDelivery: await deliveries.lastOf(w.id) })));
 
 /**
  * Who may change a webhook: an administrator of the organization, or a team with the integration right in the project of every
@@ -107,6 +107,25 @@ export async function remove(id: string, user: AuthUser) {
   await log(w, user, 'webhook.delete');
 }
 
+/** The webhook, for somebody who may change it: what was sent, and to whom, is for the people who look after it. */
+async function managed(id: string, user: AuthUser) {
+  const w = await prisma.webhook.findUnique({ where: { id } });
+  if (!w) throw new NotFoundError('Webhook');
+  await assertManage(w.workspaceId, w.ruleIds, user);
+  return w;
+}
+export async function deliveryLog(id: string, user: AuthUser, before?: unknown) { return deliveries.log((await managed(id, user)).id, before); }
+export async function test(id: string, user: AuthUser) {
+  const w = await managed(id, user); const d = await deliveries.sendTest(w);
+  await log(w, user, 'webhook.test', { status: d.status, statusCode: d.statusCode });
+  return d;
+}
+export async function resend(id: string, deliveryId: string, user: AuthUser) {
+  const w = await managed(id, user); const d = await deliveries.sendAgain(w, deliveryId);
+  await log(w, user, 'webhook.resend', { delivery: d.id, event: d.event, status: d.status, statusCode: d.statusCode });
+  return d;
+}
+
 // Dispatcher: send an event to all matching webhooks. Fire-and-forget.
 // Caller should NOT await this — it spawns background tasks.
 export function dispatch(event: string, payload: any, opts: { workspaceId: string; ruleId?: string }) {
@@ -119,59 +138,10 @@ export function dispatch(event: string, payload: any, opts: { workspaceId: strin
       for (const hook of hooks) {
         // limited to rules: an event that names no rule is not for this one
         if (hook.ruleIds.length && !(opts.ruleId && hook.ruleIds.includes(opts.ruleId))) continue;
-        deliverWithRetry(hook, event, payload).catch(e => console.error('[webhook]', e));
+        void deliveries.deliver(hook, event, payload);
       }
     } catch (e) {
       console.error('[webhook dispatcher]', e);
     }
   });
-}
-
-async function deliverWithRetry(hook: any, event: string, payload: any) {
-  const body = JSON.stringify({
-    id: 'evt_' + crypto.randomBytes(8).toString('hex'),
-    event,
-    timestamp: new Date().toISOString(),
-    data: payload,
-  });
-  const signature = signHmac(hook.secret, body);
-
-  for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
-    try {
-      const ctrl = new AbortController();
-      const tmr = setTimeout(() => ctrl.abort(), DELIVERY_TIMEOUT);
-      const res = await safeFetch(hook.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-XRules-Event': event,
-          'X-XRules-Signature': `sha256=${signature}`,
-          'X-XRules-Delivery': hook.id + ':' + Date.now(),
-          'User-Agent': 'XRules-Webhook/1.0',
-        },
-        body,
-        signal: ctrl.signal,
-      });
-      clearTimeout(tmr);
-      await res.body?.cancel();
-      if (res.ok) return;
-      // Treat 4xx other than 408/429 as terminal — don't retry validation errors.
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        console.warn(`[webhook] ${hook.url} returned ${res.status}; not retrying`);
-        return;
-      }
-      throw new Error(`HTTP ${res.status}`);
-    } catch (e: any) {
-      if (isRefused(e)) { console.warn(`[webhook] ${hook.id}: ${e.message}; not retrying`); return; }
-      if (attempt === RETRY_DELAYS_MS.length - 1) {
-        console.error(`[webhook] ${hook.url} failed after ${RETRY_DELAYS_MS.length} attempts: ${e.message}`);
-        return;
-      }
-      await new Promise(r => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-    }
-  }
-}
-
-function signHmac(secret: string, body: string): string {
-  return crypto.createHmac('sha256', secret).update(body).digest('hex');
 }
