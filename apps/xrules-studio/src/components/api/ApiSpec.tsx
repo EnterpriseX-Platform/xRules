@@ -14,6 +14,7 @@ import { isScorecard, namesOf } from '@/lib/pick';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Empty, OverflowMenu, Status, TabRow } from '@/components/ui/frame';
+import { BodyChoice, takesBoth, withChoice } from './BodyChoice';
 import * as T from './schemaTree';
 
 type Spec = any;
@@ -120,9 +121,9 @@ export function SpecTab({ specId }: { specId: string }) {
     ops: Object.fromEntries(Object.entries<any>(work!.ops).map(([id, o]) => [id, { requestSchema: o.requestSchema, responseSchema: o.responseSchema, meta: { ...o.meta, publicPath: o.meta.publicPath || undefined, rateLimitPerMin: o.meta.rateLimitPerMin ? Number(o.meta.rateLimitPerMin) : null, environment: o.meta.environment || null, releaseId: o.meta.releaseId || null } }])) }), onSuccess: inv });
   const discard = useMutation({ meta: { silent: true }, mutationFn: () => api.del(`/platform/specs/${specId}/spec/draft`), onSuccess: inv });
   const gen = useMutation({ meta: { silent: true }, mutationFn: (opId: string) => api.post<any>(`/platform/specs/${specId}/spec/generate`, { operationId: opId }),
-    onSuccess: (r: any, opId) => setWork(w => !w ? w : r.products ? { ...w, products: { ...w.products, ...r.products } } : { ...w, ops: { ...w.ops, [opId]: { ...w.ops[opId], requestSchema: r.requestSchema, responseSchema: r.responseSchema } } }) });
+    onSuccess: (r: any, opId) => setWork(w => !w ? w : r.products ? { ...w, products: { ...w.products, ...r.products } } : { ...w, ops: { ...w.ops, [opId]: { ...w.ops[opId], requestSchema: withChoice(r.requestSchema, takesBoth(w.ops[opId]?.requestSchema)), responseSchema: r.responseSchema } } }) });
   const doImport = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/specs/${specId}/spec/import`, { text: imp }),
-    onSuccess: (r: any) => { setImp(null); setWork(w => { if (!w || !where) return w; const comps = { ...w.components, ...(r.components || {}) }; if (where.kind === 'op') return { ...w, components: comps, ops: { ...w.ops, [where.id]: { ...w.ops[where.id], ...(r.requestSchema ? { requestSchema: r.requestSchema } : {}), ...(r.responseSchema ? { responseSchema: r.responseSchema } : {}) } } }; if (where.kind === 'product') return { ...w, components: comps, products: { ...w.products, [where.id]: r.requestSchema || w.products[where.id] } }; return { ...w, components: comps }; }); } });
+    onSuccess: (r: any) => { setImp(null); setWork(w => { if (!w || !where) return w; const comps = { ...w.components, ...(r.components || {}) }; if (where.kind === 'op') return { ...w, components: comps, ops: { ...w.ops, [where.id]: { ...w.ops[where.id], ...(r.requestSchema ? { requestSchema: withChoice(r.requestSchema, takesBoth(r.requestSchema) || takesBoth(w.ops[where.id]?.requestSchema)) } : {}), ...(r.responseSchema ? { responseSchema: r.responseSchema } : {}) } } }; if (where.kind === 'product') return { ...w, components: comps, products: { ...w.products, [where.id]: r.requestSchema || w.products[where.id] } }; return { ...w, components: comps }; }); } });
 
   if (!s || !work || !where) return s && !s.operations.length ? <Empty boxed>Add an operation first</Empty> : null;
   const gwOp = s.operations.find((o: any) => o.target?.type === 'gateway');
@@ -167,12 +168,13 @@ export function SpecTab({ specId }: { specId: string }) {
           <Input id="m-path" label="Path" mono value={meta.publicPath} onChange={(v: string) => setMeta({ publicPath: v.toLowerCase() })} />
           <div className="font-mono text-[13px] text-[#525252] break-all">{op.method} {fullUrl(s, meta.publicPath || '/')}</div>
           <Input id="m-sum" label="Summary" value={meta.summary} onChange={(v: string) => setMeta({ summary: v })} />
-          <MoreOptions key={where.id} open={!!(meta.rateLimitPerMin || meta.environment || meta.releaseId || meta.deprecated)}>
+          <MoreOptions key={where.id} open={!!(takesBoth(work.ops[where.id].requestSchema) || meta.rateLimitPerMin || meta.environment || meta.releaseId || meta.deprecated)}>
             <Input id="m-rate" label="Calls a minute" mono value={meta.rateLimitPerMin ?? ''} onChange={(v: string) => setMeta({ rateLimitPerMin: v.replace(/\D/g, '') || null })} />
             <div><div className="text-[12px] text-[#525252] mb-1.5">Runs the release live in</div><Dropdown value={meta.environment || ''} onChange={v => setMeta({ environment: v })} options={[{ value: '', label: 'This server\u2019s environment' }, ...stageNames.map(n => ({ value: n, label: n }))]} /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Pinned release</div><Dropdown value={meta.releaseId || ''} onChange={v => setMeta({ releaseId: v })} options={[{ value: '', label: 'None (follow the environment)' }, ...(releases as any[]).map((r: any) => ({ value: r.id, label: r.name }))]} /></div>
             <JsonBox id="m-exreq" label="Example request" value={meta.examples?.request} onChange={v => setMeta({ examples: { ...meta.examples, request: v } })} />
             <JsonBox id="m-errs" label="Extra error responses (status → description)" value={meta.errors} onChange={v => setMeta({ errors: v || {} })} />
+            {op.method !== 'GET' && <BodyChoice schema={work.ops[where.id].requestSchema} onChange={sc => setWork(w => !w ? w : { ...w, ops: { ...w.ops, [where.id]: { ...w.ops[where.id], requestSchema: sc } } })} />}
             <Toggle on={!!meta.deprecated} onChange={v => setMeta({ deprecated: v })} label="Being retired" />
           </MoreOptions>
         </div>
