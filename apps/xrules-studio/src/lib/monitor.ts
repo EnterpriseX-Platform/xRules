@@ -2,7 +2,7 @@
 
 // ---------------------------------------------------------------- alerts
 export interface Channel { kind: string; url?: string }
-export interface AlertRule { id: string; /** the integration hub, where every condition lives */ projectId?: string; name: string; metric: string; threshold: number | string; windowMin: number; enabled: boolean; target?: string | null; config?: { baseline?: string } | null; channels?: Channel[] | null }
+export interface AlertRule { id: string; /** the integration hub, where every condition lives */ projectId?: string; name: string; metric: string; threshold: number | string; windowMin: number; enabled: boolean; target?: string | null; config?: { baseline?: string; minDecisions?: number; /** what was measured last, in words */ last?: string } | null; channels?: Channel[] | null }
 export interface AlertEvent { id: string; status: string; message: string; startedAt: string; resolvedAt?: string | null; ackBy?: string | null; details?: { href?: string } | null; rule: { name: string; metric?: string } }
 export interface Message { id: string; title: string; body?: string | null; href?: string | null; at: string; read: boolean }
 
@@ -39,6 +39,12 @@ export const thresholdShown = (r: Pick<AlertRule, 'metric' | 'threshold'>) => `$
 export const thresholdTyped = (r: Pick<AlertRule, 'metric' | 'threshold'>) => String(tidy(Number(r.threshold) * unit(r.metric)[0]));
 /** What is typed, as it is kept; null when it is not a number above 0 (an alert at 0 would never fire). "1,500" is 1500, "0,25" is 0.25. */
 export function readThreshold(metric: string, text: string): number | null { const s = text.trim(); const n = Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.')); return s && Number.isFinite(n) && n > 0 ? tidy(n / unit(metric)[0]) : null; }
+/** The smallest number an alert speaks on: outcomes for the bad rate, decisions for the others. */
+export const leastOf = (r: Pick<AlertRule, 'config'>) => r.config?.minDecisions || 30;
+export const leastWord = (metric: string) => (metric === 'decision_bad_rate_gap' ? 'outcomes' : 'decisions');
+export const leastLabel = (metric: string) => `Smallest number of ${leastWord(metric)}`;
+/** A whole number above 0 as it is typed ("1,500"), else null. */
+export function readCount(text: string): number | null { const s = text.trim(); const n = Number(/^[1-9]\d{0,2}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s); return s && Number.isInteger(n) && n > 0 ? n : null; }
 export function windowText(min: number): string { const w = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`; return min >= 1440 && min % 1440 === 0 ? w(min / 1440, 'day') : min >= 60 && min % 60 === 0 ? w(min / 60, 'hour') : `${min} min`; }
 
 export type AlertRow = AlertEvent & { /** inbox messages about this alert, not read yet */ unread: string[] };
@@ -113,11 +119,15 @@ export function liveQuery(v: LiveView): string {
   if (v.tab !== 'now') set('tab', v.tab); set('item', v.item);
   return p.toString();
 }
-/** PSI and CSI in words: under 0.1 stable, up to 0.25 watch, above it shifted. */
-export const psiWord = (v: number | null | undefined) => (v === null || v === undefined ? 'No baseline' : v < 0.1 ? 'Stable' : v <= 0.25 ? 'Watch' : 'Shifted');
+/** Under this many decisions on either side PSI moves by itself. */
+const ENOUGH = 200;
+export interface Counted { n?: number | null; baseN?: number | null }
+export const isFew = (c: Counted) => [c.n, c.baseN].some(x => typeof x === 'number' && x < ENOUGH);
+/** PSI and CSI in words: under 0.1 stable, up to 0.25 watch, above it shifted; no reading on few decisions. */
+export const psiWord = (v: number | null | undefined, few = false) => (v === null || v === undefined ? 'No baseline' : few ? 'Few decisions' : v < 0.1 ? 'Stable' : v <= 0.25 ? 'Watch' : 'Shifted');
 
 export interface Share { key?: string; label: string; curShare: number | null; baseShare: number | null }
-export interface Moved { key: string; kind: 'Score' | 'Input' | 'Reason'; name: string; /** PSI or CSI; reasons have none */ index: number | null; /** the band or value that moved most, or the reason itself */ top: Share | null; change: number | null }
+export interface Moved { key: string; kind: 'Score' | 'Input' | 'Reason'; name: string; /** PSI or CSI; reasons have none */ index: number | null; /** too few decisions to read the index */ few: boolean; /** the band or value that moved most, or the reason itself */ top: Share | null; change: number | null }
 const changeOf = (r: Share) => (r.curShare === null || r.curShare === undefined || r.baseShare === null || r.baseShare === undefined ? null : r.curShare - r.baseShare);
 export function largestChange(rows: Share[]): Share | null {
   return rows.filter(r => changeOf(r) !== null).sort((a, b) => Math.abs(changeOf(b)!) - Math.abs(changeOf(a)!))[0] || null;
@@ -128,10 +138,10 @@ export function middleBand(rows: Share[], side: 'curShare' | 'baseShare'): strin
   return all > 0 ? bands.find(r => (sum += r[side] || 0) >= all / 2)?.label ?? null : null;
 }
 /** Score, input fields and reasons in one list: what reads as shifted first, then by the largest change in share of decisions. */
-export function movedMost(d: { score: { field: string | null; psi: number | null; rows: Share[] }; fields: { field: string; csi: number | null; rows: Share[] }[]; reasons: (Share & { key: string })[] }): Moved[] {
-  const from = (key: string, kind: Moved['kind'], name: string, index: number | null, rows: Share[]): Moved => { const top = largestChange(rows); return { key, kind, name, index, top, change: top && changeOf(top) }; };
-  const all = [...(d.score.field ? [from('score', 'Score', d.score.field, d.score.psi, d.score.rows)] : []), ...d.fields.map(f => from(`field:${f.field}`, 'Input', f.field, f.csi, f.rows)), ...d.reasons.map(r => from(`reason:${r.key}`, 'Reason', r.label, null, [r]))];
-  const shifted = (m: Moved) => Number(psiWord(m.index) === 'Shifted');
+export function movedMost(d: { score: { field: string | null; psi: number | null; rows: Share[] } & Counted; fields: ({ field: string; csi: number | null; rows: Share[] } & Counted)[]; reasons: (Share & { key: string })[] }): Moved[] {
+  const from = (key: string, kind: Moved['kind'], name: string, index: number | null, rows: Share[], few = false): Moved => { const top = largestChange(rows); return { key, kind, name, index, few, top, change: top && changeOf(top) }; };
+  const all = [...(d.score.field ? [from('score', 'Score', d.score.field, d.score.psi, d.score.rows, isFew(d.score))] : []), ...d.fields.map(f => from(`field:${f.field}`, 'Input', f.field, f.csi, f.rows, isFew(f))), ...d.reasons.map(r => from(`reason:${r.key}`, 'Reason', r.label, null, [r]))];
+  const shifted = (m: Moved) => Number(psiWord(m.index, m.few) === 'Shifted');
   return all.sort((a, b) => shifted(b) - shifted(a) || Math.abs(b.change ?? -1) * (b.change === null ? -1 : 1) - Math.abs(a.change ?? -1) * (a.change === null ? -1 : 1));
 }
 /** The same decisions as a trace filter. A reason goes along when one is chosen; decisions without one are marked "—" there. */

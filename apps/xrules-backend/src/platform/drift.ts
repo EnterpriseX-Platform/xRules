@@ -1,5 +1,6 @@
 // Pure helpers for decision monitoring: reading a decision record, binning values, PSI/CSI.
 // No database here so the arithmetic is tested on its own (see __tests__/drift.test.ts).
+import { ValidationError } from '../utils/errors.js';
 
 export type Bins = Record<string, number>;
 /** How a field is cut into bins: numbers by fixed edges (taken once, so PSI compares like with like), text by value. */
@@ -103,13 +104,40 @@ export function psi(actual: Bins, expected: Bins): number | null {
   return Math.round(s * 10000) / 10000;
 }
 
-export const verdict = (v: number | null) => (v === null ? 'No data' : v < 0.1 ? 'Stable' : v <= 0.25 ? 'Watch' : 'Shifted');
+/** Fewer decisions than this on either side move PSI by themselves, and are too few to cut bands from. */
+export const ENOUGH = 200;
+export const countIn = (b: Bins) => Object.values(b).reduce((s, x) => s + x, 0);
+export const verdict = (v: number | null, few = false) => (v === null ? 'No data' : few ? 'Few decisions' : v < 0.1 ? 'Stable' : v <= 0.25 ? 'Watch' : 'Shifted');
 
 /** What counts as a bad outcome when the caller sends a word instead of bad: true. */
 export const isBad = (outcome: any, bad?: any) => {
   if (typeof bad === 'boolean') return bad;
   return /^(bad|default(ed)?|delinquent|dpd\d*\+?|charge[- ]?off|written[- ]?off|fraud|loss|1|true|yes)$/i.test(String(outcome ?? '').trim());
 };
+/** An outcome word that is known: true for bad, false for good, null for any other word. */
+export const outcomeWord = (outcome: any): boolean | null => (isBad(outcome) ? true : /^(good|paid([ -](off|up|in full))?|repaid|performing|current|no[nt]?[ -]?default(ed)?|0|false|no)$/i.test(String(outcome ?? '').trim()) ? false : null);
+
+/** One line of a list of outcomes: the decision it names and what happened, or why it cannot be read. */
+export interface OutcomeLine { row: number; key: string; outcome: string; bad: boolean; date?: string; why?: string }
+/** The text of a cell of a workbook (migrate/excel.ts). */
+const cellSays = (c: any): string => (c === null || c === undefined ? '' : typeof c === 'object' ? ('date' in c ? String(c.date) : 'value' in c ? cellSays(c.value) : '') : String(c).trim());
+export function outcomeLine(row: number, name: any, word: any, flag: any, date: any): OutcomeLine {
+  const key = cellSays(name), outcome = cellSays(word), said = cellSays(flag), day = cellSays(date);
+  const bad = said ? (/^y$/i.test(said) ? true : /^n$/i.test(said) ? false : outcomeWord(said)) : outcomeWord(outcome);
+  const why = !key ? 'No decision is named' : !outcome && !said ? 'No outcome' : bad === null ? `"${said || outcome}" is not known as good or bad` : undefined;
+  return { row, key, outcome: outcome || (bad ? 'bad' : 'good'), bad: !!bad, ...(day && { date: day }), ...(why && { why }) };
+}
+/** The lines of a sheet whose first filled row names the columns. `matchBy` = the input field that names the decision, else its number does. */
+export function outcomeLines(rows: any[][], matchBy = ''): OutcomeLine[] {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  const top = rows.findIndex(r => r.some(c => cellSays(c))); if (top < 0) throw new ValidationError('The file is empty');
+  const heads = rows[top].map(c => plain(cellSays(c))); const at = (...names: string[]) => names.map(n => heads.indexOf(plain(n))).find(i => i >= 0) ?? -1;
+  const key = matchBy ? at(matchBy, matchBy.split('.').pop()!) : at('Decision number', 'Decision ID', 'Decision no', 'Decision', 'Execution ID', 'Request ID');
+  const word = at('Outcome', 'Result', 'Status'), flag = at('Bad', 'Is bad', 'Bad flag'), date = at('Date', 'Outcome date', 'As of', 'As of date');
+  if (key < 0) throw new ValidationError(`The file has no column "${matchBy || 'Decision number'}"`);
+  if (word < 0 && flag < 0) throw new ValidationError('The file has no column "Outcome" or "Bad"');
+  return rows.flatMap((r, i) => (i <= top || !r.some(c => cellSays(c)) ? [] : [outcomeLine(i + 1, r[key], r[word], r[flag], r[date])]));
+}
 
 /** Hourly rollup of one decision. */
 export interface Rollup { n: number; errors: number; approved: number; limitSum: number; limitN: number; outcomes: Bins; reasons: Bins; score: Bins; fields: Record<string, Bins> }
@@ -148,18 +176,29 @@ export function mergeRollup(a: Rollup, b: Partial<Rollup>) {
   return a;
 }
 
+/** Expected rates of the old bands carried to new ones: each new band gets the average over the values in it, and none when one of them came from a band without a rate. */
+export function carryRates(values: any[], from: Cut, to: Cut, rates: Record<string, number>): Record<string, number> {
+  const sum: Bins = {}, n: Bins = {}, open = new Set<string>();
+  for (const v of values) { const b = binOf(to, v), r = rates[binOf(from, v)]; if (typeof r !== 'number') { open.add(b); continue; } sum[b] = (sum[b] || 0) + r; n[b] = (n[b] || 0) + 1; }
+  return Object.fromEntries(Object.keys(n).filter(b => !open.has(b)).map(b => [b, Math.round((sum[b] / n[b]) * 10000) / 10000]));
+}
+
+/** A field that names one case (application_id, customerNo): every value is its own, so its distribution says nothing. */
+export const isIdentifier = (k: string) => /(^|[._-])(id|no|number|ref)$/i.test(k) || /[a-z](Id|ID|No|Number|Ref)$/.test(k) || /(^|\.)(requestid|traceid|citizen.?id)$/i.test(k);
+
 /** Fields worth watching from a sample of flattened inputs: numbers and short code lists, not ids or free text. */
 export function pickKeyFields(samples: Record<string, any>[], max = 10): string[] {
   const keys = new Map<string, any[]>();
   for (const s of samples) for (const [k, v] of Object.entries(s)) (keys.get(k) || keys.set(k, []).get(k)!).push(v);
   const out: { k: string; w: number }[] = [];
   for (const [k, vs] of keys) {
-    if (/(^|\.)(id|product|name|requestid|traceid|email|phone|citizen.?id)$/i.test(k)) continue;
+    if (isIdentifier(k) || /(^|\.)(product|name|email|phone)$/i.test(k)) continue;
     const present = vs.filter(v => v !== null && v !== undefined && v !== '');
     if (present.length < samples.length * 0.5) continue;
     const nums = present.filter(v => num(v) !== null);
     const distinct = new Set(present.map(String)).size;
     if (nums.length === present.length && distinct > 3) out.push({ k, w: 2 });
+    else if (distinct === present.length && distinct > 4) continue;      // texts that are all different name the case
     else if (distinct >= 2 && distinct <= 15) out.push({ k, w: 1 });
   }
   return out.sort((a, b) => b.w - a.w).slice(0, max).map(x => x.k);

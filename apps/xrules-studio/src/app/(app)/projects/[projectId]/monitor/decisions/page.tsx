@@ -13,8 +13,8 @@ import { lastTopic } from '@/lib/carry';
 import { toastChanged } from '@/lib/listRemove';
 import { pageBase } from '@/lib/project-switch';
 import { useCan } from '@/lib/perms';
-import { liveQuery, middleBand, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
-import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, pct, fmtTime } from '@/components/pipeline/ui';
+import { isFew, liveQuery, middleBand, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
+import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, DropZone, fileToBase64, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { DateTimeField } from '@/components/ui/DateTimeField';
@@ -31,10 +31,10 @@ const pts = (a: number | null | undefined, b: number | null | undefined) => (a =
 const rel = (a: number | null | undefined, b: number | null | undefined) => (a == null || !b ? '—' : `${a >= b ? '+' : '−'}${Math.abs(((a - b) / b) * 100).toFixed(1)}%`);
 const local = (iso: string) => { const d = new Date(iso); return isNaN(+d) ? '' : new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 const fmtHour = (s: string) => new Date(s).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const TONE = { 'No baseline': 'gray', Stable: 'green', Watch: 'orange', Shifted: 'red' } as const;
+const TONE = { 'No baseline': 'gray', 'Few decisions': 'gray', Stable: 'green', Watch: 'orange', Shifted: 'red' } as const;
 const small = 'text-[12.5px] leading-[18px] text-[#525252]';
 const TOP = 8;     // rows of "What moved most" before Show all
-const Reading = ({ v }: { v: number | null }) => <Tag tone={TONE[psiWord(v)]}>{psiWord(v)}</Tag>;
+const Reading = ({ v, few }: { v: number | null; few: boolean }) => <Tag tone={TONE[psiWord(v, few)]}>{psiWord(v, few)}</Tag>;
 
 export default function DecisionsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -44,7 +44,7 @@ export default function DecisionsPage() {
   const { data: topics, error: topicsErr } = useQuery({ queryKey: ['dm-topics', projectId], queryFn: () => api.get<any[]>(`/platform/monitor/live/topics?project_id=${projectId}`) });
   // arriving from the menu: the product last opened in this project, when it has live decisions
   const topic: string = v.topic || topics?.find(t => t.id === lastTopic(projectId))?.id || topics?.[0]?.id || '';
-  const [tick, setTick] = useState(0); const [settings, setSettings] = useState(false); const [all, setAll] = useState(false);
+  const [tick, setTick] = useState(0); const [settings, setSettings] = useState(false); const [upload, setUpload] = useState(false); const [all, setAll] = useState(false);
   const win = useMemo(() => {
     if (v.range === 'custom') return { from: v.from, to: v.to };
     const to = new Date(); return { from: new Date(+to - RANGES.find(r => r[0] === v.range)![2] * 3600_000).toISOString(), to: to.toISOString() };
@@ -69,6 +69,7 @@ export default function DecisionsPage() {
   return (
     <div className="page-pad">
       <PageHead title="Live decisions" tab={v.tab} onTab={tab => go({ tab })} tabs={[{ key: 'now', label: 'Compared' }, { key: 'outcomes', label: 'Outcomes' }, { key: 'flows', label: 'All decisions, 7 days' }]}
+        primary={v.tab === 'outcomes' && maySet && <Btn onClick={() => setUpload(true)}>Upload outcomes</Btn>}
         actions={d && v.tab !== 'flows' && <Link href={tracesHref(base, { ...win, topic: d.topic.name })} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">See these decisions</Link>}
         more={[{ label: 'Refresh', onClick: () => refresh.mutate(), disabled: refresh.isPending }, { label: 'Monitoring settings', onClick: () => setSettings(true), hidden: !maySet || v.tab === 'flows' }]} />
       {failed && <div className="mb-4"><Notice kind="error">{String((failed as any).message || failed)}</Notice></div>}
@@ -99,7 +100,7 @@ export default function DecisionsPage() {
                   <Td className="!whitespace-normal py-2 leading-5"><button type="button" className="text-left text-[#0f62fe] hover:underline break-words" onClick={() => go({ item: m.key })}>{m.name}</button>
                     <div className={small}>{[m.kind === 'Input' ? 'Data sent in' : m.kind, m.kind !== 'Reason' && m.top?.label].filter(Boolean).join(' · ')}</div></Td>
                   <Td className="text-right">{p1(m.top?.curShare)}</Td><Td className="text-right">{p1(m.top?.baseShare)}</Td><Td className="text-right">{pts(m.top?.curShare, m.top?.baseShare)}</Td>
-                  <Td>{m.kind === 'Reason' ? '—' : <Reading v={m.index} />}</Td>
+                  <Td>{m.kind === 'Reason' ? '—' : <Reading v={m.index} few={m.few} />}</Td>
                 </tr>))}
             </Table>
             {!every && moved.length > TOP && <button type="button" className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(true)}>Show all {moved.length}</button>}
@@ -116,6 +117,7 @@ export default function DecisionsPage() {
           </Table>
         </>}
       </>}
+      {upload && d && <Upload key={d.topic.id} topicId={d.topic.id} onClose={() => setUpload(false)} onSaved={() => qc.invalidateQueries({ queryKey: ['dm-live'] })} />}
       {settings && d && <Settings key={d.topic.id} d={d} onClose={() => setSettings(false)} onSaved={() => qc.invalidateQueries({ queryKey: ['dm-live'] })} />}
     </div>
   );
@@ -133,7 +135,7 @@ function Measures({ d, onSettings }: { d: any; onSettings?: () => void }) {
     <Table search={false} head={['Measure', { label: 'Now', right: true, width: '22%' }, { label: 'Before', right: true, width: '22%' }, { label: 'Change', right: true, width: '24%' }]}>
       {row('Approval rate', null, p1(c.approvalRate), p1(b?.approvalRate), pts(c.approvalRate, b?.approvalRate), true)}
       {d.score.field ? row('Score', `${d.score.field}, middle band`, middleBand(d.score.rows, 'curShare') || '—', b ? middleBand(d.score.rows, 'baseShare') || '—' : '—',
-          <span className="inline-flex items-center justify-end gap-3">{d.score.psi !== null && <span>PSI {d.score.psi.toFixed(3)}</span>}<Reading v={d.score.psi} /></span>, true)
+          <span className="inline-flex items-center justify-end gap-3">{d.score.psi !== null && <span>PSI {d.score.psi.toFixed(3)}</span>}<Reading v={d.score.psi} few={isFew(d.score)} /></span>, true)
         : row('Score', null, onSettings ? <button type="button" className="text-[#0f62fe] hover:underline" onClick={onSettings}>Choose the score</button> : 'Not chosen', '—', '—', false)}
       {row('Decisions', null, n0(c.n), n0(b?.n), b?.from ? rel(c.n, b.n) : '—')}
       {row('Average limit', d.profile.limitField || null, n0(c.avgLimit), n0(b?.avgLimit), rel(c.avgLimit, b?.avgLimit))}
@@ -208,12 +210,32 @@ function RateLine({ rows, base }: { rows: any[]; base: number | null }) {
   );
 }
 
+interface Uploaded { rows: number; stored: number; notFound: number; unreadable: number; problems: { row: number; key: string; why: string }[] }
+/** Outcomes from a file, matched by the decision number or by a field of the request. What was not stored is listed with its line. */
+function Upload({ topicId, onClose, onSaved }: { topicId: string; onClose: () => void; onSaved: () => void }) {
+  const [by, setBy] = useState(''); const [file, setFile] = useState<File | null>(null); const [err, setErr] = useState<string | null>(null);
+  const { data, error: noFields } = useQuery({ queryKey: ['dm-fields', topicId], queryFn: () => api.get<{ fields: string[] }>(`/platform/monitor/live/fields?topic=${topicId}`) });
+  const send = useMutation({ mutationFn: async (f: File) => api.post<Uploaded>(`/platform/monitor/live/${topicId}/outcomes`, { base64: await fileToBase64(f), fileName: f.name, ...(by && { matchBy: by }) }),
+    onSuccess: () => { setFile(null); onSaved(); }, onError: (e: any) => setErr(e.message) });
+  const r = send.data; const left = r ? r.notFound + r.unreadable : 0;
+  return (
+    <Modal title="Upload outcomes" wide onClose={onClose} onSubmit={() => { if (!file) return; setErr(null); send.mutate(file); }} submitLabel={send.isPending ? 'Uploading' : 'Upload'} submitDisabled={!file || send.isPending} error={err || (noFields ? String((noFields as any).message || noFields) : null)}>
+      <div><label htmlFor="du-by" className="block text-[12px] text-[#525252] mb-1.5">Match by</label><Dropdown id="du-by" value={by} onChange={setBy} options={[{ value: '', label: 'Decision number' }, ...(data?.fields || []).map(f => ({ value: f, label: f }))]} /></div>
+      <DropZone accept=".xlsx,.csv" onFile={f => { setErr(null); send.reset(); setFile(f); }} label={file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : 'Drop an Excel or CSV file here or click to choose'} />
+      {r && <Notice kind={left ? 'warning' : 'success'}>{n0(r.stored)} of {n0(r.rows)} outcomes stored{r.notFound > 0 && ` · ${n0(r.notFound)} without a decision`}{r.unreadable > 0 && ` · ${n0(r.unreadable)} not readable`}</Notice>}
+      {r && r.problems.length > 0 && <Table search={false} head={[{ label: 'Line', right: true, width: '72px' }, 'Decision', 'Not stored because']}>
+        {r.problems.map((p, i) => <tr key={i}><Td className="text-right">{p.row}</Td><Td className="!whitespace-normal break-words">{p.key || '—'}</Td><Td className="!whitespace-normal">{p.why}</Td></tr>)}</Table>}
+    </Modal>
+  );
+}
+
+const typedRates = (byBand: Record<string, number> | undefined): Record<string, string> => Object.fromEntries(Object.entries(byBand || {}).map(([k, v]) => [k, String(Math.round(v * 1000) / 10)]));
 function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSaved: () => void }) {
   const p = d.profile;
   const [score, setScore] = useState(p.scoreField || ''); const [limit, setLimit] = useState(p.limitField || '');
   const [approve, setApprove] = useState((p.approveOutcomes || []).join(', '));
   const [keys, setKeys] = useState((p.keyFields || []).join('\n'));
-  const [exp, setExp] = useState<Record<string, string>>(Object.fromEntries(Object.entries(p.expectedBad?.byBand || {}).map(([k, v]: any) => [k, String(Math.round(v * 1000) / 10)])));
+  const [exp, setExp] = useState<Record<string, string>>(() => typedRates(p.expectedBad?.byBand));
   const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
   const save = useMutation({ mutationFn: () => api.put<any>(`/platform/monitor/live/${d.topic.id}/settings`, {
       scoreField: score, limitField: limit, approveOutcomes: approve.split(',').map((s: string) => s.trim()).filter(Boolean),
@@ -221,7 +243,7 @@ function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSave
       expectedBad: { byBand: Object.fromEntries(Object.entries(exp).filter(([, v]) => v !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v) / 100])) } }),
     onSuccess: (r: any) => { toastChanged(r.recounting ? 'Saved. Counting the last 30 days again; refresh in a minute.' : 'Saved the monitoring settings'); onSaved(); onClose(); }, onError: (e: any) => setErr(e.message) });
   const take = useMutation({ mutationFn: (source: string) => api.post<any>(`/platform/monitor/live/${d.topic.id}/expected`, { source }),
-    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)`); onSaved(); }, onError: (e: any) => setErr(e.message) });
+    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)${r.recounting ? '. Bands set again. Counting the last 30 days again; refresh in a minute.' : ''}`); if (r.expectedBad) setExp(typedRates(r.expectedBad.byBand)); onSaved(); }, onError: (e: any) => setErr(e.message) });
   return (
     <Modal title={`Monitoring settings for ${d.topic.product || d.topic.name}`} wide onClose={onClose} onSubmit={() => { setErr(null); setMsg(null); save.mutate(); }} submitDisabled={save.isPending} error={err}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -28,3 +28,16 @@ test('a setting is found by the product name or its API code', () => {
   assert.throws(() => fillSettings(d, rows, 'car-loan'), /no value for product car-loan/);
   assert.throws(() => fillSettings(d, [{ name: 'interest rate', values: { 'A B': 1, 'A-B': 2 } }], 'a-b'), /no value/);   // two products with one code: not guessed
 });
+
+test('a result cell that is only a setting is a number in a column of numbers, where the table asks for it', () => {
+  const rows = [{ name: 'interest rate', values: { 'Personal loan': 15.5 } }, { name: 'offer', values: { 'Personal loan': 'Gold' } }];
+  const table = (type: string | undefined, cell: any, o: any = { settingNumbers: true }) => ({ ...o, hitPolicy: 'FIRST', inputs: [{ name: 'grade', type: 'string' }], outputs: [{ name: 'rate', type }], rules: [{ inputs: ['= A'], outputs: [cell] }, { inputs: ['else'], outputs: [0] }] });
+  const rate = (type: string | undefined, cell: any, o?: any) => executeDmnLocally({ type: 'DECISION_TABLE', definition: fillSettings(table(type, cell, o), rows, 'Personal loan') }, { grade: 'A' }).rate;
+  assert.equal(rate('number', 'interest rate of this product'), 15.5); assert.equal(rate('number', ' Interest rate of this product '), 15.5); assert.equal(rate('number', 16), 16);
+  assert.equal(rate('number', 'interest rate of this product', {}), '15.5', 'a table made before answers as it did');
+  assert.equal(rate('string', 'interest rate of this product'), '15.5'); assert.equal(rate(undefined, 'interest rate of this product'), '15.5');   // no column of numbers: as before
+  assert.equal(rate('number', 'offer of this product'), 'Gold');                                    // a text stays a text
+  assert.equal(rate('number', 'interest rate of this product + 1'), 16.5);                          // a formula is worked out as before
+  const cond = { settingNumbers: true, hitPolicy: 'FIRST', inputs: [{ name: 'x', type: 'number' }], outputs: [{ name: 'n', type: 'number' }], rules: [{ inputs: ['interest rate of this product'], outputs: [1] }] };
+  assert.equal(fillSettings(cond, rows, 'Personal loan').rules[0].inputs[0], '15.5');                // conditions keep their text
+});

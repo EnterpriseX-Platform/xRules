@@ -21,11 +21,12 @@ import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
 import { callerText, failedSteps, isServing, REFUSALS, StepFailedError } from '../platform/served.js';
 import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
-import { NotFoundError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
 import { isFresh, memoryOf } from '../platform/fresh.js';
+import { bought, tallied, type Tally } from '../platform/outside-calls.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -46,6 +47,8 @@ export interface FlowOptions {
   trace?: TraceStep[];
   /** internal: run one branch of a Parallel from this step on the given context, up to its Join */
   __branch?: { start: string; ctx: Record<string, any>; seen: string[] };
+  /** internal: counts the priced calls of this graph (platform/outside-calls.ts) */
+  __calls?: Tally;
 }
 
 // ---------------------------------------------------------------- Rule Trace
@@ -239,13 +242,24 @@ function renderObject(o: any, ctx: Record<string, any>): any {
 
 const FLOW_CACHE = new Map<string, { at: number; ttl: number; v: any }>();
 
+/** The address and headers of a Call API step that goes over a connection of the project. What the flow puts into the path stays one piece of it. */
+async function overConnection(project: string, data: any, ctx: Record<string, any>) {
+  const { resolveBySlug } = await import('./connections.service.js'); const { httpRequest } = await import('../data/connectors.js');
+  const path = String(data.url || '').replace(TEMPLATE_RE, (_m, p) => { const v = readPath(ctx, String(p).trim()); return v === undefined || v === null ? '' : encodeURIComponent(typeof v === 'string' ? v : JSON.stringify(v)); });
+  const headers = data.headers && typeof data.headers === 'object' ? data.headers : {};
+  return httpRequest(await resolveBySlug(project, String(data.connection)), path, headers);
+}
+
 /** A product decided by a step: one of the same organization, and a link of the call chain (its own flows may not lead back to it). */
 // messages sent out of a flow never hold it, or the server, longer than this
 const NOTICE_MS = 10_000;
 // a step is tried again a few times (the editor offers 5), not for ever
 const MAX_RETRIES = 10;
 
-export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOptions = {}): Promise<any> {
+export const runFlow = (graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOptions = {}): Promise<any> =>
+  tallied(graph, calls => walk(graph, input, solve, { ...opts, __calls: calls }));
+
+async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOptions): Promise<any> {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
     throw new Error('Flow has no graph');
   }
@@ -280,6 +294,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     const kind = String(cur.type || cur.data?.kind || '').toLowerCase();
     const data = cur.data || {};
     if (opts.__branch && (kind === 'merge' || kind === 'join')) return { __branchCtx: ctx, __joinId: cur.id };
+    opts.__calls?.reached.add(cur.id);
 
     let pickedHandle: string | undefined;
     const t0 = Date.now();
@@ -399,6 +414,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // single key lookup into a Data Set: { dataset, key: [...templates], outputAs }
         const project = home(opts, 'lookup'); await assertDataset(String(data.dataset), opts);
         const key = (data.key || []).map((k: string) => { const v = renderTemplate(k, ctx); return v == null ? '' : String(v).trim(); }).join('|');
+        bought(opts.__calls, cur);
         const r = await datasets.lookup(project, String(data.dataset), key);
         dataCtx(ctx).lineage[String(data.dataset)] = r.snapshotAt || '';
         ctx[data.outputAs || 'found'] = r.found ? r.data : null;
@@ -440,17 +456,21 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'http': {
         // { method, url, body?, outputAs } — url and body may use {{...}} from the flow; the JSON reply is kept
-        if (!data.url) throw new Error(`HTTP step '${cur.id}' has no URL`);
+        if (!data.url && !data.connection) throw new Error(`HTTP step '${cur.id}' has no URL`);
         if (left()) { ctx[data.outputAs || 'http'] = null; break; }
         const method = String(data.method || 'GET').toUpperCase();
-        const url = renderTemplate(String(data.url), ctx);
+        // over a connection of the project the step holds a path; the address and the token stay in the connection, read at the moment of the call
+        const over = data.connection ? await overConnection(home(opts, 'Call API'), data, ctx) : null;
+        const url = over?.url ?? renderTemplate(String(data.url), ctx);
         const body = method === 'GET' || data.body == null ? undefined
           : typeof data.body === 'string' ? renderTemplate(data.body, ctx) : JSON.stringify(renderObject(data.body, ctx));
         // errors name the address without its user, password and query string: those can hold a key or a customer's id
-        const shown = url.replace(/^(\w+:\/\/)[^/@]*@/, '$1').replace(/[?#].*$/, '');
+        const shown = over?.shown ?? url.replace(/^(\w+:\/\/)[^/@]*@/, '$1').replace(/[?#].*$/, '');
         const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Number(data.timeoutMs) || 10_000);
+        const undo = bought(opts.__calls, cur);
         try {
-          const r = await safeFetch(url, { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } });
+          const r = await safeFetch(url, over ? { method, body, signal: ac.signal, headers: over.headers, redirect: 'manual' } : { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } })
+            .catch(e => { if (e instanceof ValidationError) undo(); throw e; });   // refused before it was sent
           const text = await r.text();
           let parsed: any = text; try { parsed = JSON.parse(text); } catch {}
           if (!r.ok) throw new Error(`HTTP step '${cur.id}': ${method} ${shown} answered ${r.status}`);
@@ -543,6 +563,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const params: any[] = [];
         const sql = String(data.sql).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m: string, p: string) => { params.push(readPath(ctx, p)); return rc.type === 'oracle' ? `:${params.length}` : rc.type === 'mysql' ? '?' : `$${params.length}`; });
         const most = data.many ? Math.min(Math.max(1, Math.floor(Number(data.maxRows)) || 1000), 50_000) : 1;
+        bought(opts.__calls, cur);
         const rows = await query(rc, sql, params, data.many ? most + 1 : 1, Number(data.timeoutMs) || 5000);
         // part of the rows would give an answer that looks whole
         if (data.many && rows.length > most) throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' found more than ${most.toLocaleString('en-US')} rows, the most it keeps. Narrow the query, or raise that number in the step`);
@@ -640,6 +661,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         } else {
           const c = kept.get(key); const fresh = c && Date.now() - c.at < c.ttl;
           ctx[data.outputAs || 'cached'] = fresh ? c!.v : null; pickedHandle = fresh ? 'hit' : 'miss'; stepOut = { found: !!fresh };
+          if (fresh) opts.__calls?.hits.add(cur.id);
         }
         break;
       }
@@ -724,7 +746,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
             while (!finished && running < limit && next < children.length) {
               const i = next++; const c = children[i]; running++;
               const tb = Date.now();
-              runFlow(graph, null, solve, { ...opts, __branch: { start: c.target, ctx: snapshot, seen: [...visited] } })
+              walk(graph, null, solve, { ...opts, __branch: { start: c.target, ctx: snapshot, seen: [...visited] } })
                 .then((r: any) => {
                   const bctx = r?.__branchCtx || {};
                   const added: any = {};
@@ -762,7 +784,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         pushTrace(opts, cur, kind, t0, failed.length ? 'error' : 'ok', { output: { ran: children.length, answered: ok.length, failed: failed.length, waitedFor: need, ms: result.map(r => `${r.name} ${r.ms}ms`) }, note: failed.length ? failed.map(f => `${f.name}: ${f.error}`).join('; ') : undefined });
         // a branch that failed: the Parallel's "If it fails" line when there is one, or stop when the Join says every answer is needed
         const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
-        if (failed.length && onErr) { ctx.error = { step: stepLabel(cur) || cur.id, message: out.errors.map((e: any) => `${e.branch}: ${e.message}`).join('; ') }; cur = nodeById.get(onErr.target); continue; }
+        if (failed.length && onErr) { opts.__calls?.failed.add(cur.id); ctx.error = { step: stepLabel(cur) || cur.id, message: out.errors.map((e: any) => `${e.branch}: ${e.message}`).join('; ') }; cur = nodeById.get(onErr.target); continue; }
         if (failed.length && jd.onError === 'stop') throw Object.assign(new Error(`Parallel: ${failed.map(f => `${f.name}: ${f.error}`).join('; ')}`), { callerText: `Parallel: ${failed.map(f => `${f.name}: ${f.said}`).join('; ')}` });
         if (join) pushTrace(opts, join, 'join', t0, 'ok', { output: { strategy, answered: ok.map(r => r.name) } });
         const after = join ? (childrenOf.get(join.id) || [])[0] : undefined;
@@ -881,7 +903,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
-      if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }
+      if (onErr && nodeById.get(onErr.target)) { opts.__calls?.failed.add(cur.id); ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }
       throw err;
     }
     if (kind === 'enrich' || kind === 'filecheck') stepOut = { findings: dataCtx(ctx).findings.length };

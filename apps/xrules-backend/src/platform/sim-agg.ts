@@ -5,10 +5,11 @@ export interface SimSpec {
   topicId: string; overridesA: Record<string, any>; overridesB: Record<string, any>;
   /** version A / B is what is live: the approved versions it runs, with their variables and flows */
   planA?: any; planB?: any;
-  approve: string[]; lineField: string | null; riskField: string | null;
+  approve: string[]; lineField: string | null; riskField: string | null; /** the yearly interest rate */ rateField?: string | null;
   segments: { field: string; bands?: number[] }[]; mask: string[]; samplesPerSlice: number;
 }
-export interface Side { approved: number; line: number; lineN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number> }
+/** rev: limit × interest rate, el: limit × chance of going bad, of the approved rows that have both; N: how many those are */
+export interface Side { approved: number; line: number; lineN: number; rev: number; revN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number> }
 /** a segment value: rows, and per version approved, limit and loss proxy */
 export interface SegCell { n: number; ap: number[]; line: number[]; el: number[] }
 /** version k against the first: approved → declined, declined → approved, outcome changed */
@@ -17,11 +18,13 @@ export interface Agg { n: number; ms: number; v: Side[]; sw: Swap[]; seg: Record
 export interface Sample { idx: number; dir: 'ad' | 'da'; vs?: number; input: any; a: Pick1; b: Pick1; all?: Pick1[] }
 type Pick1 = { outcome: any; reason: any; line: number | null; reasons: string[] }
 
-export const emptySide = (): Side => ({ approved: 0, line: 0, lineN: 0, el: 0, elN: 0, errors: 0, outcomes: {}, reasons: {}, top: {} });
+export const emptySide = (): Side => ({ approved: 0, line: 0, lineN: 0, rev: 0, revN: 0, el: 0, elN: 0, errors: 0, outcomes: {}, reasons: {}, top: {} });
 export const emptyAgg = (k = 2): Agg => ({ n: 0, ms: 0, v: Array.from({ length: k }, emptySide), sw: Array.from({ length: k }, () => ({ ad: 0, da: 0, changed: 0 })), seg: {} });
 
 export const getPath = (o: any, p: string) => { let v = o; for (const k of p.split('.')) { if (v == null) return undefined; v = v[k]; } return v; };
 const num = (v: any): number | null => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(x) ? x : null; };
+/** a share: 16 and 0.16 both mean 16% (the engine reads it the same way: share in sim/agg.rs) */
+const share = (v: any): number | null => { const x = num(v); return x !== null && x > 1 ? x / 100 : x; };
 const add = (m: Record<string, number>, k: string, by = 1) => { m[k] = (m[k] || 0) + by; };
 
 /** The words of a field name, "homePhone" and "home_phone" as "home phone"; and as it is written, for a name in one piece ("IDnumber"). */
@@ -81,13 +84,13 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
       const outcome = o ? (o.outcome == null || o.outcome === '' ? '(none)' : String(o.outcome)) : '(error)';
       const approved = !!o && ok.has(outcome.toLowerCase());
       const line = spec.lineField ? num(getPath(o, spec.lineField) ?? getPath(input, spec.lineField)) : null;
-      let risk = spec.riskField ? num(getPath(o, spec.riskField) ?? getPath(input, spec.riskField)) : null;
-      if (risk !== null && risk > 1) risk = risk / 100;
+      const rate = spec.rateField ? share(getPath(o, spec.rateField) ?? getPath(input, spec.rateField)) : null;
+      const risk = spec.riskField ? share(getPath(o, spec.riskField) ?? getPath(input, spec.riskField)) : null;
       add(side.outcomes, outcome);
       if (o) { add(side.top, String(o.reason ?? '(no reason)')); for (const r of Array.isArray(o.reasons) ? o.reasons : []) add(side.reasons, String(r)); }
       if (approved) {
         side.approved++;
-        if (line !== null) { side.line += line; side.lineN++; if (risk !== null) { side.el += line * risk; side.elN++; } }
+        if (line !== null) { side.line += line; side.lineN++; if (rate !== null) { side.rev += line * rate; side.revN++; } if (risk !== null) { side.el += line * risk; side.elN++; } }
       }
       sides.push({ o, approved, line, risk });
     }
@@ -114,7 +117,7 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
 }
 
 const mergeMap = (to: Record<string, number>, from: Record<string, number>) => { for (const [k, v] of Object.entries(from || {})) to[k] = (to[k] || 0) + v; };
-const mergeSide = (to: Side, f: Side) => { to.approved += f.approved; to.line += f.line; to.lineN += f.lineN; to.el += f.el; to.elN += f.elN; to.errors += f.errors; mergeMap(to.outcomes, f.outcomes); mergeMap(to.reasons, f.reasons); mergeMap(to.top, f.top); };
+const mergeSide = (to: Side, f: Side) => { to.approved += f.approved; to.line += f.line; to.lineN += f.lineN; to.rev += f.rev || 0; to.revN += f.revN || 0; /* a part kept before revenue was counted has none */ to.el += f.el; to.elN += f.elN; to.errors += f.errors; mergeMap(to.outcomes, f.outcomes); mergeMap(to.reasons, f.reasons); mergeMap(to.top, f.top); };
 export function mergeAgg(to: Agg, f: Agg): Agg {
   to.n += f.n; to.ms += f.ms;
   (f.v || []).forEach((s, i) => { to.v[i] ||= emptySide(); mergeSide(to.v[i], s); });
@@ -129,13 +132,19 @@ export function mergeAgg(to: Agg, f: Agg): Agg {
   return to;
 }
 
-/** The figures people read: per version rates, averages and the loss proxy; swaps of each version against the first;
- *  segments sorted (bands low to high); reasons by count. */
-export function summarise(g: Agg, hasRisk: boolean) {
-  const side = (s: Side) => ({ approved: s.approved, approvalRate: g.n ? s.approved / g.n : 0, avgLine: s.lineN ? s.line / s.lineN : null, totalLine: s.line,
-    expectedLoss: hasRisk && s.elN ? s.el : null, lossRate: hasRisk && s.line ? s.el / s.line : null, errors: s.errors, outcomes: s.outcomes });
+/** The figures people read: per version rates, averages, revenue (limit × yearly interest rate), expected loss (limit × chance of going bad × `lgd`, the
+ *  share lost when it does) and profit, the one less the other; swaps of each version against the first; segments sorted (bands low to high); reasons by count.
+ *  noRate / noRisk: approved rows that are not in the revenue / the loss, because they have no limit or no rate / chance. */
+export function summarise(g: Agg, hasRisk: boolean, hasRate = false, lgd = 1) {
+  const side = (s: Side) => {
+    // nobody approved: nothing earned and nothing lost; approved rows without a value: not known
+    const revenue = hasRate && (s.revN || !s.approved) ? s.rev : null, expectedLoss = hasRisk && (s.elN || !s.approved) ? s.el * lgd : null;
+    return { approved: s.approved, approvalRate: g.n ? s.approved / g.n : 0, avgLine: s.lineN ? s.line / s.lineN : null, totalLine: s.line,
+      revenue, expectedLoss, profit: revenue !== null && expectedLoss !== null ? revenue - expectedLoss : null, lossRate: hasRisk && s.line ? (s.el * lgd) / s.line : null,
+      noRate: hasRate ? s.approved - s.revN : 0, noRisk: hasRisk ? s.approved - s.elN : 0, errors: s.errors, outcomes: s.outcomes };
+  };
   const segments = Object.entries(g.seg).map(([field, m]) => {
-    const rows = Object.entries(m).map(([value, c]) => ({ value, n: c.n, rates: c.ap.map(a => (c.n ? a / c.n : 0)), avgLines: c.ap.map((a, i) => (a ? c.line[i] / a : null)), losses: c.el.map(x => (hasRisk ? x : null)) }))
+    const rows = Object.entries(m).map(([value, c]) => ({ value, n: c.n, rates: c.ap.map(a => (c.n ? a / c.n : 0)), avgLines: c.ap.map((a, i) => (a ? c.line[i] / a : null)), losses: c.el.map(x => (hasRisk ? x * lgd : null)) }))
       .sort((x, y) => { const kx = bandKey(x.value), ky = bandKey(y.value); return kx !== null && ky !== null ? kx - ky : y.n - x.n; });
     const top = rows.slice(0, 40); const rest = rows.slice(40);
     if (rest.length) { const n = rest.reduce((s, r) => s + r.n, 0); top.push({ value: `Other (${rest.length} values)`, n, rates: rest[0].rates.map((_, i) => rest.reduce((s, r) => s + r.rates[i] * r.n, 0) / n), avgLines: rest[0].rates.map(() => null), losses: rest[0].rates.map(() => null) }); }

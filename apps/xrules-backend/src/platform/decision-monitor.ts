@@ -2,7 +2,7 @@
 // Live calls already store an execution each; a background tick folds new executions into hourly rollups
 // (decision_rollups), so pages and alerts read at most a few thousand small rows, never the raw executions.
 //   volume · approval rate · average limit · reason codes · score distribution with PSI · CSI per key input field
-//   · bad rate against expected once outcomes come back (POST /{tenant}/v1/outcomes).
+//   · bad rate against expected once outcomes come back (POST /{tenant}/v1/outcomes, or a file uploaded in the Studio).
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
@@ -13,7 +13,7 @@ import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
-  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
+  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
 } from './drift.js';
 
 export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
@@ -146,8 +146,10 @@ export async function rollupTick(maxRows = 20_000) {
 }
 
 /** Count one topic again from its executions (after its fields or cut points change). The executions of older hours may be gone
- *  (retention.ts), so those hours keep their counts and lose only what was sorted by the old cut points: score and fields. */
-export async function rebuild(topicId: string, days = 30) {
+ *  (retention.ts), so those hours keep their counts and lose only what was sorted by the old cut points: score and fields.
+ *  `bands`: the score bands changed, so the outcomes are sorted into the new ones as well. */
+export async function rebuild(topicId: string, days = 30, bands = false) {
+  profiles.delete(topicId);   // the settings may have been changed on another replica a moment ago
   const wmRow = await prisma.systemSetting.findUnique({ where: { key: WM_KEY } });
   const until = wmRow ? new Date((wmRow.value as any).at) : new Date();
   const from = floorHour(new Date(Date.now() - days * 86400_000));
@@ -164,11 +166,25 @@ export async function rebuild(topicId: string, days = 30) {
     const last = rows[rows.length - 1]; cur = { at: new Date(last.at), id: last.id };
     if (n >= 500_000) break;
   }
+  if (bands) await sortOutcomes(topicId);
   return { rebuilt: n };
+}
+/** Put the outcomes of a product into the score bands of now; one whose decision is gone is in no band. */
+async function sortOutcomes(topicId: string) {
+  const p = await profileOf(topicId); const cut = p?.cuts?.__score as Cut | undefined;
+  for (let after = ''; ;) {
+    const rows = await prisma.decisionOutcome.findMany({ where: { topicId, id: { gt: after } }, orderBy: { id: 'asc' }, take: 1000, select: { id: true, executionId: true, scoreBin: true } });
+    const ran = new Map((rows.length ? await prisma.execution.findMany({ where: { id: { in: rows.map(r => r.executionId) } }, select: { id: true, input: true, output: true } }) : []).map(e => [e.id, e]));
+    for (const r of rows) {
+      const e = ran.get(r.executionId); const scoreBin = e && cut && p.scoreField ? binOf(cut, scoreOf(p.scoreField, e.input, e.output)) : null;
+      if (scoreBin !== r.scoreBin) await prisma.decisionOutcome.update({ where: { id: r.id }, data: { scoreBin } });
+    }
+    if (rows.length < 1000) return; after = rows[rows.length - 1].id;
+  }
 }
 
 registerHandler('monitor.rollup', async () => { await rollupTick(); });
-registerHandler('monitor.rebuild', async p => { await rebuild(p.topicId, p.days || 30); });
+registerHandler('monitor.rebuild', async p => { await rebuild(p.topicId, p.days || 30, !!p.bands); });
 export async function scheduleRollup(now = new Date()) {
   await enqueue('monitor.rollup', {}, { dedupeKey: `monitor-rollup:${now.toISOString().slice(0, 16)}`, maxAttempts: 1 });
 }
@@ -211,6 +227,7 @@ async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: 
   return { total: s.total, label: 'Earlier period', from: from.toISOString(), to: to.toISOString() };
 }
 
+const few = (n: number, base: number | null) => n < ENOUGH || (base !== null && base < ENOUGH);
 /** Everything the Decisions page shows for one topic in one window. */
 export async function live(topicId: string, w: Window, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null }, select: { id: true, name: true, product: true, projectId: true } });
@@ -225,19 +242,19 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
   const scoreRows = binRows(cuts.__score, cur.total.score, B?.score ?? null);
   const fields = (p.keyFields as string[]).map(f => {
     const c = cur.total.fields[f] || {}, b = B ? B.fields[f] || {} : null;
-    const v = b ? psi(c, b) : null;
-    return { field: f, csi: v, verdict: verdict(v), rows: binRows(cuts[f], c, b) };
+    const v = b ? psi(c, b) : null; const n = countIn(c), baseN = b && countIn(b);
+    return { field: f, csi: v, n, baseN, verdict: verdict(v, few(n, baseN)), rows: binRows(cuts[f], c, b) };
   }).sort((a, b) => (b.csi ?? -1) - (a.csi ?? -1));
   const codes = Array.from(new Set([...Object.keys(cur.total.reasons), ...Object.keys(B?.reasons || {})]));
   const reasons = share(codes.map(c => ({ key: c, label: c === '(none)' ? 'No reason code' : c })), cur.total.reasons, B?.reasons ?? null)
     .sort((a, b) => b.cur - a.cur || (b.base ?? 0) - (a.base ?? 0));
-  const scorePsi = B ? psi(cur.total.score, B.score) : null;
+  const scorePsi = B ? psi(cur.total.score, B.score) : null; const scoreN = countIn(cur.total.score), scoreBaseN = B && countIn(B.score);
   return {
     topic: t, window: { from: w.from.toISOString(), to: w.to.toISOString() },
     baseline: base ? { label: base.label, from: base.from, to: base.to, ...stats(base.total) } : null,
     current: stats(cur.total),
     series: hourly(cur.rows, w.from, w.to),
-    score: { field: p.scoreField, psi: scorePsi, verdict: verdict(scorePsi), rows: scoreRows },
+    score: { field: p.scoreField, psi: scorePsi, n: scoreN, baseN: scoreBaseN, verdict: verdict(scorePsi, few(scoreN, scoreBaseN)), rows: scoreRows },
     fields, reasons,
     outcomes: await outcomeTable(topicId, p, w, cur.total, cuts),
     profile: { scoreField: p.scoreField, limitField: p.limitField, approveOutcomes: p.approveOutcomes, keyFields: p.keyFields, expectedBad: p.expectedBad,
@@ -306,25 +323,37 @@ export async function setProfile(topicId: string, body: any, user: AuthUser) {
   }
   await prisma.decisionMonitorProfile.update({ where: { topicId }, data });
   profiles.delete(topicId);
-  if (recount) await enqueue('monitor.rebuild', { topicId, days: 30 });
+  const bands = !!data.cuts && JSON.stringify(data.cuts.__score) !== JSON.stringify(p.cuts?.__score);
+  if (recount) await enqueue('monitor.rebuild', { topicId, days: 30, ...(bands && { bands }) });
   return { ok: true, recounting: recount };
 }
 
-/** The expectation baseline: the topic's test cases run now, or the latest backtest (bulk run) of the topic. */
+/** The expectation baseline: the topic's test cases run now, or the latest backtest (bulk run) of the topic. A backtest of enough rows
+ *  also sets the bands, and what was decided lately is counted again in them. */
 export async function takeExpected(topicId: string, source: 'tests' | 'backtest', user: AuthUser) {
   const p = await profileOf(topicId); if (!p) throw new NotFoundError('Product');
   await assertEditItem('topic', topicId, user);
-  const prof = toProfile(p); const r = emptyRollup(); let name: string | undefined;
+  const prof = toProfile(p); const r = emptyRollup(); let name: string | undefined; let set: { cuts?: Record<string, Cut>; expectedBad?: any } = {}, bands = false;
   if (source === 'backtest') {
     const run = await prisma.bulkRun.findFirst({ where: { targetType: 'topic', targetId: topicId, status: 'COMPLETED' }, orderBy: { createdAt: 'desc' } });
     if (!run) throw new ValidationError('This product has no finished backtest yet');
     name = run.name || run.id;
-    let skip = 0;
-    for (;;) {
-      const rows = await prisma.bulkRunRow.findMany({ where: { runId: run.id }, orderBy: { idx: 'asc' }, skip, take: 2000, select: { input: true, output: true, status: true } });
-      for (const x of rows) addDecision(r, prof, x.input, x.output, x.status === 'ERROR');
-      skip += rows.length; if (rows.length < 2000 || skip >= 200_000) break;
+    const each = async (see: (x: { input: any; output: any; status: string }) => void) => {
+      for (let skip = 0; ;) {
+        const rows = await prisma.bulkRunRow.findMany({ where: { runId: run.id }, orderBy: { idx: 'asc' }, skip, take: 2000, select: { input: true, output: true, status: true } });
+        rows.forEach(see); skip += rows.length; if (rows.length < 2000 || skip >= 200_000) break;
+      }
+    };
+    const seen: Record<string, any[]> = {}; let n = 0; const add = (f: string, v: any) => (seen[f] ||= []).push(v);
+    await each(x => { if (x.status === 'ERROR') return; n++; const flat = flatten(inputOf(x.input)); for (const f of prof.keyFields) add(f, flat[f]); if (prof.scoreField) add('__score', scoreOf(prof.scoreField, x.input, x.output)); });
+    if (n >= ENOUGH) {
+      const cuts = { ...prof.cuts }; const moved = Object.keys(seen).filter(f => { const c = cutFrom(seen[f]); if (!c || (c.kind === 'num' && !c.edges.length) || JSON.stringify(c) === JSON.stringify(cuts[f])) return false; cuts[f] = c; return true; });
+      if (moved.length) {
+        const old = prof.cuts.__score, rates = p.expectedBad?.byBand; bands = moved.includes('__score');
+        set = { cuts, ...(bands && old && rates && { expectedBad: { ...p.expectedBad, byBand: carryRates(seen.__score, old, cuts.__score, rates) } }) }; prof.cuts = cuts;
+      }
     }
+    await each(x => addDecision(r, prof, x.input, x.output, x.status === 'ERROR'));
   } else {
     const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, take: 5000, select: { input: true } });
     if (!cases.length) throw new ValidationError('This product has no test cases yet');
@@ -332,23 +361,25 @@ export async function takeExpected(topicId: string, source: 'tests' | 'backtest'
     for (const c of cases) { try { addDecision(r, prof, c.input, (await runTopic(topicId, c.input)).output, false); } catch { addDecision(r, prof, c.input, null, true); } }
   }
   const expected = { source, name, at: new Date().toISOString(), n: r.n, rollup: r };
-  await prisma.decisionMonitorProfile.update({ where: { topicId }, data: { expected: expected as any } });
+  await prisma.decisionMonitorProfile.update({ where: { topicId }, data: { expected: expected as any, ...(set as any) } });
   profiles.delete(topicId);
-  return { source, name, n: r.n };
+  if (set.cuts) await enqueue('monitor.rebuild', { topicId, days: 30, ...(bands && { bands }) });
+  return { source, name, n: r.n, recounting: !!set.cuts, ...(set.expectedBad && { expectedBad: set.expectedBad }) };
 }
 
 // ---------------------------------------------------------------- outcomes
 export interface OutcomeIn { decisionId: string; outcome: string; date?: string; bad?: boolean }
 
 /** Outcomes fed back for decisions of one tenant. Unknown or other-tenant decision ids are reported, not stored; for a key with
- *  limits the same goes for decisions outside its projects, or not made by the APIs it may call. */
-export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], key?: { projectIds?: string[]; specIds?: string[]; operationIds?: string[] }) {
+ *  limits the same goes for decisions outside its projects, or not made by the APIs it may call; `topicId` = of this product only. */
+export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], key?: { projectIds?: string[]; specIds?: string[]; operationIds?: string[]; topicId?: string }) {
   if (!Array.isArray(items) || !items.length) throw new ValidationError('Send decisionId, outcome and date (or a list under "outcomes")');
   if (items.length > 1000) throw new ValidationError('At most 1,000 outcomes per call');
   const ids = items.map(i => String(i?.decisionId || '')).filter(Boolean);
-  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec, e.lineage->>'call' AS call
+  const all = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec, e.lineage->>'call' AS call
     FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = COALESCE(f."projectId", e."projectId") LEFT JOIN api_operations o ON o.id = e."operationId"
     WHERE e.id = ANY($1) OR e."requestId" = ANY($1)`, ids);
+  const ex = key?.topicId ? all.filter(e => e.topic === key.topicId) : all;
   const byId = new Map<string, any>(); for (const e of ex) byId.set(e.id, e);
   const byReq = new Map<string, any>(); for (const e of ex) if (e.req && !e.call) byReq.set(e.req, e);   // the items of a batch share a request id: each is named by its own
   const byApi = !!(key?.specIds?.length || key?.operationIds?.length);
@@ -372,6 +403,52 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], ke
   return { stored: results.filter(r => r.status === 'stored').length, results };
 }
 
+/** The input fields of the latest decisions, those that name one case first: what a list of outcomes can be matched by. */
+export async function inputFields(topicId: string, user: AuthUser) {
+  await assertEditItem('topic', topicId, user);
+  const rows = await prisma.$queryRawUnsafe<any[]>(`SELECT e.input FROM executions e LEFT JOIN flows f ON f.id = e."flowId"
+    WHERE COALESCE(e.lineage->>'topicId', f."topicId") = $1 AND e."targetType" = ANY($2) AND e.status = 'SUCCESS' ORDER BY e."createdAt" DESC LIMIT 50`, topicId, LIVE_TARGETS);
+  const names = Array.from(new Set(rows.flatMap(r => Object.keys(flatten(inputOf(r.input))))));
+  return { fields: [...names.filter(isIdentifier), ...names.filter(k => !isIdentifier(k))] };
+}
+/** The latest live decision of a product for each value of one input field. */
+async function decisionsBy(topicId: string, field: string, values: string[]): Promise<Map<string, string>> {
+  const rows = await prisma.$queryRawUnsafe<any[]>(`SELECT DISTINCT ON (x.v) x.v, x.id FROM (
+      SELECT e.id, e."createdAt" AS at, btrim(COALESCE(b.sent #>> $3::text[], b.sent ->> $4::text)) AS v
+      FROM executions e LEFT JOIN flows f ON f.id = e."flowId"
+        CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(e.input->'body') = 'object' AND (e.input->'query' IS NOT NULL OR e.input->'params' IS NOT NULL) THEN e.input->'body' ELSE e.input END AS sent) b
+      WHERE COALESCE(e.lineage->>'topicId', f."topicId") = $1 AND e."targetType" = ANY($2) AND e.status = 'SUCCESS') x
+    WHERE x.v = ANY($5::text[]) ORDER BY x.v, x.at DESC, x.id DESC`, topicId, LIVE_TARGETS, field.split('.'), field, values);
+  return new Map(rows.map(r => [r.v, r.id]));
+}
+const UPLOAD_MAX = 10_000;
+/** Outcomes a person brings for one product: a file, or a list. A line whose word is not known as good or bad is named, never counted as good. */
+export async function uploadOutcomes(topicId: string, body: { base64?: string; fileName?: string; outcomes?: any[]; matchBy?: string }, user: AuthUser) {
+  await assertEditItem('topic', topicId, user);
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null }, select: { projectId: true } }); if (!t) throw new NotFoundError('Product');
+  const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  const by = typeof body.matchBy === 'string' ? body.matchBy.trim() : ''; const { workbookText, isWorkbook, dateOf } = await import('./migrate/excel.js'); let lines: OutcomeLine[];
+  if (Array.isArray(body.outcomes)) lines = body.outcomes.map((o, i) => outcomeLine(i + 1, o?.decisionId ?? (by ? o?.[by] : undefined), o?.outcome, o?.bad, o?.date));
+  else {
+    if (typeof body.base64 !== 'string' || !body.base64) throw new ValidationError('Choose a file');
+    const buf = Buffer.from(body.base64, 'base64'); if (!isWorkbook(buf, body.fileName)) throw new ValidationError('The file is neither an Excel workbook nor a CSV file');
+    const { workbook } = JSON.parse(await workbookText(buf, body.fileName)) as { workbook: { rows: any[][]; hidden?: boolean }[] };
+    lines = outcomeLines((workbook.find(s => !s.hidden) || workbook[0])?.rows || [], by);
+  }
+  if (!lines.length) throw new ValidationError('No outcome was found'); if (lines.length > UPLOAD_MAX) throw new ValidationError(`There are ${lines.length} outcomes. Send at most ${UPLOAD_MAX.toLocaleString('en-US')} at a time`);
+  const read = lines.filter(l => !l.why); const ids = by && read.length ? await decisionsBy(topicId, by, Array.from(new Set(read.map(l => l.key)))) : null;
+  const problems = lines.filter(l => l.why).map(l => ({ row: l.row, key: l.key, why: l.why! })); const unreadable = problems.length; let stored = 0, wrong = 0;
+  const lost = (l: OutcomeLine) => problems.push({ row: l.row, key: l.key, why: 'No decision found' }); const send: { l: OutcomeLine; id: string }[] = [];
+  for (const l of read) { const id = ids ? ids.get(l.key) : l.key; if (id) send.push({ l, id }); else lost(l); }
+  for (let i = 0; i < send.length; i += 1000) {
+    const part = send.slice(i, i + 1000);
+    const { results } = await recordOutcomes(ws, part.map(({ l, id }) => ({ decisionId: id, outcome: l.outcome, bad: l.bad, date: l.date && (dateOf(l.date) || l.date) })), { topicId });
+    results.forEach((x, j) => { const { l } = part[j]; if (x.status === 'stored') stored++; else if (x.status === 'not_found') lost(l); else { wrong++; problems.push({ row: l.row, key: l.key, why: l.date ? `"${l.date}" is not a date` : x.error || 'Cannot be read' }); } });
+  }
+  await (await import('../services/governance.service.js')).audit(t.projectId, user, 'outcomes.upload', 'topic', topicId, { file: body.fileName || null, outcomes: lines.length, stored });
+  return { rows: lines.length, stored, notFound: problems.length - unreadable - wrong, unreadable: unreadable + wrong, problems: problems.sort((a, b) => a.row - b.row).slice(0, 200) };
+}
+
 // ---------------------------------------------------------------- alerts
 export const DECISION_METRICS: Record<string, { label: string; unit: string }> = {
   decision_psi: { label: 'Score PSI', unit: '' },
@@ -382,34 +459,37 @@ export const DECISION_METRICS: Record<string, { label: string; unit: string }> =
   decision_bad_rate_gap: { label: 'Bad rate gap to expected', unit: 'points' },
 };
 
-/** Value of a decision alert over its window against its baseline, with the link to the decisions behind it. */
-export async function measureDecision(rule: any): Promise<{ value: number; message: string; details?: any }> {
+const BAD_DAYS = 90;     // outcomes come long after the decision: the bad rate is read over these days, whatever the window of the alert
+/** Value of a decision alert over its window against its baseline, with the link to the decisions behind it. `noData`: too little to say anything, so nothing is cleared either. */
+export async function measureDecision(rule: any): Promise<{ value: number; message: string; details?: any; noData?: boolean }> {
   const topicId = rule.target;
   const t = topicId ? await prisma.topic.findUnique({ where: { id: topicId }, select: { id: true, name: true, product: true, projectId: true } }) : null;
   if (!t) return { value: 0, message: 'Product not found' };
   const cfg = (rule.config || {}) as { baseline?: BaselineMode; minDecisions?: number };
   // whole hours inside the window (rollups are hourly): the last hour at 16:05 is 16:00–16:05, never 15:00–16:05
-  const to = new Date(); const start = to.getTime() - Math.max(60, rule.windowMin) * 60_000; const from = new Date(Math.ceil(start / HOUR) * HOUR);
+  const late = rule.metric === 'decision_bad_rate_gap';
+  const to = new Date(); const start = to.getTime() - (late ? BAD_DAYS * 1440 : Math.max(60, rule.windowMin)) * 60_000; const from = new Date(Math.ceil(start / HOUR) * HOUR);
   const p = await profileOf(topicId);
   const cur = (await sum(topicId, from, to)).total;
   const minN = cfg.minDecisions ?? 30;
   const details = { topicId, topic: t.name, projectId: t.projectId, from: floorHour(from).toISOString(), to: to.toISOString(),
     // the page opens with the alert's own comparison: expected, or the 7 days before the window
     href: `/p/${t.projectId}/monitor/decisions?topic=${topicId}&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}` + (cfg.baseline === 'expected' ? '&baseline=expected'
-      : `&baseline=custom&base_from=${encodeURIComponent(new Date(from.getTime() - 7 * 86400_000).toISOString())}&base_to=${encodeURIComponent(from.toISOString())}`),
+      : `&baseline=custom&base_from=${encodeURIComponent(new Date(from.getTime() - 7 * 86400_000).toISOString())}&base_to=${encodeURIComponent(from.toISOString())}`) + (late ? '&tab=outcomes' : ''),
     explore: `/p/${t.projectId}/monitor/explore?from=${encodeURIComponent(floorHour(from).toISOString())}&to=${encodeURIComponent(to.toISOString())}&f=${encodeURIComponent(JSON.stringify({ topic: [t.name] }))}` } as any;
-  if (cur.n < minN) return { value: 0, message: `${cur.n} decisions in the window (needs ${minN})`, details };
-  const bl = cfg.baseline === 'expected'
-    ? await baselineOf(topicId, p, { from, to, baseline: 'expected' })
-    : { total: (await sum(topicId, new Date(from.getTime() - 7 * 86400_000), floorHour(from))).total, label: 'the 7 days before' };
   const what = `${t.product || t.name}`;
-  if (rule.metric === 'decision_bad_rate_gap') {
-    const o = await outcomeTable(topicId, p, { from: new Date(to.getTime() - 90 * 86400_000), to, baseline: 'previous' }, cur, p.cuts || {});
-    if (o.badRate === null || o.expected === null) return { value: 0, message: 'No outcomes or no expected bad rate yet', details };
+  if (late) {
+    const o = await outcomeTable(topicId, p, { from, to, baseline: 'previous' }, cur, p.cuts || {});
+    if (o.received < minN) return { value: 0, message: `${o.received} outcomes in ${BAD_DAYS} days (needs ${minN})`, details, noData: true };
+    if (o.badRate === null || o.expected === null) return { value: 0, message: 'No expected bad rate yet', details, noData: true };
     const gap = (o.badRate - o.expected) * 100;
     return { value: gap, message: `${what}: bad rate ${(o.badRate * 100).toFixed(1)}% on ${o.received} outcomes, expected ${(o.expected * 100).toFixed(1)}%`, details };
   }
-  if (!bl || bl.total.n < minN) return { value: 0, message: `Baseline has ${bl?.total.n ?? 0} decisions (needs ${minN})`, details };
+  if (cur.n < minN) return { value: 0, message: `${cur.n} decisions in the window (needs ${minN})`, details, noData: true };
+  const bl = cfg.baseline === 'expected'
+    ? await baselineOf(topicId, p, { from, to, baseline: 'expected' })
+    : { total: (await sum(topicId, new Date(from.getTime() - 7 * 86400_000), floorHour(from))).total, label: 'the 7 days before' };
+  if (!bl || bl.total.n < minN) return { value: 0, message: `Baseline has ${bl?.total.n ?? 0} decisions (needs ${minN})`, details, noData: true };
   const label = bl.label === 'the 7 days before' ? 'the 7 days before' : bl.label.toLowerCase();
   if (rule.metric === 'decision_psi') {
     const v = psi(cur.score, bl.total.score) ?? 0;
@@ -422,19 +502,19 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
   }
   const a = stats(cur), b = stats(bl.total);
   if (rule.metric === 'decision_approval_shift') {
-    if (a.approvalRate === null || b.approvalRate === null) return { value: 0, message: 'No approvals counted', details };
+    if (a.approvalRate === null || b.approvalRate === null) return { value: 0, message: 'No approvals counted', details, noData: true };
     const d = (a.approvalRate - b.approvalRate) * 100;
     return { value: Math.abs(d), message: `${what}: approval rate ${(a.approvalRate * 100).toFixed(1)}% against ${(b.approvalRate * 100).toFixed(1)}% in ${label} (${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(1)} points)`, details };
   }
   if (rule.metric === 'decision_limit_change') {
-    if (!a.avgLimit || !b.avgLimit) return { value: 0, message: 'No limits counted', details };
+    if (!a.avgLimit || !b.avgLimit) return { value: 0, message: 'No limits counted', details, noData: true };
     const d = ((a.avgLimit - b.avgLimit) / b.avgLimit) * 100;
     return { value: Math.abs(d), message: `${what}: average limit ${Math.round(a.avgLimit).toLocaleString('en-US')} against ${Math.round(b.avgLimit).toLocaleString('en-US')} (${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(1)}%)`, details };
   }
   if (rule.metric === 'decision_volume_change') {
     const hours = Math.max(1 / 60, (to.getTime() - from.getTime()) / HOUR);
     const perHourNow = cur.n / hours, perHourBase = bl.total.n / (7 * 24);
-    if (!perHourBase || cfg.baseline === 'expected') return { value: 0, message: 'No earlier volume', details };
+    if (!perHourBase || cfg.baseline === 'expected') return { value: 0, message: 'No earlier volume', details, noData: true };
     const d = ((perHourNow - perHourBase) / perHourBase) * 100;
     return { value: Math.abs(d), message: `${what}: ${Math.round(perHourNow)} decisions an hour against ${Math.round(perHourBase)} (${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(0)}%)`, details };
   }
@@ -474,6 +554,9 @@ export async function markRead(user: AuthUser, id?: string) {
   return { ok: true, marked: rows.length };
 }
 
+/** The smallest number of decisions (of outcomes, for the bad rate) an alert speaks on. */
+export function leastOf(v: unknown): number { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 1_000_000_000) throw new ValidationError('The smallest number must be a whole number above 0'); return n; }
+
 export async function addAlert(body: any, user: AuthUser) {
   if (!DECISION_METRICS[body.metric]) throw new ValidationError('Choose what to watch');
   const t = await prisma.topic.findFirst({ where: { id: String(body.topicId || ''), deletedAt: null } });
@@ -488,5 +571,5 @@ export async function addAlert(body: any, user: AuthUser) {
   const m = DECISION_METRICS[body.metric];
   const name = `${t.product || t.name}: ${m.label} over ${threshold}${m.unit === '%' ? '%' : m.unit ? ` ${m.unit}` : ''}`;
   return prisma.alertRule.create({ data: { name, metric: body.metric, threshold, windowMin: Number(body.windowMin) || 60, target: t.id, projectId: hub.id,
-    config: { baseline: body.baseline === 'expected' ? 'expected' : 'previous', minDecisions: Number(body.minDecisions) || 30 }, channels: body.channels || [] } });
+    config: { baseline: body.baseline === 'expected' ? 'expected' : 'previous', minDecisions: Number(body.minDecisions) ? leastOf(body.minDecisions) : 30 }, channels: body.channels || [] } });
 }

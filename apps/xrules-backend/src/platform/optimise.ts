@@ -1,6 +1,6 @@
 // Strategy optimisation: a policy or risk user picks numbers in a product's rules (cut-offs in decision tables, multipliers
 // and caps in calculations, live settings), gives each a range and a step, and states targets (approval at least, bad rate
-// at most) and what to maximise. The optimiser runs the product over a dataset of past applications that carries a bad
+// at most, no line above a limit the answer holds, a total limit at most) and what to maximise. The optimiser runs the product over a dataset of past applications that carries a bad
 // flag, with each candidate setting, and keeps every point it tried: an efficient frontier (approval vs bad rate), the best
 // candidates, and for one of them the values against Live and what changes. "Create draft" writes the values into the
 // rules' working copies (and live settings as a change request) — the normal tests and approval follow; nothing goes live.
@@ -25,7 +25,8 @@ export interface Param {
   settingId?: string; settingName?: string; product?: string;                        // setting
   current: number; min: number; max: number; step: number;
 }
-export interface Targets { minApproval?: number | null; maxBadRate?: number | null; objective: 'approval' | 'limit' | 'profit' | 'badrate' }
+/** lineCap: a field of the answer no approved line may be above (the most the income allows); maxTotalLimit: all approved lines together. */
+export interface Targets { minApproval?: number | null; maxBadRate?: number | null; maxTotalLimit?: number | null; lineCap?: string | null; objective: 'approval' | 'limit' | 'profit' | 'badrate' }
 export interface Economics { margin: number; loss: number }
 export interface OptimiseConfig {
   topicId: string; dataset: string; badField: string; limitField?: string | null; approve: string[];
@@ -35,7 +36,8 @@ export interface OptimiseConfig {
 export interface Candidate { definitions: Record<string, any>; settings: Record<string, Record<string, any>>; plan?: ServedPlan }
 export interface RowOutcome { outcome: any; output: any; error?: string }
 export interface Evaluator { name: string; evaluate(topicId: string, c: Candidate, rows: any[]): Promise<RowOutcome[]> }
-export interface Metrics { n: number; approved: number; approvalRate: number; bads: number; badRate: number; totalLimit: number; profit: number; errors: number }
+/** overLimit: approved lines above the line cap; only where a cap was asked for. */
+export interface Metrics { n: number; approved: number; approvalRate: number; bads: number; badRate: number; totalLimit: number; profit: number; errors: number; overLimit?: number }
 export interface Point { values: number[]; metrics: Metrics; feasible: boolean; score: number; how: string }
 
 // ------------------------------------------------------------------------------------------------ evaluator
@@ -63,6 +65,8 @@ export function setEvaluator(e: Evaluator) { evaluator = e; }
 // ------------------------------------------------------------------------------------------------ numbers in rules
 const NUM = /(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])/g;
 const getPath = (o: any, p: string) => p.split('.').reduce((a, k) => a?.[k], o);
+/** A field by its name, else by its path: a column of a file may have dots in its name. */
+const fieldAt = (o: any, p: string) => (o && typeof o === 'object' && p in o ? o[p] : getPath(o, p));
 const setPath = (o: any, p: string, v: any) => { const ks = p.split('.'); const last = ks.pop()!; const t = ks.reduce((a, k) => a[k], o); t[last] = v; };
 const strip = (s: string) => s.replace(/"[^"]*"/g, m => ' '.repeat(m.length));   // numbers inside quoted text are words
 
@@ -157,25 +161,29 @@ const fmtNum = (v: number) => String(Math.round(v * 1e6) / 1e6);
 const truthy = (v: any) => v === true || v === 1 || (typeof v === 'string' && /^(1|y|yes|true|bad)$/i.test(v.trim()));
 const num = (v: any) => { const n = Number(typeof v === 'string' ? v.replace(/,/g, '') : v); return isFinite(n) ? n : 0; };
 
-export function measure(res: RowOutcome[], rows: any[], c: Pick<OptimiseConfig, 'badField' | 'limitField' | 'approve' | 'economics'>): Metrics {
+export function measure(res: RowOutcome[], rows: any[], c: Pick<OptimiseConfig, 'badField' | 'limitField' | 'approve' | 'economics'> & { targets?: Pick<Targets, 'lineCap'> }): Metrics {
   const ok = new Set((c.approve?.length ? c.approve : ['Approve']).map(s => String(s).toLowerCase()));
   const e = c.economics || { margin: 0.06, loss: 0.75 };
-  let approved = 0, bads = 0, limit = 0, profit = 0, errors = 0;
+  const cap = (c.limitField && c.targets?.lineCap) || null;                    // an answer without the cap allows no line
+  let approved = 0, bads = 0, limit = 0, profit = 0, errors = 0, over = 0;
   res.forEach((r, i) => {
     if (r.error) { errors++; return; }
     if (!ok.has(String(r.outcome ?? '').toLowerCase())) return;
     approved++;
-    const l = c.limitField ? num(getPath(r.output, c.limitField) ?? r.output?.[c.limitField]) : 0;
-    const bad = truthy(rows[i]?.[c.badField]);
+    const l = c.limitField ? num(fieldAt(r.output, c.limitField)) : 0;
+    if (cap && l > num(fieldAt(r.output, cap)) + 1e-6) over++;
+    const bad = truthy(fieldAt(rows[i], c.badField));
     if (bad) { bads++; profit -= l * e.loss; } else profit += l * e.margin;
     limit += l;
   });
   const n = res.length;
-  return { n, approved, approvalRate: n ? approved / n : 0, bads, badRate: approved ? bads / approved : 0, totalLimit: Math.round(limit), profit: Math.round(profit), errors };
+  return { n, approved, approvalRate: n ? approved / n : 0, bads, badRate: approved ? bads / approved : 0, totalLimit: Math.round(limit), profit: Math.round(profit), errors, ...(cap ? { overLimit: over } : {}) };
 }
 
 function judge(m: Metrics, t: Targets) {
-  const short = Math.max(0, (t.minApproval ?? 0) - m.approvalRate) + Math.max(0, m.badRate - (t.maxBadRate ?? 1));
+  // each miss as a share, so a search that starts outside the targets knows which way is nearer
+  const short = Math.max(0, (t.minApproval ?? 0) - m.approvalRate) + Math.max(0, m.badRate - (t.maxBadRate ?? 1))
+    + (m.overLimit || 0) / Math.max(1, m.approved) + (t.maxTotalLimit == null ? 0 : Math.max(0, m.totalLimit - t.maxTotalLimit) / Math.max(1, t.maxTotalLimit));
   const goal = t.objective === 'limit' ? m.totalLimit : t.objective === 'profit' ? m.profit : t.objective === 'badrate' ? -m.badRate : m.approvalRate;
   return { feasible: short <= 1e-12 && m.errors === 0, goal, short };
 }
@@ -254,14 +262,17 @@ export async function search(params: Param[], targets: Targets, budget: number, 
 
 // ------------------------------------------------------------------------------------------------ rows
 const dataSetOf = async (projectId: string, dataset: string) => { const ds = await prisma.dataset.findFirst({ where: { projectId, OR: [{ id: dataset }, { slug: dataset }] } }); if (!ds) throw new NotFoundError('Dataset'); return ds; };
-async function loadRows(projectId: string, dataset: string, sample?: number): Promise<any[]> {
-  const ds = await dataSetOf(projectId, dataset);
+/** The most rows a search reads, and how many of a made-up data set when nobody says: its rows are all drawn from the same few, more of them only take longer. */
+const MOST_ROWS = 200_000, MADE_UP_ROWS = 20_000;
+export async function loadRows(projectId: string, dataset: string, sample?: number): Promise<any[]> {
+  const ds = await dataSetOf(projectId, dataset); const n = Math.max(0, Math.floor(Number(sample || 0)));
   let rows: any[] = [];
-  if ((ds as any).activeSnapshotId) rows = (await prisma.datasetRow.findMany({ where: { snapshotId: (ds as any).activeSnapshotId }, orderBy: { idx: 'asc' }, take: 200_000, select: { data: true } })).map(r => r.data);
+  if ((ds as any).activeSnapshotId) rows = (await prisma.datasetRow.findMany({ where: { snapshotId: (ds as any).activeSnapshotId }, orderBy: { idx: 'asc' }, take: n ? Math.min(n, MOST_ROWS) : MOST_ROWS, select: { data: true } })).map(r => r.data);
+  // a made-up large data set stores no rows: they are made when they are read
+  if (!rows.length && ds.activeSnapshotId && ds.rowCount) rows = (await (await import('./simulation.js')).readRows(ds.activeSnapshotId, 0, Math.min(ds.rowCount, n ? Math.min(n, MOST_ROWS) : MADE_UP_ROWS))).map(r => r.data);
   if (!rows.length && Array.isArray(ds.inline)) rows = ds.inline as any[];
   rows = rows.map(r => (r && typeof r === 'object' && r.input && typeof r.input === 'object' ? { ...r.input, ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'input')) } : r));
   if (!rows.length) throw new ValidationError(`${ds.name} has no rows`);
-  const n = Math.max(0, Number(sample || 0));
   return n && n < rows.length ? rows.slice(0, n) : rows;
 }
 
@@ -277,6 +288,9 @@ function checkConfig(c: OptimiseConfig) {
     if (p.min > p.max) throw new ValidationError(`${p.label}: lowest is above highest`);
     if (!(p.step > 0)) throw new ValidationError(`${p.label}: the step must be above 0`);
   }
+  const most = c.targets?.maxTotalLimit;
+  if (most != null && !(typeof most === 'number' && isFinite(most) && most >= 0)) throw new ValidationError('The total limit at most must be a number');
+  if ((most != null || c.targets?.lineCap) && !c.limitField) throw new ValidationError('Say which field of the answer holds the limit');
 }
 
 export async function start(projectId: string, name: string, config: OptimiseConfig, user: AuthUser) {
@@ -344,10 +358,10 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const app = (x: RowOutcome) => !x.error && ok.has(String(x.outcome ?? '').toLowerCase());
   let nowApproved = 0, nowDeclined = 0, badsIn = 0, badsOut = 0, limitUp = 0, limitDown = 0;
   a.forEach((x, i) => {
-    const y = b[i]; const bad = truthy(rows[i]?.[c.badField]);
+    const y = b[i]; const bad = truthy(fieldAt(rows[i], c.badField));
     if (!app(x) && app(y)) { nowApproved++; if (bad) badsIn++; }
     if (app(x) && !app(y)) { nowDeclined++; if (bad) badsOut++; }
-    if (app(x) && app(y) && c.limitField) { const d = num(getPath(y.output, c.limitField)) - num(getPath(x.output, c.limitField)); if (d > 0) limitUp++; if (d < 0) limitDown++; }
+    if (app(x) && app(y) && c.limitField) { const d = num(fieldAt(y.output, c.limitField)) - num(fieldAt(x.output, c.limitField)); if (d > 0) limitUp++; if (d < 0) limitDown++; }
   });
   const outcomes = (res: RowOutcome[]) => res.reduce((o: Record<string, number>, x) => { const k = x.error ? 'Error' : String(x.outcome ?? '(none)'); o[k] = (o[k] || 0) + 1; return o; }, {});
   return {

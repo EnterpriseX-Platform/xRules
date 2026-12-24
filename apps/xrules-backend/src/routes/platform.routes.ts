@@ -347,6 +347,9 @@ r.get('/monitor/live/topics', authMiddleware, h(async req => (await DM()).topics
 r.get('/monitor/live', authMiddleware, h(async req => (await DM()).live(String(req.query.topic), dmWindow(req.query), req.user)));
 r.put('/monitor/live/:topicId/settings', authMiddleware, h(async req => (await DM()).setProfile(req.params.topicId, req.body || {}, req.user)));
 r.post('/monitor/live/:topicId/expected', authMiddleware, h(async req => (await DM()).takeExpected(req.params.topicId, req.body?.source === 'backtest' ? 'backtest' : 'tests', req.user)));
+// what happened after the decisions, from a file or a list; the fields it can be matched by
+r.get('/monitor/live/fields', authMiddleware, h(async req => (await DM()).inputFields(String(req.query.topic), req.user)));
+r.post('/monitor/live/:topicId/outcomes', authMiddleware, h(async req => (await DM()).uploadOutcomes(req.params.topicId, req.body || {}, req.user)));
 r.post('/monitor/live/rollup', authMiddleware, h(async () => (await DM()).rollupTick()));
 r.get('/monitor/inbox', authMiddleware, h(async req => (await DM()).inbox(req.user)));
 r.post('/monitor/inbox/read', authMiddleware, h(async req => (await DM()).markRead(req.user, req.body?.id)));
@@ -399,6 +402,7 @@ r.put('/alerts/:id', authMiddleware, h(async req => {
   await assertEdit(a.projectId, req.user, 'integration');
   await alertTopicVisible(a, req.user);
   const u: any = {}; for (const k of ['threshold', 'windowMin', 'enabled', 'channels', 'name']) if (req.body[k] !== undefined) u[k] = req.body[k];
+  if (req.body.config?.minDecisions !== undefined && String(a.metric).startsWith('decision_')) u.config = { ...((a.config as any) || {}), minDecisions: (await DM()).leastOf(req.body.config.minDecisions) };
   const out = await prisma.alertRule.update({ where: { id: a.id }, data: u });
   await logAlert(out, req.user, 'alert.update', { changed: Object.keys(u).filter(k => JSON.stringify(u[k]) !== JSON.stringify((a as any)[k])) });
   return out;

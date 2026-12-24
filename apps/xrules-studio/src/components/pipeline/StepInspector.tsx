@@ -11,7 +11,9 @@ import { ConditionBuilder } from './ConditionBuilder';
 import { ConditionSettings, EngineSettings, MoreSettings } from './FlowBoxes';
 import { metaFor } from './registry';
 import { cronText } from './ui';
-import { flowFields } from '@/components/test/FieldsEditor';
+import { flowFields, inputFieldsOf } from '@/components/test/FieldsEditor';
+import { InputMap } from './InputMap';
+import { PriceField } from './OutsideCalls';
 import { useTerms } from '@/lib/terms';
 import { Locked, useReadOnly } from '@/components/rule/ReadOnly';
 
@@ -41,7 +43,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
   const d = node.data || {};
   const set = (patch: any) => onChange(node.id, { ...d, ...patch });
   const k = node.type;
-  const needsConns = k === 'source';
+  const needsConns = k === 'source' || k === 'http';
   const needsSets = k === 'join' || k === 'enrich' || k === 'write' || k === 'lookup' || k === 'items';
   const { data: conns } = useQuery(namesOf('connection', projectId, needsConns));
   const { data: sets } = useQuery(namesOf('dataset', projectId, needsSets));
@@ -60,6 +62,15 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
   const { label } = useTerms((allFlows.find(f => f.slug === d.flow) || {}).projectId);
   const flowOpts = allFlows.filter(f => (f.kind || 'decision') === 'decision').map(f => ({ value: f.slug, label: f.name, hint: f.status === 'published' ? `live v${f.version}` : 'draft' }));
   const own = useTerms(projectId);
+  const isProduct = k === 'topicCall' || k === 'topiccall'; const topicId: string = d.topicId || d.topic || '';
+  const { data: topics } = useQuery(namesOf('topic', projectId, isProduct)); const elsewhere = !!topicId && !topics?.some(t => t.id === topicId);   // of another project, or not read yet
+  // what a product takes in, as its first test case has it
+  const { data: takes = [] } = useQuery({ queryKey: ['topic-tests', topicId, 'inputs'], enabled: isProduct && !!topicId, retry: false, meta: { silent: true },
+    queryFn: async () => { const c = await api.get<any>(`/platform/tests?project_id=${projectId}&targetType=topic&targetId=${topicId}`); const x = (c?.items || c || [])[0]?.input; return x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).map(name => ({ name })) : []; } });
+  // a flow that chooses the product by the request needs none here
+  const routes = nodes.some(n => String(n.type).toLowerCase() === 'routeproduct' || (n.data?.branches || []).some((b: any) => b?.product));
+  const from = nodes.some(n => String(n.type).toLowerCase() === 'input') ? 'input.' : 'input.body.';
+  const restConns = (conns || []).filter(c => c.type === 'http' && c.slug).map(c => ({ value: c.slug!, label: c.name || c.slug! }));
   const termOpts = own.terms.map(t => ({ value: t.path, label: t.term, hint: t.unit || t.type }));
   const setOpts = (sets || []).map((s: any) => ({ value: s.slug, label: s.slug, hint: s.name !== s.slug ? s.name : undefined }));
 
@@ -154,21 +165,30 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
 
         {(k === 'ruleCall' || k === 'rulecall') && <>
           <Field label="Rule"><Dropdown value={d.ruleSlug} onChange={v => { const r = ruleList.find((x: any) => ruleRef(x) === v); set({ ruleSlug: v, ...(!d.label || d.label === m.title ? { label: r?.name || d.label } : {}) }); }} options={ruleList.map((r: any) => ({ value: ruleRef(r), label: r.name || r.slug, hint: r.project?.name ? `${r.project.name} · ${r.type}` : r.type }))} /></Field>
+          {d.ruleSlug && <InputMap key={`${node.id}${d.ruleSlug}`} d={d} set={set} to="rule" inputs={inputFieldsOf(ruleList.find((r: any) => ruleRef(r) === d.ruleSlug || r.slug === d.ruleSlug))} label={own.label} asItIs="The request as it is" from={from} />}
           <Field label="Rule code (adds its results to Findings)" htmlFor="st-rcode"><Text id="st-rcode" mono value={d.ruleCode} onChange={(v: string) => set({ ruleCode: v })} placeholder="RULE-001" /></Field>
           <Field label="Level when failed"><Dropdown value={d.severity || 'ERROR'} onChange={v => set({ severity: v })} options={[{ value: 'ERROR', label: 'ERROR · blocks submission' }, { value: 'WARNING', label: 'WARNING · allows submission' }]} /></Field>
           <Field label="Store result as" htmlFor="st-oa"><Text id="st-oa" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
         </>}
 
+        {isProduct && <>
+          <Field label="Product"><Dropdown value={topicId} placeholder="Choose a product" onChange={v => { const t = (topics || []).find(x => x.id === v); const name = t?.product || t?.name; set({ topicId: v || undefined, topic: undefined, topicName: name, steps: undefined, release: undefined, ...(name && (!d.label || d.label === m.title || d.label === d.topicName) ? { label: name } : {}) }); }}
+            options={[...(routes ? [{ value: '', label: 'The product the flow chose' }] : []), ...(elsewhere ? [{ value: topicId, label: d.topicName || d.label || topicId }] : []), ...(topics || []).map(t => ({ value: t.id, label: t.product || t.name, hint: t.product ? t.name : undefined }))]} /></Field>
+          {(topicId || routes) && <InputMap key={`${node.id}${topicId}`} d={d} set={set} to="product" inputs={takes} label={own.label} asItIs="The request body as it is" from={from} />}
+          <Field label="Store result as" htmlFor="st-op"><Text id="st-op" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} placeholder="decision" /></Field>
+        </>}
+
         {isResponse && <ResponseFields d={d} set={set} nodes={nodes} self={node.id} ruleList={ruleList} ruleRef={ruleRef} flows={allFlows} />}
         {(k === 'callDecisionFlow' || k === 'calldecisionflow') && <>
           <Field label="Decision flow"><Dropdown value={d.flow || ''} placeholder="Choose a decision flow" onChange={v => set({ flow: v, inputMap: d.inputMap || '{{input.body}}', outputAs: d.outputAs || 'decision' })} options={flowOpts} /></Field>
-          {d.flow && <FlowInputMap d={d} set={set} flow={allFlows.find(f => f.slug === d.flow)} ruleList={ruleList} label={label} />}
+          {d.flow && <InputMap key={`${node.id}${d.flow}`} d={d} set={set} to="flow" inputs={flowFields(allFlows.find(f => f.slug === d.flow), ruleList).inputs} label={label} asItIs="The request body as it is" whole="{{input.body}}" from="input.body." />}
           <Field label="Store result as" htmlFor="st-oa2"><Text id="st-oa2" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} placeholder="decision" /></Field>
         </>}
         {k === 'lookup' && <>
           <Field label="Data set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
           <Field label="Key (comma separated)" htmlFor="st-lk"><Text id="st-lk" mono value={csv(d.key)} onChange={(v: string) => set({ key: fromCsv(v) })} placeholder="{{input.params.productCode}}, {{input.query.year}}" /></Field>
           <Field label="Store result as" htmlFor="st-lo"><Text id="st-lo" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
+          <PriceField key={node.id} value={d.price} onChange={price => set({ price })} />
         </>}
 
         {k === 'items' && <>
@@ -216,7 +236,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         </>}
         {k === 'condition' && <ConditionSettings d={d} set={set} fields={['input.body.product', 'input.body.channel', ...Array.from(new Set(nodes.filter(n => n.id !== node.id && n.data?.outputAs).map(n => String(n.data.outputAs))))].slice(0, 8)} />}
         {(k === 'decisionEngine' || k === 'decisionengine') && <EngineSettings d={d} set={set} projectId={projectId} />}
-        <MoreSettings k={String(k)} d={d} set={set} projectId={projectId} end={!!m.end} />
+        <MoreSettings key={node.id} k={String(k)} d={d} set={set} projectId={projectId} end={!!m.end} />
         {k === 'branch' && <ConditionBuilder key={node.id} value={d.condition || ''} onChange={(v: string) => set({ condition: v })}
           fields={Array.from(new Set(nodes.filter(n => n.id !== node.id && n.data?.outputAs).map(n => String(n.data.outputAs)))).slice(0, 8)} />}
         {(k === 'transform' || k === 'assign') && <>
@@ -225,9 +245,11 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         </>}
         {k === 'http' && <>
           <Field label="Method"><Dropdown value={d.method || 'GET'} onChange={v => set({ method: v })} options={['GET', 'POST'].map(x => ({ value: x, label: x }))} /></Field>
-          <Field label="URL" htmlFor="st-hu"><Text id="st-hu" mono value={d.url} onChange={(v: string) => set({ url: v })} /></Field>
+          <Field label="Connection"><Dropdown value={d.connection || ''} onChange={v => set({ connection: v || undefined, ...(v && { url: String(d.url || '').replace(/^https?:\/\/[^/{?#]*/i, '') }) })} options={[{ value: '', label: 'None' }, ...restConns]} /></Field>
+          <Field label={d.connection ? 'Path' : 'URL'} htmlFor="st-hu"><Text id="st-hu" mono value={d.url} onChange={(v: string) => set({ url: v })} /></Field>
           {d.method === 'POST' && <Field label="Body" htmlFor="st-hb"><Text id="st-hb" mono value={d.body} onChange={(v: string) => set({ body: v })} /></Field>}
           <Field label="Store result as" htmlFor="st-ho"><Text id="st-ho" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
+          <PriceField key={node.id} value={d.price} onChange={price => set({ price })} />
         </>}
         </Locked>
       </div>
@@ -331,26 +353,3 @@ function ResponseFields({ d, set, nodes, self, ruleList, ruleRef, flows = [] }: 
   </>;
 }
 
-
-// Which request field feeds each input of the called flow. Stored as { <field>: "{{input.body.x}}" }, which the runtime renders.
-function FlowInputMap({ d, set, flow, ruleList, label }: { d: any; set: (p: any) => void; flow: any; ruleList: any[]; label: (p: string) => string }) {
-  const inputs = flowFields(flow, ruleList).inputs;
-  const mapped = d.inputMap && typeof d.inputMap === 'object' ? d.inputMap as Record<string, string> : null;
-  const read = (v?: string) => String(v || '').replace(/^\{\{\s*input\./, '').replace(/\s*\}\}$/, '');
-  const setField = (path: string, from: string) => set({ inputMap: { ...(mapped || {}), [path]: from ? `{{input.${from}}}` : '' } });
-  return <>
-    <Field label="Send to the flow"><Dropdown value={mapped ? 'map' : 'body'} onChange={v => set({ inputMap: v === 'map' ? Object.fromEntries(inputs.map(f => [f.name, `{{input.body.${f.name}}}`])) : '{{input.body}}' })}
-      options={[{ value: 'body', label: 'The request body as it is' }, { value: 'map', label: 'Fields I match' }]} /></Field>
-    {mapped && <div className="space-y-1">
-      <div className="grid grid-cols-[1fr_1fr] gap-2 text-[12px] text-[#525252]"><span>Flow needs</span><span>From the request</span></div>
-      {inputs.map(f => (
-        <div key={f.name} className="grid grid-cols-[1fr_1fr] gap-2 items-center">
-          <span className="text-[14px] truncate" title={f.name}>{label(f.name)}</span>
-          <input aria-label={`Request field for ${label(f.name)}`} className="input w-full font-mono text-[13px] min-w-0"
-            value={read(mapped[f.name])} placeholder={`body.${f.name}`} onChange={e => setField(f.name, e.target.value)} />
-        </div>
-      ))}
-      {!inputs.length && <div className="text-[13px] text-[#525252]">This flow reads no fields</div>}
-    </div>}
-  </>;
-}

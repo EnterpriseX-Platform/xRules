@@ -460,7 +460,7 @@ const VALUES: [RegExp, Record<string, string[]>][] = [
   [/^\/releases/, { id: ['none'] }], [/^\/projects/, { id: ['p1'] }], [/^\/(tenant|workspaces)/, { id: ['ws1'], slug: ['demo'], workspaceId: ['ws1'], userId: ['owner'], sid: ['none'], projectId: ['p1'] }], [/^\/(test-suites)/, { id: ['ts1'], suiteId: ['ts1'], runId: ['none'] }], [/^\/webhooks/, { id: ['none'] }],
 ];
 // the query an address reads its item from
-const QUERY: Record<string, string> = { '/experiments': 'topic_id=t1', '/optimisations/numbers': 'topic_id=t1', '/platform/sim-runs/options': 'topic_id=t1', '/platform/sim-runs/fields': 'project_id=p1&dataset=applicants', '/platform/monitor/live': 'topic=t1', '/rules/compare': 'a=free&b=item', '/rules/:id/compare': 'a=1&b=2', '/platform/ops/export': 'project_id=p1&product=' };
+const QUERY: Record<string, string> = { '/experiments': 'topic_id=t1', '/optimisations/numbers': 'topic_id=t1', '/platform/sim-runs/options': 'topic_id=t1', '/platform/sim-runs/fields': 'project_id=p1&dataset=applicants', '/platform/monitor/live': 'topic=t1', '/platform/monitor/live/fields': 'topic=t1', '/rules/compare': 'a=free&b=item', '/rules/:id/compare': 'a=1&b=2', '/platform/ops/export': 'project_id=p1&product=' };
 /** Addresses that show something of an item to people who may not view it: the address, for whom or which word, and the reason. */
 const OPEN: [RegExp, RegExp, string][] = [
   // for everyone

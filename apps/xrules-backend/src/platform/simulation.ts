@@ -130,7 +130,7 @@ export function virtualRow(v: Virtual, idx: number) {
   return perturb(s, o, v.spread, r, idx + 1);
 }
 /** rows [from, to) of a dataset snapshot, stored or made on read */
-async function readRows(snapshotId: string, from: number, to: number): Promise<{ idx: number; data: any }[]> {
+export async function readRows(snapshotId: string, from: number, to: number): Promise<{ idx: number; data: any }[]> {
   if (from >= to) return [];
   const v = await virtualOf(snapshotId);
   if (v) { const out = new Array(to - from); for (let i = from; i < to; i++) out[i - from] = { idx: i, data: virtualRow(v, i) }; return out; }
@@ -242,7 +242,7 @@ async function enginePost(p: string, body: string) {
   const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* text */ }
   return { status: r.status, j, t };
 }
-const specOf = (sim: any) => ({ approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5, columns: sim.columns || null });
+const specOf = (sim: any) => ({ approve: sim.approve, lineField: sim.lineField, rateField: sim.rateField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5, columns: sim.columns || null });
 async function planBody(src: any, sim: any) {
   const v = src.kind === 'dataset' ? await virtualOf(src.snapshotId) : null;
   const versions = sim.engine.versions || [sim.engine.a, sim.engine.b];
@@ -259,11 +259,18 @@ async function engineCall(key: string, body: () => Promise<string>, p: string, e
 }
 
 // ------------------------------------------------------------------------------------------- create
-export interface CreateSim { topicId: string; dataset?: string; source?: Source; a?: Ref; b?: Ref; versions?: Ref[]; keep?: string[]; outputs?: string[]; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null;
+export interface CreateSim { topicId: string; dataset?: string; source?: Source; a?: Ref; b?: Ref; versions?: Ref[]; keep?: string[]; outputs?: string[]; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null; rateField?: string | null; /** loss given default */ lgd?: number | null;
   segments?: { field: string; bands?: number[] }[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean }
 
 const sim0line = (d: CreateSim) => d.lineField || null;
 const sim0risk = (d: CreateSim) => d.riskField || null;
+/** Loss given default as a share: 75 and 0.75 are the same. Not given: the whole limit is lost, as before there was a choice. */
+export function lossShare(v: unknown): number {
+  if (v === undefined || v === null || v === '') return 1;
+  const x = typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN;
+  if (!(x >= 0 && x <= 100)) throw new ValidationError('Loss given default is a number from 0 to 100');
+  return x > 1 ? x / 100 : x;
+}
 /** input words a run keeps for its dashboards: the ones named, else up to 40 seen in the first rows (yes/no, words, numbers) */
 function keepInputs(sample: any[], named?: string[]) {
   if (named?.length) return named.slice(0, 60);
@@ -278,6 +285,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
+  const lgd = lossShare(data.lgd);
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let src: any; let rows = 0; let sample: any[] = []; let mask: string[] = [];
   const limit = data.limit && data.limit > 0 ? Math.floor(data.limit) : Infinity;
@@ -318,12 +326,12 @@ export async function create(data: CreateSim, user: AuthUser) {
     by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
-    lineField: data.lineField || null, riskField: data.riskField || null, segments,
+    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments,
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
     // what each row keeps for the result dashboards: input words seen in the first rows, and per version its answer words
-    columns: { inputs: keepInputs(sample, data.keep), outputs: Array.from(new Set([sim0line(data), sim0risk(data), 'decisionResult', ...(data.outputs || [])].filter(Boolean) as string[])).slice(0, 12) },
+    columns: { inputs: keepInputs(sample, data.keep), outputs: Array.from(new Set([sim0line(data), sim0risk(data), data.rateField || null, 'decisionResult', ...(data.outputs || [])].filter(Boolean) as string[])).slice(0, 12) },
   };
   // the engine path when both versions compile to a plan the engine accepts; else the API's own path, with the reason
   if (data.engine !== false) {
@@ -385,7 +393,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -513,7 +521,7 @@ async function finishIfDone(runId: string) {
     const h = hosts.get(i.host) || { chunks: 0, rows: 0, seconds: 0, threads: i.threads }; h.chunks++; h.rows += i.to - i.from; h.seconds += i.seconds; hosts.set(i.host, h);
   }
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
-  const s = summarise(g, !!sim.riskField);
+  const s = summarise(g, !!sim.riskField, !!sim.rateField, sim.lgd ?? 1);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
   const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
     swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left],
@@ -576,7 +584,7 @@ function view(r: any) {
   const secs = start ? Math.max(0.001, (end - start) / 1000) : 0;
   const since = Number(sim.resumedAt || 0);
   const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
-  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField,
+  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField ?? null, lgd: sim.lgd ?? null,
     segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
     total: r.total, processed: r.status === 'COMPLETED' && r.summary?.rows != null ? r.summary.rows : Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
     path: sim.engine ? 'engine' : 'api', pathWhy: sim.engineWhy || null, schedule: sim.schedule || null, source: { kind: src.kind || 'dataset', name: src.datasetName || src.dataset || null, ...(src.kind === 'file' ? { fileId: src.fileId } : src.kind === 'sql' ? { connection: src.connection, sql: src.sql } : { dataset: src.dataset }) },
@@ -647,7 +655,7 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
   const s: any = r.summary || {};
   const item = { id: r.id, name: r.name, a: s.A?.label, b: s.B?.label, rows: r.processed, aRate: s.A?.approvalRate ?? null, bRate: s.B?.approvalRate ?? null,
     approvedToDeclined: sw0(s).approvedToDeclined ?? null, declinedToApproved: sw0(s).declinedToApproved ?? null, status: r.status, attachedBy: who(user), attachedAt: new Date().toISOString(),
-    versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, lossRate: v.lossRate })),
+    versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, totalLine: v.totalLine, revenue: v.revenue, expectedLoss: v.expectedLoss, profit: v.profit, lossRate: v.lossRate })),
     // the dashboard as the approver saw it: its widgets with their numbers
     ...(snapshot && { dashboard: snapshot }) };
   const runs = ((ev.simulationRuns || []) as any[]).filter(x => x.id !== r.id);
@@ -836,7 +844,7 @@ registerHandler('sim.rerun', async (p: any) => {
   const owner = await prisma.user.findFirst({ where: { email: sch.by } });
   const user: any = { userId: owner?.id || '__system__', email: sch.by || 'schedule', tenantId: '*', roles: ['OWNER'] };
   const source = src.kind === 'file' ? { kind: 'file', fileId: src.fileId } : src.kind === 'sql' ? { kind: 'sql', connection: src.connection, sql: src.sql } : src.kind === 'traffic' ? { kind: 'traffic', days: src.days } : { kind: 'dataset', dataset: src.dataset };
-  const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, approve: sim.approve,
-    segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
+  const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, lgd: sim.lgd, approve: sim.approve,
+    segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, sim.rateField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
   await bookNext(run.id, p.at, { last: made.id, error: null });
 });

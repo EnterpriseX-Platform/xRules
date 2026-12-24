@@ -47,11 +47,17 @@ type F = { sql: string; type: 'text' | 'num' | 'time' | 'bool'; label: string };
 /** items: what the reader may not view is left out. $4 = the ids hidden from them; for runs $5 = the products they may view (runEyes, services/view.ts). */
 type SqlSource = { base: string; time: string; fields: Record<string, F>; stream?: string[]; items?: 'runs' | 'products' };
 const outcomeSql = (o: string) => `COALESCE(${o}->>'outcome', ${o}->>'decision', ${o}->>'Final decision', ${o}->>'result')`;
+/** the body of an API answer; there a decision can also be an object, which is no outcome */
+const bodyWord = (w: string) => `CASE WHEN jsonb_typeof(e.output->'body'->'${w}') = 'string' THEN e.output->'body'->>'${w}' END`;
+/** the priced outside calls of a run, as they were kept with it (lineage.calls); nothing for a run that has none */
+const callNum = (w: string) => `CASE WHEN jsonb_typeof(e.lineage->'calls'->'${w}') = 'number' THEN (e.lineage->'calls'->>'${w}')::float8 END`;
 const SOURCES: Record<string, SqlSource> = {
   decisions: {
     base: `SELECT e.id, e."createdAt" AS at, COALESCE(t.product, t.name, '(none)') AS product, COALESCE(t.name, '(none)') AS topic, COALESCE(r.slug, f.slug, '(none)') AS rule,
       COALESCE(e.environment, 'default') AS environment, e.status::text AS status, (e.status::text = 'FAILED') AS error, e.duration AS ms,
-      COALESCE(${outcomeSql('e.output')}, CASE WHEN e.status::text = 'FAILED' THEN 'Error' ELSE '(none)' END) AS outcome, COALESCE(e.output->>'reason', '(none)') AS reason,
+      COALESCE(${outcomeSql('e.output')}, ${['outcome', 'decision', 'Final decision', 'result'].map(bodyWord).join(', ')}, CASE WHEN e.status::text = 'FAILED' THEN 'Error' ELSE '(none)' END) AS outcome,
+      COALESCE(e.output->>'reason', ${bodyWord('reason')}, '(none)') AS reason,
+      ${callNum('made')} AS calls_made, ${callNum('avoided')} AS calls_avoided, ${callNum('cost')} AS call_cost, ${callNum('saved')} AS money_saved, e.lineage->'calls'->>'currency' AS call_currency,
       COALESCE(e.lineage->>'arm', CASE WHEN e."targetType" = 'challenger' THEN 'challenger' ELSE 'champion' END) AS arm
       FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
@@ -60,7 +66,9 @@ const SOURCES: Record<string, SqlSource> = {
     time: 'at', items: 'runs',
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
       outcome: { sql: 'outcome', type: 'text', label: 'Outcome' }, reason: { sql: 'reason', type: 'text', label: 'Reason' }, environment: { sql: 'environment', type: 'text', label: 'Environment' },
-      arm: { sql: 'arm', type: 'text', label: 'Arm' }, status: { sql: 'status', type: 'text', label: 'Status' }, error: { sql: 'error', type: 'bool', label: 'Error' }, ms: { sql: 'ms', type: 'num', label: 'Time taken (ms)' } },
+      arm: { sql: 'arm', type: 'text', label: 'Arm' }, status: { sql: 'status', type: 'text', label: 'Status' }, error: { sql: 'error', type: 'bool', label: 'Error' }, ms: { sql: 'ms', type: 'num', label: 'Time taken (ms)' },
+      calls_made: { sql: 'calls_made', type: 'num', label: 'Calls made' }, calls_avoided: { sql: 'calls_avoided', type: 'num', label: 'Calls avoided' }, call_cost: { sql: 'call_cost', type: 'num', label: 'Call cost' },
+      money_saved: { sql: 'money_saved', type: 'num', label: 'Money saved' }, call_currency: { sql: 'call_currency', type: 'text', label: 'Call currency' } },
     stream: ['at', 'product', 'outcome', 'reason', 'ms', 'id'],
   },
   rollups: {

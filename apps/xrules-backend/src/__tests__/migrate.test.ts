@@ -6,10 +6,15 @@ import { dmn, exportDmn, unaryToCell, feelToFormula } from '../platform/migrate/
 import { strategyXml, buildModel } from '../platform/migrate/strategy-xml.js';
 import { createStrategyRuntime } from '../platform/migrate/strategy-runtime.js';
 import { TEMPLATES } from '../platform/migrate/gallery.js';
-import { IMPORTERS, sameValue } from '../platform/migrate/index.js';
+import { scriptGaps } from '../platform/migrate/strategy-check.js';
+import { tally, type RuleFact, type TraceStep } from '../platform/migrate/reconcile.js';
+import { IMPORTERS, compare, importFile, lastCompare, projectMigration, sameValue } from '../platform/migrate/index.js';
+import { db, person, reset } from './fakes.js';
 import { runCalc } from '../services/execute.service.js';
 import { evaluateTable } from '../services/table-eval.js';
 import { Script, createContext } from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 test('xml reader: attributes, entities, CDATA, self-closing', () => {
   const r = parseXml('<?xml version="1.0"?><a x="1 &amp; 2"><b/><c><![CDATA[<x>]]></c><d>&lt;5</d></a>');
@@ -135,7 +140,132 @@ test('strategy design import: the step script runs on its own (embedded runtime,
   assert.ok(plan.reference!.some(r => r.name === 'Limits'));
 });
 
+// one step of an imported strategy, run on its own
+const stepOut = async (source: string, input: any) => JSON.parse(JSON.stringify(await new Script(`(async function(){ ${source} })()`).runInContext(createContext({ input, Math, Date, JSON, Number, String, Array, Object, Boolean, Promise, isNaN }))));
+const changed = (...pairs: [string, string][]) => pairs.reduce((t, [a, b]) => { assert.ok(t.includes(a), a); return t.split(a).join(b); }, SX);
+
+test('strategy design import: without a field map a step gives the values it set by their own names', async () => {
+  const steps = strategyXml.parse(SX).topics[0].steps.map(s => s.rules[0].definition.source);
+  for (const input of [{ 'In.Age': 18, 'In.Type': 'EMP' }, { In: { Age: 18, Type: 'EMP' } }]) {
+    const { _state, ...one } = await stepOut(steps[0], input);
+    assert.deepEqual(one, { 'Local.Band': 'YOUNG', 'Local.Count': 3, 'Out.Category': 'Decline', 'Out.Codes': ['R1'] });
+    const { _state: later, ...two } = await stepOut(steps[1], { ...input, ...one, _state });
+    assert.deepEqual(two, { 'Out.Multiplier': 5 }, 'only what this call set'); assert.equal(later['Local.Band'], 'YOUNG');
+  }
+});
+
+test('strategy design import: an output called reasons stays a list, and several paths add up', async () => {
+  const rt = createStrategyRuntime();
+  assert.deepEqual(rt.mapOut({ outputs: [{ to: 'reasons', from: 'a' }, { to: 'reasons', from: 'b', values: { X: 'R9' } }, { to: 'reasons', from: 'c' }] }, { a: ['R1', 'R2'], b: 'R2:X' }), { reasons: ['R1', 'R2', 'R9'] });
+  const plan = strategyXml.parse(SX, { fieldMap: { outputs: [{ to: 'reasons', from: 'Out.Codes' }] } });
+  assert.deepEqual((await stepOut(plan.topics[0].steps[0].rules[0].definition.source, { 'In.Age': 18 })).reasons, ['R1']);
+  assert.deepEqual(plan.words, [], 'reasons are no word of the project');
+});
+
+test('strategy design import: a reason leads where the category of its rule leads', () => {
+  assert.deepEqual(strategyXml.parse(SX).reasons, [{ code: 'R1', text: 'R1 - Young', outcome: 'Decline' }]);
+  assert.equal(strategyXml.parse(changed(['Decline', 'Refer'])).reasons![0].outcome, 'Refer');
+  assert.equal(strategyXml.parse(SX, { fieldMap: { outputs: [{ to: 'setDecision', from: 'Out.Category', values: { Decline: 'Reject' } }] } }).reasons![0].outcome, 'Reject');
+});
+
+test('strategy runtime: a condition that starts with an equal sign and goes on is one comparison', () => {
+  const { model } = buildModel(changed(["'In.Age' &lt; 20</policy_rule_script>", "'In.Type' = \"EMP\" AND 'In.Age' &lt; 20 // young staff</policy_rule_script>"], ["'In.Type' = \"EMP\"</script>", "'In.Type' = \"EMP\" OR 'In.Age' &gt; 60</script>"]));
+  const run = (age: number, type: string) => createStrategyRuntime().run(model, { 'In.Age': age, 'In.Type': type }, { calls: [1, 2] }).state;
+  assert.deepEqual(run(18, 'EMP')['Out.Codes'], ['R1']); assert.deepEqual(run(18, 'SELF')['Out.Codes'], []); assert.deepEqual(run(30, 'EMP')['Out.Codes'], []);
+  assert.equal(run(65, 'SELF')['Out.Multiplier'], 5); assert.equal(run(30, 'SELF')['Out.Multiplier'], 2);
+});
+
+test('strategy runtime: every function and step it says it knows runs', () => {
+  const rt = createStrategyRuntime(); const unknown = (model: any) => Object.keys(rt.run({ entry: 'F', ...model }, {}).unknown);
+  for (const f of rt.functions) assert.deepEqual(unknown({ flows: { F: { body: [{ t: 'process', fp: { type: 'deriveddata', obj: 'D' } }] } }, derived: { D: `'r' = ${f}("1", 1, 1)` }, subpops: { 1: '' } }), [], f);
+  for (const type of rt.steps) assert.ok(!unknown({ flows: { F: { body: [{ t: 'process', fp: { type } }] } } }).includes(`step ${type}`), type);
+  assert.deepEqual(unknown({ flows: { F: { body: [{ t: 'process', fp: { type: 'optimise' } }] } } }), ['step optimise']);
+});
+
+test('strategy design import: the report says what does not run', () => {
+  assert.deepEqual(buildModel(SX).report.filter(r => r.status !== 'mapped').map(r => r.source), ['widget'], 'all that runs is mapped');
+  const { report } = buildModel(changed(["'Local.Count' = 0", "'Local.Count' = SQRT('In.Age')"], ["'In.Type' = \"EMP\"</script>", '</script>'], ['func_obj="Rules"', 'func_obj="Rules 2"'], ['stategyTable_entry="High"', 'stategyTable_entry="Highest"'], ['<process_flow name="Limit" type="complex">', '<process_flow name="Limit" type="complex"><process_object name="best" type="process"><functional_process type="optimise"/></process_object>']));
+  const row = (source: string, kind: string) => report.find(r => r.source === source && r.kind === kind)!;
+  assert.equal(row('Band', 'derived data').status, 'partial'); assert.match(row('Band', 'derived data').note!, /function SQRT is not known/);
+  assert.equal(row('SQRT', 'user function').status, 'unmapped');
+  assert.equal(row('Employee', 'sub-population').status, 'partial'); assert.match(row('Employee', 'sub-population').note!, /always false/);
+  assert.match(row('Checks', 'process flow').note!, /policy rule set Rules 2 is not in the file/);
+  assert.equal(row('Rules 2', 'policy rule set').status, 'unmapped'); assert.match(row('Rules 2', 'policy rule set').note!, /used by Checks/);
+  assert.equal(row('Limit', 'process flow').status, 'partial'); assert.match(row('Limit', 'process flow').note!, /strategy table Limits has no row Highest/); assert.match(row('Limit', 'process flow').note!, /step "best" is not run: its type is optimise/);
+  assert.equal(row('Rules', 'policy rule set').status, 'mapped');
+  const map = strategyXml.parse(SX, { fieldMap: { inputs: [{ from: 'age', to: 'In.Age' }, { from: 'branch', to: 'In.Branch' }], outputs: [{ to: 'band', from: 'Local.Band' }] } }).report.filter(r => r.kind === 'field map');
+  assert.deepEqual(map.map(r => [r.source, r.status]), [['In.Branch', 'unmapped']], 'a path that a script sets need not be in the dictionary');
+});
+
+test('strategy design import: what of a script is not read', () => {
+  const gaps = (s: string, o = {}) => scriptGaps(s, { chars: { 'In.Age': { type: 1 } } }, () => false, o);
+  assert.deepEqual(gaps("'a' = 'In.Age' * 2 // 100% sure\nIF 'a' > 5 THEN 'b' = NULL ENDIF"), []);
+  assert.deepEqual(gaps("'a' = 'In.Age' % 2")[0], 'the sign % is not read');
+  assert.ok(gaps("IF 'In.Age' > 5 THEN 'b' = 1").includes('IF and ENDIF do not pair up'));
+  assert.ok(gaps("'a' = Limit").includes('Limit is not known'));
+  assert.ok(gaps("'a' = '$.Rate.value'", { columns: ['Factor'] }).includes('the table has no column Rate'));
+  assert.deepEqual(gaps("'In.Age' >= 20 AND 'x' <> \"A\"", { condition: true }), []);
+});
+
+test('compare by rule and by reason: the step that gave the answer has the difference', () => {
+  const rules: RuleFact[] = [{ id: 'r1', name: 'Cut-off', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', rules: [{}, { reasons: ['R1'] }, { reasons: ['R2'] }] }, makes: ['grade'] }, { id: 'r2', name: 'Pricing', type: 'DECISION_TABLE', definition: { rules: [{}] }, makes: ['rate'] }];
+  const t = tally(); const add = (trace: TraceStep[], out: any, expected: any) => t.add(trace, out, expected, Object.entries(expected).map(([field, want]) => { const got = out[field] ?? out[field.toLowerCase()]; return { field, got, want, ok: sameValue(field, got, want) }; }));
+  // the second step gives the grade once more: it is still the answer of the first
+  add([{ id: 'r1', name: 'Cut-off', lines: [2, 3], output: { grade: 'B', reasons: ['R1'] }, added: ['R1'] }, { id: 'r2', name: 'Pricing', lines: [1], output: { rate: 20, grade: 'B' } }], { grade: 'B', rate: 20, reasons: ['R1'], reason: 'R1', outcome: 'Decline' }, { Outcome: 'Decline', Reasons: 'R1', grade: 'B', rate: 22 });
+  // a reason that did not come belongs to the rule that names it
+  add([{ id: 'r1', name: 'Cut-off', lines: [1], output: { grade: 'A', _skipped: { 'function SQRT': 2 } } }, { id: 'r2', name: 'Pricing', error: 'no price' }], { grade: 'A', reasons: [], reason: null, outcome: 'Approve' }, { Outcome: 'Decline', Reasons: 'R2' });
+  // approved by the old system, which gave no reason
+  add([{ id: 'r1', name: 'Cut-off', lines: [2], output: { reasons: ['R1'] }, added: ['R1'] }], { reasons: ['R1'], reason: 'R1', outcome: 'Decline' }, { Outcome: 'Approve' });
+  const { byRule, byReason, skipped } = t.done(rules);
+  assert.deepEqual(byRule, [
+    { ruleId: 'r1', name: 'Cut-off', kind: 'rule', cases: 3, checks: 6, pass: 3, failed: 0, lines: [{ line: 3, differences: 2 }, { line: 2, differences: 1 }] },
+    { ruleId: 'r2', name: 'Pricing', kind: 'rule', cases: 1, checks: 1, pass: 0, failed: 1, lines: [{ line: 1, differences: 1 }] }]);
+  assert.deepEqual(byReason, [{ code: 'R1', both: 1, onlyOld: 0, onlyNew: 1, rule: 'Cut-off' }, { code: 'R2', both: 0, onlyOld: 1, onlyNew: 0, rule: 'Cut-off' }]);
+  assert.deepEqual(skipped, [{ what: 'function SQRT', cases: 1, times: 2 }]);
+});
+
+test('compare by rule: an answer no step gave is said to be none', () => {
+  const t = tally(); t.add([{ id: 'r1', name: 'A', output: { limit: null } }], { limit: null, outcome: 'Approve' }, { limit: 5, Outcome: 'Approve' }, [{ field: 'limit', ok: false, got: null, want: 5 }, { field: 'Outcome', ok: true, got: 'Approve', want: 'Approve' }]);
+  const { byRule, byReason } = t.done([]); assert.deepEqual(byRule.map(r => [r.ruleId, r.name, r.checks, r.pass]), [[null, 'No rule gives it', 1, 0], [null, 'No reason raised', 1, 1]]); assert.deepEqual(byReason, []);
+});
+
+// the files a person can try the import with: docs/samples
+const sample = (name: string) => readFileSync(join(__dirname, '../../../../docs/samples', name));
+test('the sample strategy: imported beside the products of a project and compared with its old results', async () => {
+  reset(); const ann = person('ann', 'OWNER'), tenant: any = { id: 'ws1', role: 'OWNER' }; const projects = db('project').length;
+  const made = await importFile({ projectId: 'p1', name: 'Unsecured loan', text: sample('unsecured-strategy.xml').toString('utf8'), fileName: 'unsecured-strategy.xml', fieldMap: JSON.parse(sample('unsecured-field-map.json').toString('utf8')) }, ann, tenant);
+  assert.equal(made.projectId, 'p1'); assert.equal(db('project').length, projects, 'no project is made'); const id = made.topics[0].topicId;
+  const report = db('topic').find(t => t.id === id).settings.migration.report as any[];
+  assert.deepEqual(report.filter(r => r.status !== 'mapped').map(r => [r.source, r.status]), [['letter_template', 'unmapped']]);
+  assert.deepEqual(db('reasonCode').filter(r => /^UL0/.test(r.code)).map(r => [r.code, r.outcome]), [...['UL01', 'UL02', 'UL03', 'UL04', 'UL05', 'UL06', 'UL07'].map(c => [c, 'Decline']), ['UL08', 'Refer']]);
+
+  const res = await compare(id, { base64: sample('unsecured-old-results.csv').toString('base64'), fileName: 'unsecured-old-results.csv', keep: false }, ann);
+  assert.deepEqual(res.rows.filter(r => r.error || r.diffs.length).map(r => [r.name, r.error, r.diffs.map((d: any) => [d.field, d.want])]), [
+    ['Existing 04', null, [['approved_line', 290000]]], ['Existing 06', null, [['interest_rate', 22]]], ['New with a record 03', null, [['approved_line', 90000]]], ['New with a record 07', null, [['approved_line', 110000]]],
+    ['Fast reject 05', null, [['Outcome', 'Decline'], ['Reasons', 'UL03']]], ['High debt ratio 04', null, [['Outcome', 'Approve']]]]);
+  assert.deepEqual([res.cases, res.casesAllPass, res.checks, res.pass, res.left, res.kept], [48, 42, 166, 159, 0, false]);
+  const differ = Object.fromEntries(res.byRule.filter(r => r.ruleId).map(r => [r.name, r.checks - r.pass]));
+  assert.deepEqual(differ, { 'Price and line (imported)': 5, 'Fast reject (imported)': 2, 'Segment and score (imported)': 0 }); assert.equal(res.byRule.reduce((a, r) => a + r.checks, 0) >= res.checks, true);
+  const reason = (c: string) => { const { both, onlyOld, onlyNew } = res.byReason.find(r => r.code === c)!; return [both, onlyOld, onlyNew]; };
+  assert.deepEqual([reason('UL03'), reason('UL08'), reason('UL07')], [[2, 1, 0], [4, 0, 1], [4, 0, 0]]); assert.equal(res.byReason.find(r => r.code === 'UL03')!.rule, 'Fast reject (imported)');
+  assert.deepEqual(res.skipped, []); assert.equal(db('testCase').length, 0, 'the cases are not kept');
+
+  // found again by the project, and the import report stays beside the comparison
+  const last: any = await lastCompare(id, ann); assert.deepEqual(last.byRule, JSON.parse(JSON.stringify(res.byRule)));
+  const found = (await projectMigration('p1', ann)).topics.find(t => t.id === id)!; assert.equal(found.migration.file, 'unsecured-strategy.xml'); assert.equal(found.compare.cases, 48);
+  const kept = await compare(id, { cases: [{ name: 'One', input: { age: 19 }, expected: { outcome: 'Decline' } }] }, ann); assert.equal(kept.kept, true); assert.equal(db('testCase').length, 1);
+});
+
+test('compare: the cases beyond the limit are counted, and the ones that differ are stored first', async () => {
+  reset(); const ann = person('ann', 'OWNER'); db('topic').push({ id: 't9', projectId: 'p1', name: 'Empty', settings: { goal: 1 }, stages: [], deletedAt: null });
+  const res = await compare('t9', { keep: false, cases: Array.from({ length: 2003 }, (_, i) => ({ name: `Case ${i + 1}`, input: {}, expected: { outcome: i === 1999 ? 'Decline' : 'Approve' } })) }, ann);
+  assert.deepEqual([res.cases, res.left, res.casesAllPass], [2000, 3, 1999]);
+  const { settings } = db('topic').find(t => t.id === 't9'); assert.equal(settings.goal, 1); assert.equal(settings.migrationCompare.rows.length, 500); assert.equal(settings.migrationCompare.rows[0].name, 'Case 2000');
+});
+
 test('compare: numbers, code lists and text', () => {
+  assert.equal(sameValue('reasons', ['R1', 'R2'], 'R2:R1'), true); assert.equal(sameValue('reasons', ['Too young'], 'too old'), false); assert.equal(sameValue('Flags', ['Late'], 'Late'), true); assert.equal(sameValue('reasons', ['R1'], 'R1:R2'), false);
+
   assert.equal(sameValue('MCPReason', 'M004:M006', 'M006: M004'), true);
   assert.equal(sameValue('Line', 1000.004, '1000'), true);
   assert.equal(sameValue('Decision', 'approve', 'Approve'), true);

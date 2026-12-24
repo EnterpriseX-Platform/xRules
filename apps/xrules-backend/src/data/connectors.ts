@@ -182,6 +182,31 @@ export async function httpGet(rc: ResolvedConfig, path: string, opts: { method?:
   return ct.includes('json') ? res.json() : Buffer.from(await res.arrayBuffer());
 }
 
+/**
+ * What a flow step sends over an http connection. The step gives a path below the connection's address, never an address of its own, and
+ * cannot replace a header the connection sets. `shown` is what an error may name: that path, without its query string. No error holds
+ * a value of the connection.
+ */
+export function httpRequest(rc: ResolvedConfig, path: string, own: Record<string, any> = {}): { url: string; headers: Headers; shown: string } {
+  const fault = (m: string) => Object.assign(new ValidationError(m), { callerText: 'a connection this step uses is not set up' });
+  if (rc.type !== 'http') throw fault('Call API needs an HTTP connection');
+  let base: URL; try { base = new URL(String(rc.cfg.baseUrl || rc.cfg.url || '')); } catch { throw fault('The connection of this step has no address'); }
+  if (!/^https?:$/.test(base.protocol)) throw fault('The connection of this step has no web address');
+  const p = path.trim(); const [way, query = ''] = p.replace(/#.*$/s, '').split(/\?(.*)/s);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(p) || /^\/\//.test(p) || /[\\\x00-\x1f]/.test(p) || way.split('/').some(x => /^(\.|%2e){1,2}$/i.test(x)))
+    throw new ValidationError("The path of a step that uses a connection stays below the connection's address");
+  const root = base.pathname.replace(/\/+$/, ''); const below = way.replace(/^\//, '');
+  const url = new URL(`${base.origin}${below ? `${root}/${below}` : base.pathname}`);
+  url.search = [base.search.slice(1), query].filter(Boolean).join('&');
+  const headers = new Headers({ accept: 'application/json', 'content-type': 'application/json' });
+  const set = (k: string, v: any, what: string) => { try { headers.set(k, String(v)); } catch { throw what === 'step' ? new ValidationError(`The header '${k}' cannot be sent`) : fault(`The connection of this step has a header that cannot be sent`); } };
+  for (const [k, v] of Object.entries(own)) if (v != null && k.toLowerCase() !== 'host') set(k, v, 'step');
+  if (base.username || base.password) { let pair = `${base.username}:${base.password}`; try { pair = decodeURIComponent(pair); } catch { /* as it is written */ } set('authorization', `Basic ${Buffer.from(pair).toString('base64')}`, 'connection'); }
+  for (const [k, v] of Object.entries(rc.cfg.headers || {})) if (v != null) set(k, v, 'connection');
+  if (rc.cfg.token) set('authorization', `Bearer ${rc.cfg.token}`, 'connection');
+  return { url: url.href, headers, shown: `/${below}` };
+}
+
 // ---------------------------------------------------------------- test + read-only verification
 export interface TestResult {
   ok: boolean; env: string; ms: number; error?: string;

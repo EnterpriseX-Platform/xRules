@@ -218,10 +218,26 @@ export async function decide(topicId: string, input: any, o: { key?: string; arm
   return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm }, release: r?.release };
 }
 
-/** Per arm: decisions, approval rate, average line; and the same by hour or day. */
-export async function results(id: string, user: AuthUser, by: 'hour' | 'day' = 'hour') {
+/** Per arm, who turned bad among the people it approved: a data set tells it, found by the key the decision was taken under (the sticky word
+ *  or the caller's key). A person counts once however often they were decided; one the data set does not know, or has no flag for yet, does not count. */
+async function outcomesOf(e: any, approve: string, from: { dataset: string; key: string; bad: string }, user: AuthUser) {
+  const ds = await prisma.dataset.findFirst({ where: { projectId: e.projectId, OR: [{ id: from.dataset }, { slug: from.dataset }] } }); if (!ds) throw new NotFoundError('Dataset');
+  await assertViewItem('dataset', ds.id, user);
+  if (!from.key.trim() || !from.bad.trim()) throw new ValidationError('Say which column holds the key and which one the bad flag');
+  // by its name, inside "input" (rows kept as cases), else by its path; flags as the optimiser reads them
+  const col = (n: number) => `COALESCE(r.data->>$${n}::text, r.data->'input'->>$${n}::text, r.data #>> string_to_array($${n}::text, '.'))`;
+  const rows = ds.activeSnapshotId ? `SELECT data FROM dataset_rows WHERE "snapshotId" = $3` : `SELECT jsonb_array_elements(inline) AS data FROM datasets WHERE id = $3 AND jsonb_typeof(inline) = 'array'`;
+  const arms: any[] = await prisma.$queryRawUnsafe(`SELECT d.arm, count(DISTINCT d.key)::int known, count(DISTINCT d.key) FILTER (WHERE k.bad)::int bads
+    FROM experiment_decisions d JOIN (SELECT left(${col(4)}, 200) AS key, lower(btrim(${col(5)})) IN ('1', 'y', 'yes', 'true', 'bad') AS bad FROM (${rows}) r WHERE btrim(${col(5)}) <> '') k ON k.key = d.key
+    WHERE d."experimentId" = $1 AND lower(d.outcome) = lower($2) GROUP BY d.arm`, e.id, approve, ds.activeSnapshotId || ds.id, from.key.trim(), from.bad.trim());
+  return arms.map(x => ({ arm: x.arm, known: x.known, bads: x.bads, badRate: x.known ? x.bads / x.known : null }));
+}
+
+/** Per arm: decisions, approval rate, average line; and the same by hour or day. from: the data set that says who turned bad. */
+export async function results(id: string, user: AuthUser, by: 'hour' | 'day' = 'hour', from?: { dataset: string; key: string; bad: string }) {
   const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
   const st = settingsOf(e);
+  const outcomes = from && await outcomesOf(e, st.approve, from, user);
   const unit = by === 'day' ? 'day' : 'hour';
   const arms: any[] = await prisma.$queryRawUnsafe(`SELECT arm, count(*)::int n, count(*) FILTER (WHERE lower(outcome) = lower($2))::int approved,
       avg(line) FILTER (WHERE lower(outcome) = lower($2)) avg_line, count(*) FILTER (WHERE error IS NOT NULL)::int errors, avg(ms) avg_ms
@@ -231,7 +247,7 @@ export async function results(id: string, user: AuthUser, by: 'hour' | 'day' = '
     FROM experiment_decisions WHERE "experimentId" = $1 GROUP BY 1, 2 ORDER BY 1`, id, st.approve);
   const f = (x: any) => ({ arm: x.arm, decisions: x.n, approved: x.approved, approvalRate: x.n ? x.approved / x.n : 0, avgLine: x.avg_line == null ? null : Number(x.avg_line), errors: x.errors, avgMs: x.avg_ms == null ? null : Number(x.avg_ms) });
   const total = arms.reduce((s, x) => s + x.n, 0);
-  return { experiment: { id: e.id, name: e.name, status: e.status, percent: e.percent, stickyBy: e.stickyBy }, total, arms: arms.map(f).map(a => ({ ...a, share: total ? a.decisions / total : 0 })),
+  return { experiment: { id: e.id, name: e.name, status: e.status, percent: e.percent, stickyBy: e.stickyBy }, total, arms: arms.map(f).map(a => ({ ...a, share: total ? a.decisions / total : 0 })), ...(outcomes ? { outcomes } : {}),
     series: series.map(x => ({ at: x.at, arm: x.arm, decisions: x.n, approved: x.approved, approvalRate: x.n ? x.approved / x.n : 0, avgLine: x.avg_line == null ? null : Number(x.avg_line) })) };
 }
 

@@ -1,7 +1,7 @@
 'use client';
 // Champion / challenger for one product: make a challenger from some of its rules, compare both on cases,
 // send a share of live calls to it, read the results, and promote or roll back through approval.
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +13,10 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { afterGoLive } from '@/lib/after-live';
 import { useAuth } from '@/lib/store';
+import { namesOf } from '@/lib/pick';
+import { useTerms } from '@/lib/terms';
+import { amountOf, badColumn, columnsQuery, numberResults } from '@/components/simulation/run-fields';
+import { gapOf, numbersKept, points, type Gap } from './figures';
 
 const STATUS: Record<string, string> = { DRAFT: 'Not live', RUNNING: 'Live split', PAUSED: 'Stopped', PROMOTION_PENDING: 'Waiting for approval to promote', PROMOTED: 'Promoted to champion', ROLLED_BACK: 'Rolled back', STOPPED: 'Stopped' };
 const TONE: Record<string, 'pass' | 'attn' | 'action' | 'draft'> = { RUNNING: 'action', PROMOTION_PENDING: 'attn', PROMOTED: 'pass' };
@@ -33,7 +37,9 @@ export default function ChallengersPage() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['experiments', topicId] }); qc.invalidateQueries({ queryKey: ['experiment', id] }); qc.invalidateQueries({ queryKey: ['experiment-results', id] }); };
 
   const [name, setName] = useState(''); const [rule, setRule] = useState(''); const [making, setMaking] = useState(false); const make = () => { create.reset(); setMaking(true); };
-  const create = useMutation({ mutationFn: () => api.post<any>('/experiments', { topicId, name: name || 'Challenger', ruleIds: rule ? [rule] : [] }), onSuccess: (x: any) => { setSel(x.id); setName(''); setRule(''); setMaking(false); refresh(); } });
+  // the amount both sides are compared by: the one the product most likely grants, until another is chosen
+  const { label } = useTerms(projectId); const numbers = useMemo(() => numberResults(topic), [topic]); const [picked, setPicked] = useState(''); const amount = picked || amountOf(numbers);
+  const create = useMutation({ mutationFn: () => api.post<any>('/experiments', { topicId, name: name || 'Challenger', ruleIds: rule ? [rule] : [], settings: amount ? { line: amount } : undefined }), onSuccess: (x: any) => { setSel(x.id); setName(''); setRule(''); setPicked(''); setMaking(false); refresh(); } });
   const addRule = useMutation({ mutationFn: (ruleId: string) => api.post(`/experiments/${id}/change`, { ruleId }), onSuccess: refresh });
   const save = useMutation({ mutationFn: (b: any) => api.post(`/experiments/${id}/change`, b), onSuccess: refresh });
   const [n, setN] = useState('1000');
@@ -41,6 +47,15 @@ export default function ChallengersPage() {
   const [percent, setPercent] = useState(''); const [sticky, setSticky] = useState('');
   const ask = useMutation({ mutationFn: (b: any) => api.post(`/experiments/${id}/request`, b), onSuccess: refresh });
   const decide = useMutation({ mutationFn: (b: { review: string; decision: string }) => api.post(`/experiments/reviews/${b.review}/decide`, { decision: b.decision }), onSuccess: () => { refresh(); afterGoLive(qc, projectId); } });
+
+  // who turned bad: a data set with the key of each decision and a flag
+  const [from, setFrom] = useState(''); const [keyCol, setKeyCol] = useState(''); const [badCol, setBadCol] = useState('');
+  const { data: sets } = useQuery(namesOf('dataset', projectId)); const seen = (sets || []).filter(d => d.canView);
+  const { data: cols, error: colsError } = useQuery(columnsQuery(projectId, seen.find(d => d.id === from)));
+  useEffect(() => { setKeyCol((cols || []).find(c => c.name === e?.stickyBy)?.name || ''); setBadCol(badColumn(cols || [])); }, [cols, id, e?.stickyBy]);
+  const { data: known, error: knownError } = useQuery({ queryKey: ['experiment-outcomes', id, from, keyCol, badCol], enabled: !!id && !!from && !!keyCol && !!badCol, retry: false,
+    queryFn: () => api.get<any>(`/experiments/${id}/results?dataset=${encodeURIComponent(from)}&key=${encodeURIComponent(keyCol)}&bad=${encodeURIComponent(badCol)}`) });
+  const noOutcomes = (colsError || knownError) as any; const colPick = (cols || []).map(c => ({ value: c.name, label: c.name }));
 
   const decisions: any[] = topic?.decisions || [];
   const changes = Object.entries<any>(e?.changes || {});
@@ -58,6 +73,7 @@ export default function ChallengersPage() {
       {making && <Modal title="New challenger" onClose={() => setMaking(false)} onSubmit={() => create.mutate()} submitLabel="Create challenger" submitDisabled={!rule || create.isPending} error={create.error ? String((create.error as any).message) : null}>
         <Input id="ch-name" label="Name" value={name} onChange={setName} placeholder="Higher line multiplier" />
         <div><label htmlFor="ch-rule" className="block text-[12px] text-[#525252] mb-1.5">Rule to change</label><Dropdown id="ch-rule" value={rule} onChange={setRule} placeholder="Choose a rule" options={decisions.map((d: any) => ({ value: d.id, label: d.name }))} /></div>
+        {numbers.length > 0 && <div><label htmlFor="ch-line" className="block text-[12px] text-[#525252] mb-1.5">Credit line in the answer</label><Dropdown id="ch-line" value={amount} onChange={setPicked} placeholder="Choose a result" options={numbers.map(x => (x.label === x.value ? { ...x, label: label(x.value) } : x))} /></div>}
       </Modal>}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
 
@@ -99,7 +115,19 @@ export default function ChallengersPage() {
               {e.status === 'RUNNING' && <Btn kind="ghost" onClick={() => ask.mutate({ action: 'pause' })}>Ask approval to stop</Btn>}
             </div>}
             {askError(true)}
-            {res && <Results r={res} />}
+            {res && <>
+              <div className="flex flex-wrap items-end gap-3 mt-4">
+                <div className="w-72 max-w-full"><label htmlFor="oc-set" className="block text-[12px] text-[#525252] mb-1.5">Outcomes from</label>
+                  <Dropdown id="oc-set" value={from} onChange={setFrom} placeholder="None" options={[{ value: '', label: 'None' }, ...seen.map(d => ({ value: d.id, label: d.name }))]} /></div>
+                {from && !!cols?.length && <>
+                  <div className="w-56 max-w-full"><label htmlFor="oc-key" className="block text-[12px] text-[#525252] mb-1.5">Key column</label><Dropdown id="oc-key" value={keyCol} onChange={setKeyCol} placeholder="Choose" options={colPick} /></div>
+                  <div className="w-56 max-w-full"><label htmlFor="oc-bad" className="block text-[12px] text-[#525252] mb-1.5">Bad flag column</label><Dropdown id="oc-bad" value={badCol} onChange={setBadCol} placeholder="Choose" options={colPick} /></div>
+                </>}
+              </div>
+              {from && cols && !cols.length && <div className="mt-3 text-[14px] text-[#525252]">No columns in this data set</div>}
+              {from && noOutcomes && <div className="mt-3" role="alert"><Notice kind="error">{String(noOutcomes.message || noOutcomes)}</Notice></div>}
+              <Results r={res} outcomes={from && known ? known.outcomes : undefined} />
+            </>}
           </Panel>
 
           <Panel title="Promotion and requests">
@@ -124,12 +152,12 @@ export default function ChallengersPage() {
 
 /** One changed rule: formula lines or table cells, each editable, with the champion's value beside it. */
 function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; onSave: (d: any) => void; onRemove: () => void }) {
-  const [d, setD] = useState<any>(c.challenger); const dirty = JSON.stringify(d) !== JSON.stringify(c.challenger);
-  const champ = c.champion || {};
+  const [d, setD] = useState<any>(c.challenger); const champ = c.champion || {};
+  const next = numbersKept(d, c.challenger, c.champion); const dirty = JSON.stringify(next) !== JSON.stringify(c.challenger);
   return (
     <div className="border-t border-[#e0e0e0] py-3">
       <div className="flex items-center justify-between mb-2"><div className="text-[16px]">{c.name}</div>
-        {canEdit && <div className="flex gap-2">{dirty && <Btn kind="tertiary" onClick={() => onSave(d)}>Save challenger</Btn>}<Btn kind="ghost" onClick={onRemove}>Take out</Btn></div>}</div>
+        {canEdit && <div className="flex gap-2">{dirty && <Btn kind="tertiary" onClick={() => onSave(next)}>Save challenger</Btn>}<Btn kind="ghost" onClick={onRemove}>Take out</Btn></div>}</div>
       {Array.isArray(d?.lines) ? (
         <Table head={['Result', 'Champion', 'Challenger']}>
           {d.lines.map((l: any, i: number) => { const was = champ.lines?.[i]?.expr; return (
@@ -168,15 +196,21 @@ function Backtest({ b }: { b: any }) {
   );
 }
 
-function Results({ r }: { r: any }) {
-  const by = (arm: string) => r.arms.find((a: any) => a.arm === arm) || {};
+/** How far the challenger is from the champion, with the range that holds it in 95 of 100 cases. */
+const Apart = ({ gap }: { gap: Gap | null }) => (gap ? <>{points(gap.by)} pts<div className="text-[12px] leading-4 text-[#6f6f6f]">95% range {points(gap.low)} to {points(gap.high)}</div></> : null);
+function Results({ r, outcomes }: { r: any; outcomes?: any[] }) {
+  const by = (arm: string) => ({ ...(r.arms.find((a: any) => a.arm === arm) || {}), ...((outcomes || []).find((a: any) => a.arm === arm) || {}) });
+  const c = by('champion'), x = by('challenger');
+  const rows: [string, (a: any) => string, (Gap | null)?][] = [['Decisions', a => (a.decisions ?? 0).toLocaleString()], ['Share of calls', a => pc(a.share)],
+    ['Approval rate', a => pc(a.approvalRate), gapOf({ hits: c.approved, n: c.decisions }, { hits: x.approved, n: x.decisions })], ['Average credit line (approved)', a => money(a.avgLine)],
+    ...(outcomes ? [['Approved with a known outcome', (a: any) => (a.known ?? 0).toLocaleString()], ['Bad rate', (a: any) => pc(a.badRate), gapOf({ hits: c.bads, n: c.known }, { hits: x.bads, n: x.known })]] as [string, (a: any) => string, (Gap | null)?][] : []),
+    ['Errors', a => String(a.errors ?? 0)]];
   const hours = Array.from(new Set(r.series.map((s: any) => s.at))) as string[];
   return (
     <div className="mt-4">
       <div className="text-[14px] text-[#525252] mb-2">{r.total.toLocaleString()} live decisions so far</div>
-      <Table head={['', { label: 'Champion', right: true }, { label: 'Challenger', right: true }]}>
-        {([['Decisions', (a: any) => (a.decisions ?? 0).toLocaleString()], ['Share of calls', (a: any) => pc(a.share)], ['Approval rate', (a: any) => pc(a.approvalRate)], ['Average credit line (approved)', (a: any) => money(a.avgLine)], ['Errors', (a: any) => String(a.errors ?? 0)]] as [string, (a: any) => string][])
-          .map(([k, f]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{f(by('champion'))}</Td><Td className="text-right">{f(by('challenger'))}</Td></tr>)}
+      <Table search={false} head={['', { label: 'Champion', right: true }, { label: 'Challenger', right: true }, { label: 'Difference', right: true }]}>
+        {rows.map(([k, f, gap]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{f(c)}</Td><Td className="text-right">{f(x)}</Td><Td className="text-right py-1.5"><Apart gap={gap ?? null} /></Td></tr>)}
       </Table>
       {hours.length > 0 && <div className="mt-3"><Table head={['Hour', ...['Champion decisions', 'Champion approval', 'Challenger decisions', 'Challenger approval', 'Challenger average line'].map(label => ({ label, right: true }))]}>
         {hours.slice(-24).map(h => { const c = r.series.find((s: any) => s.at === h && s.arm === 'champion') || {}; const x = r.series.find((s: any) => s.at === h && s.arm === 'challenger') || {};

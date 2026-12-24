@@ -59,7 +59,7 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
       <Table head={['Answers with', 'Address', 'Status']}>
         {s.operations.map((o: any) => (
           <tr key={o.id}>
-            <Td className="py-1.5 !whitespace-normal min-w-[180px]"><div className="font-semibold break-words">{o.target?.name || 'Nothing yet'}</div>{o.target?.type && <div className="text-[12px] text-[#525252]">{targetWord(o.target.type)}</div>}</Td>
+            <Td className="py-1.5 !whitespace-normal min-w-[180px]"><div className="font-semibold break-words"><Link href={`/p/${projectId}/apis/${specId}/ops/${o.id}`} className="text-[#0f62fe] hover:underline">{o.target?.name || 'Nothing yet'}</Link></div>{o.target?.type && <div className="text-[12px] text-[#525252]">{targetWord(o.target.type)}</div>}</Td>
             <Td mono className="py-1.5 !whitespace-normal break-all">{o.method} {o.publicPath ? `/${s.tenant}/v${s.version}${o.publicPath}` : o.draft?.meta?.publicPath ? `/${s.tenant}/v${s.version}${o.draft.meta.publicPath}` : <span className="text-[#525252]">no public address</span>}{o.publicPath && o.draft?.meta?.publicPath && o.draft.meta.publicPath !== o.publicPath && <div className="text-[12px] text-[#8a3800]">will become {o.draft.meta.publicPath}</div>}</Td>
             <Td>{o.deprecated ? <Status tone="attn">Being retired</Status> : s.status === 'published' && o.publicPath ? <Status tone="pass">Live</Status> : <Status tone="draft">Draft</Status>}{o.draft && o.publicPath && <div className="text-[12px] text-[#8a3800]">Changes not live yet</div>}</Td>
           </tr>

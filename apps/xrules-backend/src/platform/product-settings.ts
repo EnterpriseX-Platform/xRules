@@ -120,6 +120,19 @@ export async function restore(ids: string[], user: AuthUser) {
   return { count: rows.length };
 }
 
+/** The settings a template brings, with a value for its product. A setting that is there already keeps its values and its live mark; only an empty column is filled. */
+export async function startSettings(projectId: string, product: string, settings: { name: string; value: any; tunable?: boolean }[], user: AuthUser) {
+  const p = await assertEdit(projectId, user, 'products', { product });
+  const rows = await prisma.productSetting.findMany({ where: { projectId: p.id, deletedAt: null } }); let position = rows.length;
+  for (const s of settings) {
+    const hit = rows.find(r => r.name.toLowerCase() === s.name.toLowerCase());
+    if (hit && clean(valueFor(hit.values, product)) !== null) continue;
+    const values = { ...((hit?.values as any) || {}), [product]: s.value };
+    if (hit) { await prisma.productSetting.update({ where: { id: hit.id }, data: { values } }); await log(p.id, user, 'setting.update', hit.id, { name: hit.name, changes: changedValues(hit.values, values) }); }
+    else { const row = await prisma.productSetting.create({ data: { projectId: p.id, name: s.name, values, tunable: !!s.tunable, position: position++ } }); await log(p.id, user, 'setting.create', row.id, { name: s.name, values }); }
+  }
+}
+
 /** Copy one product's column to a new product (New product from …). Asks no right: newProduct did, for the new product, and only its empty column is filled. */
 export async function copyColumn(projectId: string, from: string, to: string) {
   const rows = await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } });
@@ -159,7 +172,19 @@ export function fillSettings(definition: any, rows: { name: string; values: any 
     if (v === undefined || v === null || v === '') throw new ValidationError(`${r.name} has no value for ${product ? `product ${product}` : 'this run: say which product'}`);
     s = s.replace(re, String(v).replace(/"/g, '\\"'));
   }
-  return JSON.parse(s);
+  return keepNumbers(definition, JSON.parse(s), rows);
+}
+/** In a table that asks for it (settingNumbers), a result cell that is only a setting, in a column of numbers, gives the number and not its text: 15.5,
+ *  as the number written in the cell would. Any other table answers the text, as its callers have always got it. */
+function keepNumbers(was: any, filled: any, rows: { name: string }[]) {
+  if (was?.settingNumbers !== true) return filled;
+  const outs: any[] = Array.isArray(was.outputs) ? was.outputs : []; if (!Array.isArray(was.rules) || !outs.some(o => o?.type === 'number')) return filled;
+  const settings = new Set(rows.map(r => `${r.name}${OF_THIS}`.toLowerCase()));
+  was.rules.forEach((r: any, i: number) => { if (Array.isArray(r?.outputs)) r.outputs.forEach((c: any, k: number) => {
+    if (outs[k]?.type !== 'number' || typeof c !== 'string' || !settings.has(c.trim().toLowerCase())) return;
+    const n = clean(filled.rules[i].outputs[k]); if (Number.isFinite(n)) filled.rules[i].outputs[k] = n;
+  }); });
+  return filled;
 }
 
 /** The rule as it runs for a product: settings filled in. Product from the input, else the rule's topic. */

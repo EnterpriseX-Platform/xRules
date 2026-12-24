@@ -10,6 +10,9 @@
 // finishes and the mapping report can say what was skipped.
 export function createStrategyRuntime() {
   type Tok = { k: string; v: any; line: number };
+  // what run() knows by name: the importer checks a file against these lists before anything runs (strategy-check.ts)
+  const FUNCTIONS = ['SUBPOP', 'SUBSTRING', 'STRING', 'TOSTRING', 'TONUMERIC', 'TRIM', 'FIND', 'MIN', 'MAX', 'REM', 'ROUNDD', 'ROUNDU', 'ROUNDN', 'TODATE', 'SYSTEMDATE', 'DAYS', 'LENGTH', 'ABS'];
+  const STEPS = ['strategytable', 'valuesetting', 'deriveddata', 'policyruleset', 'decisionsetting', 'merge', 'scorecard', 'actionsetter', 'performflow', 'complex', 'perform', 'treesplitoutcome', 'subpop', 'classsetmapping', 'treesplit'];
   const KW = new Set(['IF', 'THEN', 'ELSE', 'ENDIF', 'REPEAT', 'UNTIL', 'RETURN', 'AND', 'OR', 'NOT', 'INLIST', 'INCLUDES', 'EXCLUDES', 'ISNULL', 'WHILE', 'ENDWHILE']);
   function lex(src: string): Tok[] {
     const out: Tok[] = []; let i = 0; let line = 1; const n = src.length;
@@ -228,28 +231,19 @@ export function createStrategyRuntime() {
       try { exec(ast(f.script)); return null; } catch (e) { if (e instanceof Ret) return e.v; throw e; } finally { frames.pop(); }
     }
     function cond(src: string): boolean {
-      const a = ast(src);
-      if (a.length === 1 && a[0].s === 'expr') return truthy(ev(a[0].e));
-      if (a.length === 1 && a[0].s === 'set') return eq(ev(a[0].target), ev(a[0].e)); // "'x' = "Y"" read as a test
-      // several statements: a condition spread over lines joined by AND / OR → parse as one expression
+      // always read as one expression: as a statement, "'x' = "A" AND 'y' > 5" would be a value given to 'x'
       try { return truthy(ev(parseExprOnly(src))); } catch { return false; }
     }
     const exprCache = new Map<string, any>();
     function parseExprOnly(src: string) {
       let x = exprCache.get(src); if (x) return x;
-      const stmts = parse(`IF ${src} THEN ENDIF`); x = stmts[0]?.cond ?? { e: 'lit', v: false }; exprCache.set(src, x); return x;
+      const stmts = parse(`IF ${src}\nTHEN ENDIF`); x = stmts[0]?.cond ?? { e: 'lit', v: false }; exprCache.set(src, x); return x;
     }
     const subpopMemo = new Map<string, boolean>();
     function subpop(name: string): boolean {
       const src = model.subpops?.[name];
       if (src == null) { miss(`subpop ${name}`); return false; }
       if (!String(src).trim()) return false;
-      return parseAsCondition(src);
-    }
-    function parseAsCondition(src: string) {
-      const a = ast(src);
-      if (a.length === 1 && a[0].s === 'set') return eq(ev(a[0].target), ev(a[0].e));
-      if (a.length === 1 && a[0].s === 'expr') return truthy(ev(a[0].e));
       return truthy(ev(parseExprOnly(src)));
     }
     void subpopMemo;
@@ -401,6 +395,13 @@ export function createStrategyRuntime() {
     const out: Record<string, any> = {};
     for (const m of fm?.outputs || []) {
       let v = state[m.from];
+      // reasons stay a list, so the codes are raised as reasons of the product; reasons kept under several paths add up
+      if (m.to === 'reasons') {
+        const l: any[] = Array.isArray(v) ? v : Array.isArray(v?.codes) ? v.codes : v == null ? [] : String(v).split(m.join || ':');
+        out.reasons = out.reasons || [];
+        for (const x of l) { const c = String(x ?? '').trim(); const code = c && m.values && Object.prototype.hasOwnProperty.call(m.values, c) ? String(m.values[c] ?? '') : c; if (code && !out.reasons.includes(code)) out.reasons.push(code); }
+        continue;
+      }
       if (Array.isArray(v)) v = v.filter((x: any) => x != null && x !== '').join(m.join ?? ':');
       const key = v == null ? '' : String(v);
       if (m.values && Object.prototype.hasOwnProperty.call(m.values, key)) v = m.values[key];
@@ -408,5 +409,14 @@ export function createStrategyRuntime() {
     }
     return out;
   }
-  return { run, parse, mapIn, mapOut };
+  // without a map of the outputs: the values this call set, by their own names
+  function setValues(state: any, start: any, callPath?: string | null) {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(state)) {
+      const v = state[k]; if (k === callPath || v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v))) continue;
+      if (!Object.prototype.hasOwnProperty.call(start, k) || JSON.stringify(v) !== JSON.stringify(start[k])) out[k] = v;
+    }
+    return out;
+  }
+  return { run, parse, mapIn, mapOut, setValues, functions: FUNCTIONS, steps: STEPS };
 }

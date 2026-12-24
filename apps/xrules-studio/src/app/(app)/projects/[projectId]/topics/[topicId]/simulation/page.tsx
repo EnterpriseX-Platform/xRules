@@ -20,6 +20,8 @@ import { useAuth } from '@/lib/store';
 import { itemIn, mayAttach } from '@/components/simulation/may-attach';
 import { progressText, n0, pc, STATUS, RunsTable } from '@/components/simulation/SimRun';
 import { guessField, measureFields } from '@/components/simulation/measure-fields';
+import { lossGiven } from '@/components/simulation/figures';
+import { Impact } from '@/components/simulation/Impact';
 import { useTopicMakes } from '@/lib/topicMakes';
 import { useTerms } from '@/lib/terms';
 import { useDevMode } from '@/lib/devmode';
@@ -54,10 +56,10 @@ export default function SimulationPage() {
   const [ds, setDs] = useState(''); const [fileId, setFileId] = useState(''); const [conn, setConn] = useState(''); const [sql, setSql] = useState(''); const [days, setDays] = useState('7');
   const [limit, setLimit] = useState('');
   // 3 measures
-  const [approve, setApprove] = useState(''); const [line, setLine] = useState(''); const [risk, setRisk] = useState('');
+  const [approve, setApprove] = useState(''); const [line, setLine] = useState(''); const [risk, setRisk] = useState(''); const [rate, setRate] = useState(''); const [lgd, setLgd] = useState('75');
   const makes = useTopicMakes(topicId); const measured = useMemo(() => measureFields(makes.made), [topic]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the limit and the risk are chosen by their names; what the person chooses stays
-  useEffect(() => { if (makes.ready) { setLine(guessField(measured, 'limit')); setRisk(guessField(measured, 'risk')); } }, [makes.ready, topicId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the limit, the interest rate and the risk are chosen by their names; what the person chooses stays
+  useEffect(() => { if (makes.ready) { setLine(guessField(measured, 'limit')); setRisk(guessField(measured, 'risk')); setRate(guessField(measured, 'rate')); } }, [makes.ready, topicId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dev] = useDevMode(); const { label } = useTerms(projectId); const fieldPick = [{ value: '', label: 'None' }, ...measured.map(x => (x.label === x.value ? { ...x, label: label(x.value) } : x))];
   const [segs, setSegs] = useState<string[]>([]); const [kpis, setKpis] = useState<string[]>(KPIS.map(k => k.id)); const [custom, setCustom] = useState<{ name: string; expr: string }[]>([]);
   useEffect(() => { if (!o) return; setVers(v => (v.length ? v : [(o.versions.find((x: any) => x.ref === 'live') || o.versions[0])?.ref].filter(Boolean)));
@@ -67,7 +69,7 @@ export default function SimulationPage() {
   const dataReady = srcKind === 'dataset' ? !!ds : srcKind === 'file' ? !!fileId : srcKind === 'sql' ? !!conn && !!sql.trim() : true;
   const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, JSON.stringify(source)], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: step >= 2 && dataReady });
   // a run that did not start leaves the person at the measures, with the reason and the button to try again
-  const start = useMutation({ meta: { silent: true }, onError: () => setStep(2), mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null,
+  const start = useMutation({ meta: { silent: true }, onError: () => setStep(2), mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null, rateField: rate.trim() || null, lgd: lossGiven(lgd),
     segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined }),
     onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); try { sessionStorage.setItem(`sim-kpis-${r.id}`, JSON.stringify({ kpis, custom })); } catch { /* private window */ } router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
   const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${runId}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', runId] }) });
@@ -81,7 +83,7 @@ export default function SimulationPage() {
   const comparing = vers.length > 1;
   // what still stops the step, said beside its button
   const wants = !o ? '' : step === 0 ? (!vers.length || vers.some(v => !v) ? 'Choose a version' : '') : step === 1 ? (dataReady ? '' : srcKind === 'dataset' ? 'Choose a data set' : srcKind === 'file' ? 'Choose or upload a file' : !conn ? 'Choose a connection' : 'Write the query')
-    : step === 2 && srcKind === 'sql' && !perms.write ? 'Your role does not run queries: choose other data' : '';
+    : step === 2 && srcKind === 'sql' && !perms.write ? 'Your role does not run queries: choose other data' : step === 2 && lossGiven(lgd) === undefined ? 'Loss given default is from 0 to 100' : '';
   const mayStop = mayEdit || (!!run && run.createdBy === (me?.email || me?.id));   // your own run, or one of a product you may edit
 
   if (notYours(error)) return <NoView says={notYours(error)!} />;
@@ -93,7 +95,7 @@ export default function SimulationPage() {
           {step === 3 && mayStop && ['QUEUED', 'RUNNING'].includes(run?.status) && <><Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn><Btn kind="tertiary" onClick={() => act.mutate('pause')}>Pause</Btn></>}</>}
         primary={step === 0 ? <Btn onClick={() => setStep(1)} disabled={!vers.length || vers.some(v => !v)}>Next</Btn>
           : step === 1 ? <Btn onClick={() => setStep(2)} disabled={!dataReady}>Next</Btn>
-          : step === 2 ? <Btn onClick={() => { setStep(3); start.mutate(); }} disabled={start.isPending || (srcKind === 'sql' && !perms.write)}>Run simulation</Btn>
+          : step === 2 ? <Btn onClick={() => { setStep(3); start.mutate(); }} disabled={start.isPending || (srcKind === 'sql' && !perms.write) || lossGiven(lgd) === undefined}>Run simulation</Btn>
           : step === 3 && run?.status === 'COMPLETED' ? <Btn onClick={() => setStep(4)}>See results</Btn>
           : step === 3 && mayStop && ['PAUSED', 'CANCELLED', 'FAILED'].includes(run?.status) ? <Btn onClick={() => act.mutate('resume')}>Resume</Btn>
           : step === 4 ? <Btn onClick={newRun}>New simulation</Btn> : undefined} />
@@ -123,7 +125,9 @@ export default function SimulationPage() {
         {start.error && <div role="alert"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
         <Input id="sim-ok" label="Outcomes that count as approved" value={approve} onChange={setApprove} />
         <div><label htmlFor="sim-line" className={lbl}>Limit given</label><Dropdown id="sim-line" value={line} onChange={setLine} options={fieldPick} /></div>
+        <div><label htmlFor="sim-rate" className={lbl}>Interest rate (% a year)</label><Dropdown id="sim-rate" value={rate} onChange={setRate} options={fieldPick} /></div>
         <div><label htmlFor="sim-risk" className={lbl}>Chance of going bad (0 to 1)</label><Dropdown id="sim-risk" value={risk} onChange={setRisk} options={riskPick} /></div>
+        <Input id="sim-lgd" label="Loss given default (%)" value={lgd} onChange={setLgd} />
         <MoreOptions open={segs.length > 0 || custom.length > 0 || kpis.length < KPIS.length}>
           <div><div className={lbl}>Break down by</div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
@@ -202,6 +206,7 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
       <Panel title="Results" actions={<div className="w-[320px]"><Dropdown id="sim-dash" value={choice} onChange={choose} options={options} /></div>}>
         <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
       </Panel>
+      <Impact run={run} />
       {base && <div><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
       {k > 1 && <SwapSample run={run} />}
       {topic && <Outputs projectId={projectId} topic={topic} mayEdit={mayEdit} run={run} />}
@@ -245,7 +250,7 @@ function Outputs({ projectId, topic, mayEdit, run }: { projectId: string; topic:
   const attach = useMutation({ mutationFn: async () => {
     // the dashboard as shown: each widget's title and its numbers
     const s = run.summary || {};
-    const snapshot = { versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, lossRate: v.lossRate })), swaps: s.swaps || [], at: new Date().toISOString() };
+    const snapshot = { versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, totalLine: v.totalLine, revenue: v.revenue, expectedLoss: v.expectedLoss, profit: v.profit, lossRate: v.lossRate })), swaps: s.swaps || [], at: new Date().toISOString() };
     return api.post(`/platform/sim-runs/${run.id}/attach`, { reviewId: rv, snapshot });
   }, onSuccess: () => { setMsg('Attached to the approval'); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
   const sched = useMutation({ mutationFn: (every: string) => api.post<any>(`/platform/sim-runs/${run.id}/schedule`, { every }), onSuccess: (r: any) => { setMsg(r.every ? `Runs again every ${r.every} · next ${new Date(r.next).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}` : 'No schedule'); qc.invalidateQueries({ queryKey: ['sim-run', run.id] }); } });

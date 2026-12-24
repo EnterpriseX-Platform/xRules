@@ -70,6 +70,7 @@ export default function TopicPage() {
   // what was sent for approval stays as it was sent (the server refuses the rest); its cases and its baseline may still change
   const waits = !!t.approval?.review; const mayEdit = may && !waits;
   const hasRules = ds.length > 0;
+  const imported = !!(t.settings?.migration || t.settings?.migrationCompare);
   // without a tab in the address: the one the person's team works on; a rule or a search in the address belongs to Rules
   const step = stepOf(sp?.get('step'), view, hasRules, ['find', 'failing', 'show', 'map'].some(k => sp?.get(k)) ? 'rules' : startStep((area, act) => canDo(area, act, { product: t.product, topicId })));
   const pick = (s: ProductStep) => router.replace(`${base}?step=${s}`, { scroll: false });
@@ -115,6 +116,7 @@ export default function TopicPage() {
           { label: 'Simulation', href: `${base}/simulation` },
           { label: 'Champion and challenger', href: `${base}/challengers` },
           { label: 'Beside the old system', href: `${base}/beside` },
+          { label: 'Import report', href: `/projects/import?project=${projectId}&product=${topicId}`, hidden: !imported },
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
           { label: 'Save as baseline', hidden: !may || !hasRules, onClick: () => { keepBaseline.reset(); setBaselining(true); } },
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },

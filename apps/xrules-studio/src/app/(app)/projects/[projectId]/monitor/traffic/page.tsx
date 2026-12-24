@@ -11,6 +11,7 @@ import { DIRECT, directHref } from '@/lib/monitor';
 import { Notice, PageHead, Table, Td, Panel, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { callsLine, callTotals, money } from '@/components/pipeline/OutsideCalls';
 
 function buckets(series: any[], hours: number) {
   const step = (hours > 168 ? 24 : 1) * 3_600_000;
@@ -90,6 +91,19 @@ export default function TrafficPage() {
             ))}
           </Table>
         </>}
+        {t.outside?.length > 0 && <Panel title={<h2>Outside calls</h2>} className="mt-6">
+          {callTotals(t.outside).map(c => <div key={c.currency || '-'} className="mb-3 text-[14px] tabular-nums">{callsLine(c)}</div>)}
+          <Table search={false} head={['API', right('Made'), right('Avoided'), right('Reused'), right('Cost'), right('Saved')]}>
+            {t.outside.map((o: any) => (
+              <tr key={`${o.kind}${o.id}${o.currency}`}>
+                <Td className={cell}>{o.kind === 'operation' ? <>{o.spec}<div className={`${small} font-mono break-all`}>{o.method} /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</div></>
+                  : <>{o.name ? <Link href={directHref(o)} className="text-[#0f62fe] hover:underline">{o.name}</Link> : 'Deleted'}<div className={small}>{DIRECT[o.kind]?.word || o.kind}</div></>}</Td>
+                <Td className="text-right">{o.made.toLocaleString(appLocale())}</Td><Td className="text-right">{o.avoided.toLocaleString(appLocale())}</Td><Td className="text-right">{o.reused.toLocaleString(appLocale())}</Td>
+                <Td className="text-right">{money(o.cost, o.currency)}</Td><Td className="text-right">{money(o.saved, o.currency)}</Td>
+              </tr>
+            ))}
+          </Table>
+        </Panel>}
         {t.keys.length > 0 && <>
           <h2 className="text-[16px] mt-6 mb-2">Who calls</h2>
           <Table head={['System', { ...right('Calls'), width: '110px' }, { ...right('Errors'), width: '130px' }]}>

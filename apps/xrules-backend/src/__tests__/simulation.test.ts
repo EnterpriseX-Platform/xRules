@@ -26,6 +26,50 @@ test('A vs B totals match a recount by hand', async () => {
   assert.equal(s.reasons.find(r => r.code === 'R01')!.raised[1], rows.length - bOk.length);
 });
 
+// the same rows and totals as in sim/agg.rs of the engine
+const priced = [
+  { __recorded: { outcome: 'Approve', line: 100000, rate: 16, pd: 0.02 } },
+  { __recorded: { outcome: 'Approve', line: 50000, pd: 0.1 } },
+  { __recorded: { outcome: 'Decline', line: 70000, rate: 20, pd: 0.5 } },
+  { __recorded: { outcome: 'Approve', rate: 20, pd: 0.5 } },
+  { rate: '0.25', __recorded: { outcome: 'Approve', line: 20000, pd: 5 } },
+];
+const recorded = { decide: async (i: any) => ({ output: i.__recorded }) };
+const money: SimSpec = { topicId: 't', overridesA: {}, overridesB: {}, approve: ['Approve'], lineField: 'line', rateField: 'rate', riskField: 'pd', segments: [{ field: 'rate' }], mask: [], samplesPerSlice: 5 };
+const near = (a: number | null, b: number) => assert.ok(a !== null && Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
+
+test('revenue, expected loss and profit of the approved rows match a recount by hand', async () => {
+  const { agg } = await aggregateSlice(money, recorded, recorded, priced, 0); const g = mergeAgg(mergeAgg(emptyAgg(), agg), agg); const v = g.v[0];
+  assert.deepEqual([v.approved, v.lineN, v.revN, v.elN], [8, 6, 4, 6]); near(v.line, 340000); near(v.rev, 42000); near(v.el, 16000);
+  const s = summarise(g, true, true, 0.75).versions[0];
+  near(s.revenue, 42000); near(s.expectedLoss, 12000); near(s.profit, 30000); near(s.lossRate, 12000 / 340000);
+  assert.deepEqual([s.noRate, s.noRisk], [4, 2], 'approved rows that are in neither figure are counted');
+  near(summarise(g, true, true, 0.75).segments[0].rows.reduce((x, r) => x + (r.losses[0] || 0), 0), 12000);
+});
+
+test('without an interest rate and a loss given default the figures are those of before', async () => {
+  const { agg } = await aggregateSlice({ ...money, rateField: undefined }, recorded, recorded, priced, 0); const s = summarise(agg, true).versions[0];
+  near(s.expectedLoss, 8000); assert.deepEqual([s.revenue, s.profit, s.noRate], [null, null, 0]);
+  const none = summarise(agg, false).versions[0]; assert.deepEqual([none.expectedLoss, none.lossRate, none.noRisk], [null, null, 0]);
+});
+
+test('a part kept before revenue was counted adds up with the others', async () => {
+  const { agg } = await aggregateSlice(money, recorded, recorded, priced, 0); const old = JSON.parse(JSON.stringify(agg)); for (const v of old.v) { delete v.rev; delete v.revN; }
+  const g = mergeAgg(mergeAgg(emptyAgg(), old), agg); near(g.v[1].rev, 21000); assert.equal(g.v[1].revN, 2); near(g.v[1].el, 16000);
+  const s = summarise(mergeAgg(emptyAgg(), old), true, true).versions[0]; assert.deepEqual([s.revenue, s.profit, s.noRate], [null, null, 4], 'not known, and no zero');
+});
+
+test('a version that approves nobody earns and loses nothing', async () => {
+  const { agg } = await aggregateSlice(money, recorded, { decide: async () => ({ output: { outcome: 'Decline' } }) }, priced, 0); const s = summarise(agg, true, true, 0.75).versions[1];
+  assert.deepEqual([s.approved, s.revenue, s.expectedLoss, s.profit], [0, 0, 0, 0]);
+});
+
+test('loss given default is a share or a percentage, and nothing else', async () => {
+  const { lossShare } = await import('../platform/simulation.js');
+  assert.deepEqual([undefined, null, '', 0, 0.75, 75, '75', 1, 100].map(lossShare), [1, 1, 1, 0, 0.75, 0.75, 0.75, 1, 1]);
+  for (const v of [-1, 101, 'most', NaN, {}, true]) assert.throws(() => lossShare(v), /from 0 to 100/);
+});
+
 test('samples are capped per slice and personal fields are masked', async () => {
   const { samples } = await aggregateSlice(spec, version(600), version(650), rows, 0);
   assert.equal(samples.length, 5);

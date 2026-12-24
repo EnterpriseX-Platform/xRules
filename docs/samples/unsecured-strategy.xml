@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A made-up strategy for an unsecured personal loan, for trying the import. Every name, cut-off and rate is invented. -->
+<client_system name="Sample personal loan">
+  <data_universe>
+    <data_source name="App">
+      <characteristic name="App.Call"><data_type>1</data_type></characteristic>
+      <characteristic name="App.Age"><data_type>1</data_type></characteristic>
+      <characteristic name="App.MonthlyIncome"><data_type>1</data_type></characteristic>
+      <characteristic name="App.MonthlyDebt"><data_type>1</data_type></characteristic>
+      <characteristic name="App.Blacklisted"><data_type>2</data_type></characteristic>
+      <characteristic name="App.WorstDPD12M"><data_type>1</data_type></characteristic>
+      <characteristic name="App.CustomerType"><data_type>2</data_type></characteristic>
+      <characteristic name="App.BureauRecord"><data_type>2</data_type></characteristic>
+      <characteristic name="App.OfferFlag"><data_type>2</data_type></characteristic>
+      <characteristic name="App.Score"><data_type>1</data_type></characteristic>
+    </data_source>
+    <data_source name="Calc">
+      <characteristic name="Calc.Segment"><data_type>2</data_type></characteristic>
+      <characteristic name="Calc.Journey"><data_type>2</data_type></characteristic>
+      <characteristic name="Calc.DSR"><data_type>1</data_type></characteristic>
+      <characteristic name="Calc.Multiple"><data_type>1</data_type></characteristic>
+      <characteristic name="Calc.MaxLine"><data_type>1</data_type></characteristic>
+      <characteristic name="Calc.Grade"><data_type>2</data_type></characteristic>
+      <characteristic name="Calc.LineFactor"><data_type>1</data_type></characteristic>
+    </data_source>
+    <data_source name="Out">
+      <characteristic name="Out.RejectCodes"><data_type>2</data_type><array_size>10</array_size></characteristic>
+      <characteristic name="Out.ScoreCodes"><data_type>2</data_type><array_size>10</array_size></characteristic>
+      <characteristic name="Out.ReviewCodes"><data_type>2</data_type><array_size>10</array_size></characteristic>
+      <characteristic name="Out.Rate"><data_type>1</data_type></characteristic>
+      <characteristic name="Out.Line"><data_type>1</data_type></characteristic>
+    </data_source>
+  </data_universe>
+  <client_system_SDS><business_area name="Lending"><component name="Personal loan"><component_lib>
+
+    <!-- the calling system asks three times: reject the clear cases, score, then price -->
+    <business_objective name="Originate"><business_objective_flow name="Originate"><flow>
+      <process_flow name="Entry" type="goto">
+        <process_object name="Call" type="classsetsplit">
+          <xconnector>
+            <process_object name="Call 1" type="outcome"><process_object name="Run fast reject" type="performflow"><functional_process type="perform" func_obj="Fast reject"/></process_object></process_object>
+            <outcome name="Fast reject"/>
+          </xconnector>
+          <xconnector>
+            <process_object name="Call 2" type="outcome"><process_object name="Run segment and score" type="performflow"><functional_process type="perform" func_obj="Segment and score"/></process_object></process_object>
+            <outcome name="Segment and score"/>
+          </xconnector>
+          <xconnector>
+            <process_object name="Call 3" type="outcome"><process_object name="Run price and line" type="performflow"><functional_process type="perform" func_obj="Price and line"/></process_object></process_object>
+            <outcome name="Price and line"/>
+          </xconnector>
+          <functional_process type="classsetmapping" func_obj="App.Call.Calls"/>
+        </process_object>
+      </process_flow>
+    </flow></business_objective_flow></business_objective>
+
+    <class_set name="Calls" linked_characteristic_name="App.Call" data_type="1"><base_class_set>
+      <interval name="1"><range>1</range><outcome name="Fast reject"/><is_Others>false</is_Others></interval>
+      <interval name="2"><range>2</range><outcome name="Segment and score"/><is_Others>false</is_Others></interval>
+      <interval name="3"><range>3</range><outcome name="Price and line"/><is_Others>false</is_Others></interval>
+    </base_class_set></class_set>
+    <class_set name="Score bands" linked_characteristic_name="App.Score" data_type="1"><base_class_set>
+      <interval name="A"><range>720-high</range><outcome name="A"/><is_Others>false</is_Others></interval>
+      <interval name="B"><range>660-719.99</range><outcome name="B"/><is_Others>false</is_Others></interval>
+      <interval name="C"><range>600-659.99</range><outcome name="C"/><is_Others>false</is_Others></interval>
+      <interval name="D"><is_Others>true</is_Others><outcome name="D"/></interval>
+    </base_class_set></class_set>
+    <class_set name="New to credit bands" linked_characteristic_name="App.Score" data_type="1"><base_class_set>
+      <interval name="C"><range>550-high</range><outcome name="C"/><is_Others>false</is_Others></interval>
+      <interval name="D"><is_Others>true</is_Others><outcome name="D"/></interval>
+    </base_class_set></class_set>
+    <class_set name="Grades" linked_characteristic_name="Calc.Grade" data_type="2"><base_class_set>
+      <interval name="A"><range>"A"</range><outcome name="A"/><is_Others>false</is_Others></interval>
+      <interval name="B"><range>"B"</range><outcome name="B"/><is_Others>false</is_Others></interval>
+      <interval name="C"><range>"C"</range><outcome name="C"/><is_Others>false</is_Others></interval>
+      <interval name="Others"><is_Others>true</is_Others><outcome name="Others"/></interval>
+    </base_class_set></class_set>
+
+    <sub_pop name="New to credit"><script>'Calc.Segment' = "NTC"</script></sub_pop>
+
+    <user_script_func name="Income multiple"><func_param type="1"/><script>IF 'income' &lt; 30000 THEN RETURN 1.5
+ELSE IF 'income' &lt; 50000 THEN RETURN 3
+  ELSE RETURN 5
+  ENDIF
+ENDIF</script></user_script_func>
+
+    <derived_data name="Segment"><script>IF 'App.CustomerType' = "E" AND 'App.OfferFlag' = "Y" THEN
+  'Calc.Segment' = "ETBP"
+  'Calc.Journey' = "Express"
+ELSE IF 'App.CustomerType' = "E" THEN
+    'Calc.Segment' = "ETB"
+    'Calc.Journey' = "Standard"
+  ELSE IF 'App.BureauRecord' = "N" THEN
+      'Calc.Segment' = "NTC"
+      'Calc.Journey' = "Full documents"
+    ELSE
+      'Calc.Segment' = "NTB"
+      'Calc.Journey' = "Standard"
+    ENDIF
+  ENDIF
+ENDIF</script></derived_data>
+    <derived_data name="Debt ratio and income limit"><script>'Calc.DSR' = ROUNDN('App.MonthlyDebt' / 'App.MonthlyIncome' * 100, 0.1)
+'Calc.Multiple' = 'Income multiple'('App.MonthlyIncome')
+'Calc.MaxLine' = 'App.MonthlyIncome' * 'Calc.Multiple'</script></derived_data>
+    <derived_data name="Line"><script>'Out.Line' = MIN(ROUNDN('Calc.MaxLine' * 'Calc.LineFactor', 1000), 1500000)</script></derived_data>
+
+    <strategy_table name="Pricing">
+      <table>
+        <row num="0" name="Grade A"><col name="Factor">1</col><col name="Rate">16</col></row>
+        <row num="1" name="Grade B"><col name="Factor">0.8</col><col name="Rate">20</col></row>
+        <row num="2" name="Grade C"><col name="Factor">0.5</col><col name="Rate">25</col></row>
+        <row num="3" name="Grade C new to credit"><col name="Factor">0.3</col><col name="Rate">25</col></row>
+        <row num="4" name="No offer"><col name="Factor">0</col><col name="Rate">0</col></row>
+      </table>
+      <execution_script><script>'Calc.LineFactor' = '$.Factor.value'
+'Out.Rate' = '$.Rate.value'</script></execution_script>
+    </strategy_table>
+
+    <policy_rule name="Applicant is under 20"><policy_rule_script>'App.Age' &lt; 20</policy_rule_script><policy_rule_reason_code_name>UL01</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="Applicant is over 60"><policy_rule_script>'App.Age' &gt; 60</policy_rule_script><policy_rule_reason_code_name>UL02</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="Monthly income below 15,000"><policy_rule_script>'App.MonthlyIncome' &lt; 15000</policy_rule_script><policy_rule_reason_code_name>UL03</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="On the internal blacklist"><policy_rule_script>'App.Blacklisted' = "Y"</policy_rule_script><policy_rule_reason_code_name>UL04</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="90 or more days past due in the last 12 months"><policy_rule_script>'App.WorstDPD12M' &gt;= 90</policy_rule_script><policy_rule_reason_code_name>UL05</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="New to credit, alternative score below 550"><policy_rule_script>'Calc.Segment' = "NTC" AND 'App.Score' &lt; 550</policy_rule_script><policy_rule_reason_code_name>UL06</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="Credit score below the cut-off for the segment"><policy_rule_script>'Calc.Segment' &lt;&gt; "NTC" AND 'App.Score' &lt; 600</policy_rule_script><policy_rule_reason_code_name>UL07</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+    <policy_rule name="Debt service ratio above 70%: underwriter to review"><policy_rule_script>'Calc.DSR' &gt; 70</policy_rule_script><policy_rule_reason_code_name>UL08</policy_rule_reason_code_name><evaluation_mode>true</evaluation_mode></policy_rule>
+
+    <policy_rule_set name="Reject rules">
+      <category_sequence>
+        <category_sequence_element><decision_category_name>Decline</decision_category_name><next_false_element_name>Accept</next_false_element_name></category_sequence_element>
+        <category_sequence_element><decision_category_name>Accept</decision_category_name></category_sequence_element>
+        <first_element_name>Decline</first_element_name>
+      </category_sequence>
+      <decision_category_to_policy_rule_map>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>Applicant is under 20</mapped_policy_rule_name><mapped_element_priority>1</mapped_element_priority></map_element>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>Applicant is over 60</mapped_policy_rule_name><mapped_element_priority>2</mapped_element_priority></map_element>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>Monthly income below 15,000</mapped_policy_rule_name><mapped_element_priority>3</mapped_element_priority></map_element>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>On the internal blacklist</mapped_policy_rule_name><mapped_element_priority>4</mapped_element_priority></map_element>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>90 or more days past due in the last 12 months</mapped_policy_rule_name><mapped_element_priority>5</mapped_element_priority></map_element>
+      </decision_category_to_policy_rule_map>
+    </policy_rule_set>
+    <policy_rule_set name="Cut-off rules">
+      <category_sequence>
+        <category_sequence_element><decision_category_name>Decline</decision_category_name><next_false_element_name>Accept</next_false_element_name></category_sequence_element>
+        <category_sequence_element><decision_category_name>Accept</decision_category_name></category_sequence_element>
+        <first_element_name>Decline</first_element_name>
+      </category_sequence>
+      <decision_category_to_policy_rule_map>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>New to credit, alternative score below 550</mapped_policy_rule_name><mapped_element_priority>1</mapped_element_priority></map_element>
+        <map_element><mapped_decision_category_name>Decline</mapped_decision_category_name><mapped_policy_rule_name>Credit score below the cut-off for the segment</mapped_policy_rule_name><mapped_element_priority>2</mapped_element_priority></map_element>
+      </decision_category_to_policy_rule_map>
+    </policy_rule_set>
+    <policy_rule_set name="Review rules">
+      <category_sequence>
+        <category_sequence_element><decision_category_name>Refer</decision_category_name><next_false_element_name>Accept</next_false_element_name></category_sequence_element>
+        <category_sequence_element><decision_category_name>Accept</decision_category_name></category_sequence_element>
+        <first_element_name>Refer</first_element_name>
+      </category_sequence>
+      <decision_category_to_policy_rule_map>
+        <map_element><mapped_decision_category_name>Refer</mapped_decision_category_name><mapped_policy_rule_name>Debt service ratio above 70%: underwriter to review</mapped_policy_rule_name><mapped_element_priority>1</mapped_element_priority></map_element>
+      </decision_category_to_policy_rule_map>
+    </policy_rule_set>
+
+    <process_flow name="Fast reject" type="complex">
+      <process_object name="Reject the clear cases" type="process"><functional_process type="policyruleset" func_obj="Reject rules"><mapping_entry><key>*Sorted_Reason_codes</key><value>Out.RejectCodes</value></mapping_entry></functional_process></process_object>
+    </process_flow>
+
+    <process_flow name="Segment and score" type="complex">
+      <process_object name="Segment" type="process"><functional_process type="deriveddata" func_obj="Segment"/></process_object>
+      <process_object name="Debt ratio and income limit" type="process"><functional_process type="deriveddata" func_obj="Debt ratio and income limit"/></process_object>
+      <process_object name="Is new to credit" type="subpopsplit">
+        <xconnector>
+          <process_object name="Grade new to credit" type="classsetsplit">
+            <xconnector><process_object name="New to credit C" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>C</valueString></valuepair></functional_process></process_object><outcome name="C"/></xconnector>
+            <xconnector><process_object name="New to credit D" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>D</valueString></valuepair></functional_process></process_object><outcome name="D"/></xconnector>
+            <functional_process type="classsetmapping" func_obj="App.Score.New to credit bands"/>
+          </process_object>
+          <outcome name="True"/>
+        </xconnector>
+        <xconnector>
+          <process_object name="Grade" type="classsetsplit">
+            <xconnector><process_object name="Score A" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>A</valueString></valuepair></functional_process></process_object><outcome name="A"/></xconnector>
+            <xconnector><process_object name="Score B" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>B</valueString></valuepair></functional_process></process_object><outcome name="B"/></xconnector>
+            <xconnector><process_object name="Score C" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>C</valueString></valuepair></functional_process></process_object><outcome name="C"/></xconnector>
+            <xconnector><process_object name="Score D" type="process"><functional_process type="valuesetting"><valuepair><key>Calc.Grade</key><valueString>D</valueString></valuepair></functional_process></process_object><outcome name="D"/></xconnector>
+            <functional_process type="classsetmapping" func_obj="App.Score.Score bands"/>
+          </process_object>
+          <outcome name="False"/>
+        </xconnector>
+        <functional_process type="subpop" func_obj="New to credit"/>
+      </process_object>
+      <process_object name="Cut-off" type="process"><functional_process type="policyruleset" func_obj="Cut-off rules"><mapping_entry><key>*Sorted_Reason_codes</key><value>Out.ScoreCodes</value></mapping_entry></functional_process></process_object>
+    </process_flow>
+
+    <process_flow name="Price and line" type="complex">
+      <process_object name="Price by grade" type="classsetsplit">
+        <xconnector><process_object name="Price A" type="process"><functional_process type="strategytable" func_obj="Pricing" strategyTable_entry="Grade A"/></process_object><outcome name="A"/></xconnector>
+        <xconnector><process_object name="Price B" type="process"><functional_process type="strategytable" func_obj="Pricing" strategyTable_entry="Grade B"/></process_object><outcome name="B"/></xconnector>
+        <xconnector>
+          <process_object name="Price C" type="subpopsplit">
+            <xconnector><process_object name="Price C new to credit" type="process"><functional_process type="strategytable" func_obj="Pricing" strategyTable_entry="Grade C new to credit"/></process_object><outcome name="True"/></xconnector>
+            <xconnector><process_object name="Price C with a record" type="process"><functional_process type="strategytable" func_obj="Pricing" strategyTable_entry="Grade C"/></process_object><outcome name="False"/></xconnector>
+            <functional_process type="subpop" func_obj="New to credit"/>
+          </process_object>
+          <outcome name="C"/>
+        </xconnector>
+        <xconnector><process_object name="No price" type="process"><functional_process type="strategytable" func_obj="Pricing" strategyTable_entry="No offer"/></process_object><outcome name="Others"/></xconnector>
+        <functional_process type="classsetmapping" func_obj="Calc.Grade.Grades"/>
+      </process_object>
+      <process_object name="Line" type="process"><functional_process type="deriveddata" func_obj="Line"/></process_object>
+      <process_object name="Affordability" type="process"><functional_process type="policyruleset" func_obj="Review rules"><mapping_entry><key>*Sorted_Reason_codes</key><value>Out.ReviewCodes</value></mapping_entry></functional_process></process_object>
+    </process_flow>
+
+    <letter_template name="Decline letter"/>
+  </component_lib></component></business_area></client_system_SDS>
+</client_system>

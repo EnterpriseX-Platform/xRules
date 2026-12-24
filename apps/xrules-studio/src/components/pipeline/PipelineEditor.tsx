@@ -22,6 +22,7 @@ import dagre from '@dagrejs/dagre';
 import { STEPS, metaFor, type FlowKindName } from './registry';
 import { StepInspector } from './StepInspector';
 import { TraceView } from './TraceView';
+import { callsLine } from './OutsideCalls';
 import { FlowRelations } from './Relations';
 import { InputFields, flowFields } from '@/components/test/FieldsEditor';
 import { TestSheet } from '@/components/test/TestSheet';
@@ -455,6 +456,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
                 {testResult.error ? <span className="text-[13px] text-[#a2191f]">Failed</span> : <span className="text-[13px] text-[#198038]">Passed</span>}
                 {testResult.duration_ms !== undefined && <span className="ml-auto text-[12px] text-[#525252] tabular-nums">{testResult.duration_ms} ms</span>}
               </div>}
+              {testResult?.calls && <div className="px-4 py-2 border-b border-[#e0e0e0] text-[13px] text-[#161616] tabular-nums"><span className="text-[#525252]">Outside calls</span> {callsLine(testResult.calls)}</div>}
               {testResult?.error && <div className="px-4 py-3 text-[13px] text-[#a2191f]">{testResult.error}</div>}
               {testResult?.output?.__apiResponse && <div className="px-4 pt-3 text-[13px] text-[#161616]">Answer <span className="font-mono tabular-nums">{testResult.output.status}</span></div>}
               {testResult && 'output' in testResult && testResult.output?.__apiResponse && <pre className="px-4 py-3 font-mono text-[12px] text-[#161616] whitespace-pre-wrap break-all border-b border-[#e0e0e0]">{JSON.stringify(testResult.output.body, null, 2)}</pre>}

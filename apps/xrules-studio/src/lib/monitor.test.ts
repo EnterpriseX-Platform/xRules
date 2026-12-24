@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/monitor.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressesOf, alertRows, apiErrorRows, causeOf, liveQuery, middleBand, movedMost, psiWord, readAddresses, readLive, readTraces, sendAllTo, readThreshold, thresholdShown, thresholdTyped, traceColumns, tracesHref, tracesQuery, windowText, withAddresses, type AlertRule } from './monitor';
+import { addressesOf, alertRows, apiErrorRows, causeOf, isFew, leastLabel, leastOf, liveQuery, middleBand, movedMost, psiWord, readAddresses, readCount, readLive, readTraces, sendAllTo, readThreshold, thresholdShown, thresholdTyped, traceColumns, tracesHref, tracesQuery, windowText, withAddresses, type AlertRule } from './monitor';
 
 const A = 'https://a.test/hook', B = 'https://b.test/hook';
 const rule = (id: string, urls: string[], o: Partial<AlertRule> = {}): AlertRule => ({ id, name: id, metric: 'error_rate', threshold: 1, windowMin: 5, enabled: true, channels: urls.map(url => ({ kind: 'webhook', url })), ...o });
@@ -68,6 +68,10 @@ test('the live address goes there and back; a link from an alert opens its own p
   assert.deepEqual([link.range, link.baseline, link.baseFrom], ['custom', 'custom', '2026-01-01T00:00:00.000Z']); assert.deepEqual(readLive(new URLSearchParams(liveQuery(link))), link);
   assert.deepEqual([readLive(null).range, readLive(null).baseline, readLive(null).tab], ['24h', 'previous', 'now']);
 });
+test('the smallest number of an alert: 30 until another is given, a whole number above 0', () => {
+  assert.deepEqual([leastOf({ config: null }), leastOf({ config: { minDecisions: 200 } })], [30, 200]); assert.deepEqual(['30', ' 1,500 ', '0', '2.5', '', 'many', '-3'].map(readCount), [30, 1500, null, null, null, null, null]);
+  assert.deepEqual([leastLabel('decision_psi'), leastLabel('decision_bad_rate_gap')], ['Smallest number of decisions', 'Smallest number of outcomes']);
+});
 const s = (label: string, curShare: number | null, baseShare: number | null) => ({ key: label, label, curShare, baseShare });
 test('what shifted comes first, then the largest change, and what has nothing to compare with last', () => {
   const d = { score: { field: 'score', psi: 0.05, rows: [s('0-10', 0.5, 0.45)] }, fields: [{ field: 'income', csi: 0.3, rows: [s('low', 0.12, 0.1), s('high', 0.2, 0.17)] }, { field: 'new', csi: null, rows: [s('x', 1, null)] }], reasons: [s('R1', 0.4, 0.1), s('R2', 0.1, 0.1)] };
@@ -75,6 +79,12 @@ test('what shifted comes first, then the largest change, and what has nothing to
   assert.deepEqual(m.map(x => x.key), ['field:income', 'reason:R1', 'score', 'reason:R2', 'field:new']); assert.equal(m[0].top?.label, 'high');
   assert.equal(movedMost({ ...d, score: { field: null, psi: null, rows: [] } }).some(x => x.kind === 'Score'), false);
   assert.deepEqual([psiWord(null), psiWord(0.09), psiWord(0.25), psiWord(0.26)], ['No baseline', 'Stable', 'Watch', 'Shifted']);
+});
+test('on few decisions there is no reading, and nothing counts as shifted', () => {
+  assert.deepEqual([isFew({ n: 199, baseN: 500 }), isFew({ n: 500, baseN: 8 }), isFew({ n: 200, baseN: 200 }), isFew({ n: 500, baseN: null }), isFew({})], [true, true, false, false, false]);
+  assert.deepEqual([psiWord(0.47, true), psiWord(null, true), psiWord(0.47)], ['Few decisions', 'No baseline', 'Shifted']);
+  const m = movedMost({ score: { field: null, psi: null, rows: [] }, fields: [{ field: 'a', csi: 0.9, n: 20, baseN: 900, rows: [s('x', 0.2, 0.1)] }, { field: 'b', csi: 0.3, n: 300, baseN: 900, rows: [s('x', 0.12, 0.1)] }], reasons: [] });
+  assert.deepEqual(m.map(x => [x.name, x.few]), [['b', false], ['a', true]]);
 });
 test('the middle score band, now and before; what was not sent is not a band', () => {
   const rows = [s('0-10', 0.2, 0.5), s('10-20', 0.3, 0.2), s('20-30', 0.3, 0.1), { key: 'missing', label: 'Not sent', curShare: 0.2, baseShare: 0.2 }];

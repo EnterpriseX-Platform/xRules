@@ -23,7 +23,8 @@ r.post('/', authMiddleware, h(req => x.create(req.body || {}, req.user), 201));
 r.get('/:id', authMiddleware, h(req => x.get(req.params.id, req.user)));
 r.post('/:id/change', authMiddleware, h(req => x.change(req.params.id, req.body || {}, req.user)));
 r.post('/:id/backtest', authMiddleware, h(req => x.backtest(req.params.id, req.body || {}, req.user)));
-r.get('/:id/results', authMiddleware, h(req => x.results(req.params.id, req.user, req.query.by === 'day' ? 'day' : 'hour')));
+r.get('/:id/results', authMiddleware, h(req => x.results(req.params.id, req.user, req.query.by === 'day' ? 'day' : 'hour',
+  req.query.dataset ? { dataset: String(req.query.dataset), key: String(req.query.key || ''), bad: String(req.query.bad || '') } : undefined)));
 r.post('/:id/request', authMiddleware, h(req => x.request(req.params.id, req.body || {}, req.user), 201));
 r.post('/reviews/:reviewId/decide', authMiddleware, h(req => x.approve(req.params.reviewId, req.body?.decision === 'REJECTED' ? 'REJECTED' : 'APPROVED', req.body?.note, req.user)));
 r.post('/:id/remove', authMiddleware, h(req => x.remove(req.params.id, req.user)));

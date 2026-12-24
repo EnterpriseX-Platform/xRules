@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
 import { isReleased, isScorecard, namesOf, type Named } from '@/lib/pick';
 import { Dropdown } from './Dropdown';
+import { PriceField } from './OutsideCalls';
 import { ConditionBuilder, parseCondition } from './ConditionBuilder';
 
 type Branch = { id: string; label?: string; condition?: string; product?: string; auto?: boolean };
@@ -284,6 +285,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.many} onChange={e => set({ many: e.target.checked })} /> Keep every row</label>
         {d.many && <div className="space-y-1.5"><Lbl>Most rows it keeps (more stop the flow)</Lbl><In label="Most rows" value={d.maxRows ?? ''} placeholder="1000" onChange={v => set({ maxRows: Number(v) > 0 ? Math.min(50_000, Math.floor(Number(v))) : undefined })} /></div>}
         {saveAs('found')}
+        <PriceField value={d.price} onChange={price => set({ price })} />
       </>}
       {k === 'dbwrite' && <>
         <div className="space-y-1.5"><Lbl>Connection</Lbl><Dropdown value={d.connection} placeholder="Choose a connection" onChange={v => set({ connection: v })} options={connOpts} /></div>

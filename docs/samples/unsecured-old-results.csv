@@ -1,0 +1,49 @@
+Case,application_id,age,monthly_income,monthly_debt,blacklisted,worst_dpd_12m,customer_type,bureau_record,pre_approved,credit_score,Expected outcome,Expected reasons,Expected risk_grade,Expected approved_line,Expected interest_rate
+Existing with an offer 01,UL-101,34,65000,9000,N,0,existing,hit,Y,745,Approve,,A,325000,16
+Existing with an offer 02,UL-102,41,82000,15000,N,0,existing,hit,Y,731,Approve,,A,410000,16
+Existing with an offer 03,UL-103,52,48000,11000,N,0,existing,hit,Y,702,Approve,,B,115000,20
+Existing with an offer 04,UL-104,29,36000,8200,N,0,existing,hit,Y,668,Approve,,B,86000,20
+Existing with an offer 05,UL-105,47,310000,42000,N,0,existing,hit,Y,790,Approve,,A,1500000,16
+Existing with an offer 06,UL-106,38,27000,4100,N,30,existing,hit,Y,633,Approve,,C,20000,25
+Existing with an offer 07,UL-107,56,95000,31000,N,0,existing,hit,Y,755,Approve,,A,475000,16
+Existing 01,UL-108,33,58000,12000,N,0,existing,hit,N,724,Approve,,A,290000,16
+Existing 02,UL-109,45,42000,9700,N,0,existing,hit,N,689,Approve,,B,101000,20
+Existing 03,UL-110,27,32000,6400,N,0,existing,hit,N,641,Approve,,C,48000,25
+Existing 04,UL-111,39,71000,20500,N,0,existing,hit,N,677,Approve,,B,290000,20
+Existing 05,UL-112,50,24000,5200,N,0,existing,hit,N,735,Approve,,A,36000,16
+Existing 06,UL-113,36,46000,13000,N,30,existing,hit,N,664,Approve,,B,110000,22
+Existing 07,UL-114,60,56000,8800,N,0,existing,hit,N,612,Approve,,C,140000,25
+Existing 08,UL-115,31,19000,2500,N,0,existing,hit,N,600,Approve,,C,14000,25
+New with a record 01,UL-116,28,32000,7000,N,0,new,hit,N,671,Approve,,B,77000,20
+New with a record 02,UL-117,35,64000,14000,N,0,new,hit,N,722,Approve,,A,320000,16
+New with a record 03,UL-118,44,37000,8900,N,0,new,hit,N,695,Approve,,B,90000,20
+New with a record 04,UL-119,26,22400,3100,N,0,new,hit,N,618,Approve,,C,17000,25
+New with a record 05,UL-120,30,52000,17000,N,0,new,hit,N,659,Approve,,C,130000,25
+New with a record 06,UL-121,48,88000,26000,N,30,new,hit,N,660,Approve,,B,352000,20
+New with a record 07,UL-122,37,43000,10400,N,0,new,hit,N,708,Approve,,B,110000,20
+New with a record 08,UL-123,20,18400,1500,N,0,new,hit,N,645,Approve,,C,14000,25
+New with a record 09,UL-124,59,125000,39000,N,0,new,hit,N,748,Approve,,A,625000,16
+New to credit 01,UL-125,23,18000,0,N,0,new,no_hit,N,582,Approve,,C,8000,25
+New to credit 02,UL-126,25,26000,2000,N,0,new,no_hit,N,611,Approve,,C,12000,25
+New to credit 03,UL-127,22,34000,4400,N,0,new,no_hit,N,550,Approve,,C,31000,25
+New to credit 04,UL-128,29,52000,6000,N,0,new,no_hit,N,640,Approve,,C,78000,25
+New to credit 05,UL-129,24,21000,900,N,0,new,no_hit,N,549,Decline,UL06,,,
+New to credit 06,UL-130,32,28000,3500,N,0,new,no_hit,N,521,Decline,UL06,,,
+Fast reject 01,UL-131,19,16000,0,N,0,new,no_hit,N,560,Decline,UL01,,,
+Fast reject 02,UL-132,18,24000,1200,N,0,new,hit,N,655,Decline,UL01,,,
+Fast reject 03,UL-133,63,47000,7000,N,0,existing,hit,N,726,Decline,UL02,,,
+Fast reject 04,UL-134,61,90000,9500,N,0,existing,hit,Y,741,Decline,UL02,,,
+Fast reject 05,UL-135,40,15000,2100,N,0,new,hit,N,652,Decline,UL03,,,
+Fast reject 06,UL-136,34,12500,1800,N,0,new,hit,N,683,Decline,UL03,,,
+Fast reject 07,UL-137,45,120000,20000,Y,0,existing,hit,Y,760,Decline,UL04,,,
+Fast reject 08,UL-138,37,52000,12000,N,120,new,hit,N,540,Decline,UL05:UL07,,,
+Fast reject 09,UL-139,42,40000,8000,N,90,existing,hit,N,628,Decline,UL05,,,
+Fast reject 10,UL-140,66,11000,2600,N,0,new,hit,N,607,Decline,UL02:UL03,,,
+Below the cut-off 01,UL-141,30,27000,5000,N,0,new,hit,N,590,Decline,UL07,,,
+Below the cut-off 02,UL-142,46,61000,9000,N,30,existing,hit,N,599,Decline,UL07,,,
+Below the cut-off 03,UL-143,35,44000,12500,N,60,new,hit,N,571,Decline,UL07,,,
+High debt ratio 01,UL-144,41,44000,35000,N,30,existing,hit,N,630,Refer,UL08,C,66000,25
+High debt ratio 02,UL-145,38,33000,24500,N,0,new,hit,N,692,Refer,UL08,B,79000,20
+High debt ratio 03,UL-146,49,76000,57000,N,0,existing,hit,Y,738,Refer,UL08,A,380000,16
+High debt ratio 04,UL-147,43,58000,42000,N,0,existing,hit,N,705,Approve,,B,232000,20
+High debt ratio 05,UL-148,27,20000,15500,N,0,new,no_hit,N,577,Refer,UL08,C,9000,25

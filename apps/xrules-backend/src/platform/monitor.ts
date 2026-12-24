@@ -16,11 +16,12 @@ const since = (h: number) => new Date(Date.now() - h * 3600_000);
  * $1 the projects, $2 from when. The items of one request (a list of inputs) share lineage.call and are one call: as long as its
  * slowest item, and an error when one of them is. A product in a published API belongs to the project of the API, as it is listed.
  * Bulk runs, tests, events, a flow's challenger and a scorecard inside a decision are no calls. Rows of before name no target: those
- * made with an API key were calls.
+ * made with an API key were calls. made to currency: the priced calls to other systems (outside-calls.ts), empty for a call that counted none.
  */
 const CALLS = `SELECT COALESCE(e.lineage->>'call', e.id) AS id, min(e."createdAt") AS at, max(e.duration) AS ms, bool_or(e.status::text <> 'SUCCESS') AS err,
     max(e."apiKeyId") AS key, max(o.id) AS op, max(CASE WHEN o.id IS NULL THEN COALESCE(e."targetType", CASE WHEN e."ruleId" IS NOT NULL THEN 'rule' ELSE 'decision_flow' END) END) AS kind,
-    max(CASE WHEN o.id IS NULL THEN COALESCE(e."ruleId", e."flowId", e.lineage->>'topicId') END) AS target
+    max(CASE WHEN o.id IS NULL THEN COALESCE(e."ruleId", e."flowId", e.lineage->>'topicId') END) AS target,
+    ${['made', 'avoided', 'reused', 'cost', 'saved'].map(w => `sum(CASE WHEN jsonb_typeof(e.lineage->'calls'->'${w}') = 'number' THEN (e.lineage->'calls'->>'${w}')::numeric END)::float8 AS ${w}`).join(', ')}, max(e.lineage->'calls'->>'currency') AS currency
   FROM executions e LEFT JOIN api_operations o ON o.id = e."operationId" LEFT JOIN api_specs s ON s.id = o."specId"
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
   WHERE (e."targetType" IN ('operation', 'topic', 'rule', 'decision_flow') OR (e."targetType" IS NULL AND e."apiKeyId" IS NOT NULL)) AND e."createdAt" >= $2
@@ -54,7 +55,18 @@ export async function traffic(projectIdOrSlug: string, user: AuthUser, hours = 2
     SELECT date_trunc('hour', c.at) AS t, count(*)::int AS calls, count(*) FILTER (WHERE c.err)::int AS errors,
       percentile_cont(0.95) WITHIN GROUP (ORDER BY c.ms) AS p95
     FROM c GROUP BY 1 ORDER BY 1`, ids, since(hours));
-  return { hours, operations: ops.map(n), direct: shown.map(n), keys, series: series.map(n) };
+  // what the calls to other systems cost and what was left out; the money of two currencies is never added up
+  const priced = (await prisma.$queryRawUnsafe<any[]>(`WITH c AS (${CALLS})
+    SELECT c.op, CASE WHEN c.op IS NULL THEN c.kind END AS kind, CASE WHEN c.op IS NULL THEN c.target END AS target, COALESCE(c.currency, '') AS currency, count(*)::int AS calls,
+      COALESCE(sum(c.made), 0)::float8 AS made, COALESCE(sum(c.avoided), 0)::float8 AS avoided, COALESCE(sum(c.reused), 0)::float8 AS reused, COALESCE(sum(c.cost), 0)::float8 AS cost, COALESCE(sum(c.saved), 0)::float8 AS saved
+    FROM c WHERE COALESCE(c.made, 0) + COALESCE(c.avoided, 0) > 0 GROUP BY 1, 2, 3, 4 ORDER BY cost DESC, saved DESC`, ids, since(hours))).map(n);
+  const opOf = new Map(ops.map(o => [o.id, o])); const directOf = new Map(shown.map(d => [`${d.kind}:${d.id}`, d])); const outside: any[] = [];
+  for (const { op, kind, target, ...x } of priced as any[]) {
+    const o = op && opOf.get(op); const d = op ? null : directOf.get(`${kind}:${target}`);
+    if (o) outside.push({ ...x, id: o.id, kind: 'operation', method: o.method, path: o.path, spec: o.spec, basePath: o.basePath, version: o.version, tenant: o.tenant });
+    else if (d) outside.push({ ...x, id: d.id, kind, name: d.name, projectId: d.projectId });
+  }
+  return { hours, operations: ops.map(n), direct: shown.map(n), keys, series: series.map(n), outside };
 }
 const n = (r: any) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v === null ? null : typeof v === 'object' && v && 'toNumber' in (v as any) ? (v as any).toNumber() : v]));
 
@@ -147,7 +159,7 @@ export const DEFAULT_ALERTS = [
   { name: 'Nightly tests failed', metric: 'nightly_tests_failed', threshold: 1, windowMin: 1440 },
 ];
 
-async function measure(rule: any): Promise<{ value: number; message: string; details?: any }> {
+async function measure(rule: any): Promise<{ value: number; message: string; details?: any; noData?: boolean }> {
   if (String(rule.metric).startsWith('decision_')) return (await import('./decision-monitor.js')).measureDecision(rule);
   const p = rule.projectId; const w = new Date(Date.now() - rule.windowMin * 60_000);
   // the conditions of an organization live in its hub and watch every project; one kept in a project of its own watches that one
@@ -200,22 +212,24 @@ registerHandler('alerts.evaluate', async () => {
   finally { await prisma.$executeRawUnsafe(`UPDATE system_settings SET value = jsonb_build_object('until', now()::text) WHERE key = 'alerts-evaluate-lease'`); }
 });
 /** A measurement over a window with nothing in it cannot clear an alert. */
-const noData = (m: { details?: any }) => { const d = m.details || {}; return [d.n, d.count, d.total, d.decisions, d.sample].some(x => x === 0); };
+const noData = (m: { details?: any; noData?: boolean }) => { const d = m.details || {}; return !!m.noData || [d.n, d.count, d.total, d.decisions, d.sample].some(x => x === 0); };
 export async function evaluateAll() {
   const D = await import('./decision-monitor.js');
   for (const rule of await prisma.alertRule.findMany({ where: { enabled: true } })) {
-    let m: { value: number; message: string; details?: any };
+    let m: { value: number; message: string; details?: any; noData?: boolean };
     try { m = await measure(rule); } catch (e: any) { console.error('[alerts]', rule.id, e?.message); continue; }
     const firing = await prisma.alertEvent.findFirst({ where: { ruleId: rule.id, status: 'FIRING' } });
     const breach = m.value >= rule.threshold && m.value > 0;
     const decision = String(rule.metric).startsWith('decision_');
+    // what was measured last stays on the rule, so a quiet alert says why it is quiet; in one statement, so an edit made meanwhile is kept
+    if (decision && m.message !== (rule.config as any)?.last) await prisma.$executeRawUnsafe(`UPDATE alert_rules SET config = (CASE WHEN jsonb_typeof(config) = 'object' THEN config ELSE '{}'::jsonb END) || jsonb_build_object('last', $2::text) WHERE id = $1`, rule.id, m.message).catch(() => {});
     if (breach && !firing) {
       await prisma.alertEvent.create({ data: { ruleId: rule.id, value: m.value, message: m.message, details: m.details ?? undefined } });
       if (decision) await D.notify(rule, 'firing', m);
       else for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.firing', alert: rule.name, message: m.message, value: m.value });
     } else if (!breach && firing && noData(m)) {
       // no decisions in the window: say so instead of resolving the alert
-      await prisma.alertEvent.update({ where: { id: firing.id }, data: { message: `Not enough data · ${firing.message}`.slice(0, 500) } }).catch(() => {});
+      if (!firing.message.startsWith('Not enough data')) await prisma.alertEvent.update({ where: { id: firing.id }, data: { message: `Not enough data · ${firing.message}`.slice(0, 500) } }).catch(() => {});
     } else if (!breach && firing) {
       await prisma.alertEvent.update({ where: { id: firing.id }, data: { status: 'RESOLVED', resolvedAt: new Date() } });
       if (decision) await D.notify(rule, 'resolved', m);

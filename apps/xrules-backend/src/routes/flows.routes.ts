@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import * as svc from '../services/flows.service.js';
 import { prisma } from '../config/database.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { assertProjectAccess } from '../services/_access.js';
 import { wantsNames } from '../services/view.js';
 import type { TraceStep } from '../services/flow-runtime.service.js';
 
@@ -66,11 +67,17 @@ r.post('/:id/run', authMiddleware, async (req, res, next) => {
     // The graph comes from the screen: what it names in another project must be open to the person who tries it (callsFrom)
     const { callsFrom } = await import('../platform/runner.js'); const { runFlow } = await import('../services/flow-runtime.service.js');
     const { enterCall } = await import('../platform/call-chain.js'); const { inMode } = await import('../platform/served.js');
+    const { countedCalls, counting, noCalls } = await import('../platform/outside-calls.js'); const sums = noCalls();
+    // a call that signs in with a connection of the project: the ones that were saved, or by somebody who may write them
+    const signed = (g: any) => (Array.isArray(g?.nodes) ? g.nodes : []).filter((n: any) => String(n?.type || n?.data?.kind || '').toLowerCase() === 'http' && n.data?.connection)
+      .map((n: any) => JSON.stringify([n.data.connection, n.data.method || 'GET', n.data.url ?? null, n.data.body ?? null, n.data.headers ?? null]));
+    if (req.body?.graph) { const saved = new Set(signed(flow.graph)); if (signed(req.body.graph).some((x: string) => !saved.has(x))) await assertProjectAccess(flow.projectId, req.user!, 'write'); }
     const run = { projectId: flow.projectId, userId: req.user!.userId };
     const trace: TraceStep[] = []; const { solve, callFlow } = callsFrom(run, trace); const t0 = Date.now();
-    const done = await enterCall({ kind: 'flow', id: flow.id, name: flow.name }, () => inMode('draft', () => runFlow(req.body?.graph || flow.graph, req.body?.input ?? {}, solve, { ...run, trace, callFlow })))
+    const done = await enterCall({ kind: 'flow', id: flow.id, name: flow.name }, () => inMode('draft', () => counting(sums, () => runFlow(req.body?.graph || flow.graph, req.body?.input ?? {}, solve, { ...run, trace, callFlow }))))
       .then(output => ({ output }), (e: any) => ({ error: e?.message || String(e) }));
-    res.json({ success: true, data: { ...done, trace, duration_ms: Date.now() - t0 } });
+    const duration_ms = Date.now() - t0; const calls = await countedCalls(sums, flow.projectId);
+    res.json({ success: true, data: { ...done, trace, duration_ms, ...(calls && { calls }) } });
   } catch (e) { next(e); }
 });
 

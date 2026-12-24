@@ -1,7 +1,7 @@
 // npx tsx --test src/__tests__/drift.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreOf, inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict } from '../platform/drift.js';
+import { scoreOf, inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict, isIdentifier, carryRates, outcomeWord, outcomeLines } from '../platform/drift.js';
 
 test('PSI is 0 for the same shape and grows with a shift', () => {
   assert.equal(psi({ a: 50, b: 50 }, { a: 500, b: 500 }), 0);
@@ -11,6 +11,7 @@ test('PSI is 0 for the same shape and grows with a shift', () => {
   // textbook value: (0.9-0.5)ln(0.9/0.5) + (0.1-0.5)ln(0.1/0.5)
   assert.ok(Math.abs(big - (0.4 * Math.log(1.8) + -0.4 * Math.log(0.2))) < 1e-3);
   assert.equal(psi({}, { a: 1 }), null);
+  assert.equal(verdict(0.3, true), 'Few decisions'); assert.equal(verdict(null, true), 'No data');
   assert.equal(verdict(0.05), 'Stable'); assert.equal(verdict(0.2), 'Watch'); assert.equal(verdict(0.3), 'Shifted');
 });
 
@@ -49,6 +50,28 @@ test('outcome words and key fields', () => {
   assert.ok(isBad('Default') && isBad('bad') && isBad('DPD90+') && !isBad('Good') && !isBad('repaid') && isBad('x', true));
   const k = pickKeyFields([{ id: 'a1', 'A.age': 30, 'A.nat': 'Thai' }, { id: 'a2', 'A.age': 40, 'A.nat': 'Lao' }, { id: 'a3', 'A.age': 50, 'A.nat': 'Thai' }, { id: 'a4', 'A.age': 60, 'A.nat': 'Thai' }]);
   assert.deepEqual(k, ['A.age', 'A.nat']);
+});
+
+test('what names one case is not watched: by its name, or because every text is another one', () => {
+  for (const k of ['application_id', 'loan.contract_no', 'account_number', 'branch_ref', 'customerId', 'contractNo', 'id', 'A.requestId']) assert.ok(isIdentifier(k), k);
+  for (const k of ['age', 'grid', 'paid', 'casino', 'number_of_cars', 'credit_score', 'worst_dpd_12m']) assert.ok(!isIdentifier(k), k);
+  const rows = Array.from({ length: 8 }, (_, i) => ({ application_id: `UL-${i}`, account_no: 1000 + i, plate: `AB ${i}`, income: 1000 * i, kind: i % 2 ? 'new' : 'old' }));
+  assert.deepEqual(pickKeyFields(rows), ['income', 'kind']);
+});
+
+test('expected rates go along to new bands, and a band with a part nobody gave a rate for has none', () => {
+  const from = { kind: 'num' as const, edges: [10, 20] }, to = { kind: 'num' as const, edges: [15] };
+  assert.deepEqual(carryRates([5, 12, 17, 25], from, to, { 0: 0.3, 1: 0.1, 2: 0.02 }), { 0: 0.2, 1: 0.06 });
+  assert.deepEqual(carryRates([5, 12, 17, 25, null], from, to, { 0: 0.3, 1: 0.1 }), { 0: 0.2 });
+});
+
+test('a list of outcomes: the columns by their names, and what nobody knows as good or bad is said', () => {
+  assert.deepEqual(['Default', 'paid off', 'non-default', '90 DPD', ''].map(outcomeWord), [true, false, false, null, null]);
+  const lines = outcomeLines([[], ['Decision number', 'Outcome', 'Bad', 'Outcome date'], ['d1', 'Good', null, { date: '2026-11-30' }], [], ['d2', '90 DPD', 'Y'], ['d3', '90 DPD'], [null, 'good'], ['d4'], [77, null, 'no']]);
+  assert.deepEqual(lines.map(l => [l.row, l.key, l.outcome, l.bad, l.date, l.why]), [[3, 'd1', 'Good', false, '2026-11-30', undefined], [5, 'd2', '90 DPD', true, undefined, undefined],
+    [6, 'd3', '90 DPD', false, undefined, '"90 DPD" is not known as good or bad'], [7, '', 'good', false, undefined, 'No decision is named'], [8, 'd4', 'good', false, undefined, 'No outcome'], [9, '77', 'good', false, undefined, undefined]]);
+  assert.equal(outcomeLines([['Application ID', 'Status'], ['UL-1', 'bad']], 'loan.application_id')[0].key, 'UL-1');
+  assert.throws(() => outcomeLines([['Name', 'Outcome'], ['x', 'good']], 'application_id'), /no column "application_id"/); assert.throws(() => outcomeLines([['Decision ID'], ['x']]), /no column "Outcome" or "Bad"/); assert.throws(() => outcomeLines([[], [null]]), /empty/);
 });
 
 test('score: the word the decision answers, else the field the caller sent', () => {

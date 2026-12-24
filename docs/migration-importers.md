@@ -96,3 +96,10 @@ Credit card origination, Credit line increase, Portfolio management / B-score an
 Personal loan and Collections are listed as coming. Every built template ships its words, a steps topic (tables and
 calculations), reason codes, test cases and a decision API. All names, cut-offs and cases are made up.
 `src/__tests__/migrate.test.ts` checks that every template test case passes and that each built template has steps, reasons and cases.
+
+## Compare with old results, and the sample files
+
+- `docs/samples/` holds a made-up strategy (`unsecured-strategy.xml`), its field map and 48 old results with a few deliberate differences.
+- A strategy file imports without a field map: the answer then holds the values the strategy set, under their own names. In a field map an output named `reasons` stays a list and raises the reason codes of the product.
+- The report says `partial` or `unmapped` for a part of a strategy the runtime does not support or cannot find; after a comparison the parts that did not run are listed.
+- A comparison counts matches by field, by case group, by rule and by reason. The cases are kept as test cases only when asked (`keep`). It runs the first 2,000 cases and gives the number left out.

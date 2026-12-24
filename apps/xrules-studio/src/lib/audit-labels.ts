@@ -34,6 +34,7 @@ const LABEL: Record<string, string> = {
   'unit.canary.start': 'Started a partial rollout', 'unit.canary-complete': 'Finished a partial rollout', 'unit.rollback.request': 'Requested unit rollback', 'unit.rollback': 'Rolled back unit', 'unit.auto-rollback': 'Unit rolled back by its checks', 'unit.auto-rollback.failed': 'A unit could not be rolled back by its checks',
   'unit.export': 'Exported unit', 'unit.import.dry-run': 'Checked a unit import', 'unit.import.apply': 'Imported unit', 'unit.shared.send-to-all': 'Sent shared unit to all products',
   // go-live checks, champion / challenger
+  'outcomes.upload': 'Uploaded outcomes',
   'gate.config': 'Changed go-live thresholds', 'gate.run': 'Ran go-live checks', 'gate.submitted': 'Submitted for go-live', 'gate.signoff': 'Signed off go-live', 'gate.drill': 'Recorded rollback drill', 'gate.loadtest': 'Recorded load test',
   'experiment.create': 'Started champion / challenger', 'experiment.change': 'Changed champion / challenger', 'experiment.remove': 'Removed champion / challenger',
   'experiment.request.split': 'Asked to change the share of a challenger', 'experiment.request.pause': 'Asked to pause a challenger', 'experiment.request.promote': 'Asked to make the challenger the champion', 'experiment.request.rollback': 'Asked to go back to the earlier champion',

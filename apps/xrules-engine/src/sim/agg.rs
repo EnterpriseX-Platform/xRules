@@ -14,6 +14,9 @@ pub struct Side {
     approved: f64,
     line: f64,
     line_n: f64,
+    /// limit × interest rate of the approved rows that have both, and how many those are
+    rev: f64,
+    rev_n: f64,
     el: f64,
     el_n: f64,
     errors: f64,
@@ -63,6 +66,7 @@ pub struct Columns {
 pub struct Spec {
     pub approve: HashSet<String>,
     pub line_field: Option<String>,
+    pub rate_field: Option<String>,
     pub risk_field: Option<String>,
     pub segments: Vec<(String, Vec<f64>)>,
     pub mask: HashSet<String>,
@@ -84,6 +88,11 @@ impl Spec {
                 .collect(),
             line_field: s
                 .get("lineField")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .filter(|x| !x.is_empty()),
+            rate_field: s
+                .get("rateField")
                 .and_then(|x| x.as_str())
                 .map(String::from)
                 .filter(|x| !x.is_empty()),
@@ -157,6 +166,10 @@ fn num(v: &V) -> Option<f64> {
     } else {
         None
     }
+}
+/// sim-agg `share`: 16 and 0.16 both mean 16%
+fn share(x: Option<f64>) -> Option<f64> {
+    x.map(|v| if v > 1.0 { v / 100.0 } else { v })
 }
 fn add(m: &mut HashMap<String, f64>, k: String) {
     *m.entry(k).or_insert(0.0) += 1.0;
@@ -394,12 +407,8 @@ pub fn aggregate(
                 })
             };
             let line = pick(&spec.line_field);
-            let mut risk = pick(&spec.risk_field);
-            if let Some(r) = risk {
-                if r > 1.0 {
-                    risk = Some(r / 100.0);
-                }
-            }
+            let rate = share(pick(&spec.rate_field));
+            let risk = share(pick(&spec.risk_field));
             add(&mut side.outcomes, outcome);
             if let Some(v) = &ov {
                 let r = v.prop("reason");
@@ -422,6 +431,10 @@ pub fn aggregate(
                 if let Some(l) = line {
                     side.line += l;
                     side.line_n += 1.0;
+                    if let Some(r) = rate {
+                        side.rev += l * r;
+                        side.rev_n += 1.0;
+                    }
                     if let Some(r) = risk {
                         side.el += l * r;
                         side.el_n += 1.0;
@@ -546,6 +559,8 @@ fn merge_side(to: &mut Side, f: &Side) {
     to.approved += f.approved;
     to.line += f.line;
     to.line_n += f.line_n;
+    to.rev += f.rev;
+    to.rev_n += f.rev_n;
     to.el += f.el;
     to.el_n += f.el_n;
     to.errors += f.errors;
@@ -587,7 +602,7 @@ pub fn merge(to: &mut Agg, f: &Agg) {
     }
 }
 fn side_json(s: &Side) -> Value {
-    json!({ "approved": s.approved, "line": s.line, "lineN": s.line_n, "el": s.el, "elN": s.el_n, "errors": s.errors, "outcomes": s.outcomes, "reasons": s.reasons, "top": s.top })
+    json!({ "approved": s.approved, "line": s.line, "lineN": s.line_n, "rev": s.rev, "revN": s.rev_n, "el": s.el, "elN": s.el_n, "errors": s.errors, "outcomes": s.outcomes, "reasons": s.reasons, "top": s.top })
 }
 /// The API's Agg: `v` per version, `sw` per version against the first, segments with per-version arrays
 pub fn to_json(g: &Agg) -> Value {
@@ -790,6 +805,41 @@ mod tests {
             "วันเกิดเหตุ",
         ] {
             assert!(!is_personal_key(k), "{k}");
+        }
+    }
+
+    /// the same rows and totals as in simulation.test.ts of the API
+    #[test]
+    fn revenue_and_loss_of_the_approved_rows() {
+        let plan = Plan::load(&json!({ "recorded": true })).unwrap();
+        let spec = json!({
+            "approve": ["Approve"], "lineField": "line", "rateField": "rate", "riskField": "pd"
+        });
+        let rows = json!([
+            { "__recorded": { "outcome": "Approve", "line": 100000, "rate": 16, "pd": 0.02 } },
+            { "__recorded": { "outcome": "Approve", "line": 50000, "pd": 0.1 } },
+            { "__recorded": { "outcome": "Decline", "line": 70000, "rate": 20, "pd": 0.5 } },
+            { "__recorded": { "outcome": "Approve", "rate": 20, "pd": 0.5 } },
+            { "rate": "0.25", "__recorded": { "outcome": "Approve", "line": 20000, "pd": 5 } }
+        ]);
+        let rows = rows.as_array().unwrap();
+        let mut it = rows.iter().map(js::from_json).enumerate();
+        let (g, _, _) = aggregate(&[&plan], &Spec::load(&spec), &mut it).unwrap();
+        let mut all = Agg::new(1);
+        merge(&mut all, &g);
+        merge(&mut all, &g);
+        let out = to_json(&all);
+        for (k, want) in [
+            ("approved", 8.0),
+            ("line", 340000.0),
+            ("lineN", 6.0),
+            ("rev", 42000.0),
+            ("revN", 4.0),
+            ("el", 16000.0),
+            ("elN", 6.0),
+        ] {
+            let x = out["v"][0][k].as_f64().unwrap();
+            assert!((x - want).abs() < 1e-6, "{k}: {x}");
         }
     }
 

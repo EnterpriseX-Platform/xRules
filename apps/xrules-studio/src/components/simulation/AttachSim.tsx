@@ -10,7 +10,7 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { inProduct } from '@/lib/review-area';
 import { mayAttach } from './may-attach';
-import { pc, n0 } from './SimRun';
+import { pc, n0 } from './figures';
 
 export function AttachSim({ review }: { review: any }) {
   const can = useCan({ projectId: review.projectId }); const qc = useQueryClient();
@@ -33,7 +33,7 @@ export function AttachSim({ review }: { review: any }) {
     <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Simulation runs</div>
       {runs.map(x => <div key={x.id} className="mb-2">
         <Link href={`/p/${review.projectId}/simulations/${x.id}`} className="text-[#0f62fe] hover:underline">{x.name}</Link>
-        <div className="text-[13px] text-[#525252]">{n0(x.rows)} rows · approval {pc(x.aRate)} → {pc(x.bRate)} · {n0(x.approvedToDeclined)} approved to declined · {n0(x.declinedToApproved)} declined to approved</div>
+        <div className="text-[13px] text-[#525252]">{n0(x.rows)} rows · approval {pc(x.aRate)} → {pc(x.bRate)} · {n0(x.approvedToDeclined)} approved to declined · {n0(x.declinedToApproved)} declined to approved{x.versions?.length && x.versions.every((v: any) => v.profit != null) ? ` · profit ${x.versions.map((v: any) => n0(v.profit)).join(' → ')}` : ''}</div>
         {pending && may && <button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => attach.mutate({ id: x.id, detach: true })}>Remove</button>}
       </div>)}
       {pending && may && <div className="space-y-2">

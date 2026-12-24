@@ -76,7 +76,7 @@ const PATTERNS: Array<[RegExp, Hop, 'own'?]> = [
   [/^\/platform\/bulk\/([^/]+)/i, H.bulk],
   [/^\/platform\/flows\/([^/]+)/i, H.flow],
   [/^\/platform\/topics\/(?!(?:templates|start|assign)$)([^/]+)/i, H.topic, 'own'],
-  [/^\/platform\/monitor\/live\/([^/]+)\/(?:settings|expected)$/i, H.topic, 'own'],
+  [/^\/platform\/monitor\/live\/([^/]+)\/(?:settings|expected|outcomes)$/i, H.topic, 'own'],
   [/^\/migrate\/topics\/([^/]+)/i, H.topic, 'own'],
   [/^\/shadow\/topics\/([^/]+)/i, H.topic, 'own'],
   [/^\/platform\/dashboards\/(?!(?:templates|home|pinned|pref|fields|query|values|marks|export)$|starter(?::|%3a))([^/]+)/i, H.dashboard, 'own'],

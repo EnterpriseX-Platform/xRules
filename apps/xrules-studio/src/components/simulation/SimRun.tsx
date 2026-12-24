@@ -11,11 +11,9 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Empty, Status } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
+import { diff, n0, pc, pts } from './figures';
 
-export const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
-export const n0 = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocaleString('en-US'));
-const pts = (a?: number | null, b?: number | null) => (a == null || b == null ? '' : a === b ? '0' : `${b > a ? '+' : '−'}${(Math.abs(b - a) * 100).toFixed(1)} pts`);
-const diff = (a?: number | null, b?: number | null) => (a == null || b == null ? '' : a === b ? '0' : `${b > a ? '+' : '−'}${n0(Math.abs(b - a))}`);
+export { n0, pc };
 export const dur = (s?: number | null) => (s == null ? '—' : s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 export const STATUS: Record<string, string> = { QUEUED: 'Waiting to start', RUNNING: 'Running', PAUSED: 'Paused', CANCELLED: 'Cancelled', COMPLETED: 'Finished', FAILED: 'Failed' };
 

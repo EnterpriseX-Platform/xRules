@@ -11,9 +11,11 @@ import { dmn, exportDmn } from './dmn.js';
 import { strategyXml } from './strategy-xml.js';
 import { blaze, pega } from './planned.js';
 import { casesFrom, excel, isWorkbook, workbookText } from './excel.js';
+import { getPath, sameValue, tally, type Checked } from './reconcile.js';
 import { decisionDateIn } from '../../services/table-eval.js';
 import { dayOf, timeOf } from '../shadow.js';
 
+export { getPath, sameValue };
 export const IMPORTERS: Importer[] = [excel, strategyXml, dmn, blaze, pega];
 
 export function importers() {
@@ -48,8 +50,8 @@ async function inLine<T>(userId: string, fn: () => Promise<T>): Promise<T> {
 }
 type FileBody = { text?: string; base64?: string; fileName?: string; importer?: string; name?: string; fieldMap?: any };
 /** Read a file without creating anything: which importer, the mapping report and what would be made. For those who may make a project. */
-export async function preview(body: FileBody, user: AuthUser, tenant: any) {
-  if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules'); return inLine(user.userId, () => previewOf(body));
+export async function preview(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
+  if (body.projectId) await assertEdit(body.projectId, user, 'products'); else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules'); return inLine(user.userId, () => previewOf(body));
 }
 async function previewOf(body: FileBody) {
   const text = await textOf(body); const imp = pick(text, body.fileName, body.importer);
@@ -81,6 +83,8 @@ async function importOf(body: FileBody & { projectId?: string }, user: AuthUser,
     projectId = p.id;
   }
   const p = await assertProjectAccess(String(projectId), user, 'write');
+  // the file adds reasons beside those live products use: what callers get now is kept first
+  if (body.projectId) await (await import('../product-live.js')).keepLive(p.id);
   const res = await applyPlan(p.id, plan, user);
   // the mapping report travels with the topic it made (projects have no settings of their own)
   const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
@@ -119,22 +123,6 @@ export async function applyPlan(projectId: string, plan: ImportPlan, user: AuthU
 const pathSafe = (p: string) => String(p).replace(/\s+/g, '_');
 
 // ---------- rerun legacy cases and compare
-const norm = (v: any) => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v);
-const codeSet = (v: any) => new Set((Array.isArray(v) ? v : String(v ?? '').split(':')).map((x: any) => String(x).trim()).filter((x: string) => /^[A-Z]{1,3}\d{2,4}[A-Z]{0,3}$/.test(x)));
-export function sameValue(field: string, got: any, want: any) {
-  got = norm(got); want = norm(want);
-  if (want === null) return got === null;
-  if (got === null) return false;
-  if (codeSet(want).size && (/reason|code/i.test(field) || Array.isArray(got))) { const A = codeSet(got), B = codeSet(want); return A.size === B.size && [...A].every(x => B.has(x)); }
-  if (typeof want === 'number' || /^-?\d+(\.\d+)?$/.test(String(want))) return Math.abs(Number(got) - Number(want)) < 0.01;
-  return String(got).replace(/:\s+/g, ':').toLowerCase() === String(want).replace(/:\s+/g, ':').toLowerCase();
-}
-const own = (o: any, k: string) => (o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
-/** A result by its path, or by the only name that differs in capitals: "Expected limit" asks for "Limit". */
-export function getPath(o: any, p: string) {
-  const got = own(o, p) ?? String(p).split('.').reduce((x: any, k: string) => own(x, k), o); if (got !== undefined && got !== null) return got;
-  const near = Object.keys(o || {}).filter(k => k.toLowerCase() === p.toLowerCase()); return near.length === 1 ? o[near[0]] : got;
-}
 /** The cases of a workbook, or the decisions of another system, by the names the project has for its data. */
 export const casesIn = async (text: string, projectId: string) => casesFrom(text, await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true } }));
 type OldCase = { name?: string; scenario?: string; input: any; expected: Record<string, any>; at?: string };
@@ -143,32 +131,41 @@ export function onItsDay<C extends OldCase>(c: C): C { const day = c.at && !deci
 // "New12", "PortfolioMgmt 3: CLOP 80%" → "New", "PortfolioMgmt": the words before the first number
 const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] || '').replace(/[\s:_-]+$/, '').replace(/\s+/g, ' ').trim() || 'Cases';
 
-/** Run each case through a topic, compare with its expected values; also saves the cases as the topic's test cases. */
+/** The most cases one comparison runs. */
+export const CASE_LIMIT = 2000;
+/** Run each case through a topic and compare with its expected values, by field, by rule and by reason; unless keep is false, also saves the cases as the topic's test cases. */
 export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: OldCase[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
-  const cases: OldCase[] = ((typeof body.base64 === 'string' ? await casesIn(await textOf(body), t.projectId) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
-  const { runTopic, importCases } = await import('../topic-run.js');
+  const sent = (typeof body.base64 === 'string' ? await casesIn(await textOf(body), t.projectId) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]; const cases = sent.slice(0, CASE_LIMIT).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
+  const { runTopic, importCases, makes, topicSettings } = await import('../topic-run.js');
+  const set = topicSettings(t), count = tally(set.outputs, set.noReason.outcome);
   const rows: any[] = []; const byField = new Map<string, { pass: number; total: number }>(), groups = new Map<string, { cases: number; allPass: number; checks: number; pass: number }>();
   const started = Date.now();
   for (const c of cases) {
     const name = String(c.name || c.scenario || `Case ${rows.length + 1}`).trim();
-    let out: any = {}; let error: string | null = null;
-    try { out = (await runTopic(t.id, c.input || {})).output || {}; } catch (e: any) { error = String(e?.message || e); }
-    const diffs: { field: string; got: any; want: any }[] = []; let checks = 0, pass = 0;
+    let out: any = {}, trace: any[] = []; let error: string | null = null;
+    try { const res = await runTopic(t.id, c.input || {}); out = res.output || {}; trace = res.trace || []; } catch (e: any) { error = String(e?.message || e); }
+    const diffs: { field: string; got: any; want: any }[] = [], results: Checked[] = []; let checks = 0, pass = 0;
     for (const [k, want] of Object.entries(c.expected || {})) {
       if (body.fields && !body.fields.includes(k)) continue;
       if (want === null || want === undefined || want === '') continue;
-      checks++; const got = getPath(out, k); const ok = sameValue(k, got, want);
+      checks++; const got = getPath(out, k); const ok = sameValue(k, got, want); results.push({ field: k, ok, got, want });
       const f = byField.get(k) || { pass: 0, total: 0 }; byField.set(k, f); f.total++; if (ok) { f.pass++; pass++; } else diffs.push({ field: k, got: got === undefined ? null : got, want });
     }
+    if (!error) count.add(trace, out, c.expected || {}, results);
     const g = groups.get(groupOf(name)) || { cases: 0, allPass: 0, checks: 0, pass: 0 }; groups.set(groupOf(name), g); g.cases++; g.checks += checks; g.pass += pass; if (checks && pass === checks && !error) g.allPass++;
     rows.push({ name, checks, pass, error, diffs: diffs.slice(0, 60) });
   }
-  if (body.keep !== false) await importCases({ topicId: t.id, rows: cases.map(c => ({ name: String(c.name || c.scenario || ''), input: c.input || {}, expected: c.expected || {} })) }, user).catch(() => {});
+  const kept = body.keep === false ? null : await importCases({ topicId: t.id, rows: cases.map(c => ({ name: String(c.name || c.scenario || ''), input: c.input || {}, expected: c.expected || {} })) }, user).catch(() => null);
+  const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
+  const { byRule, byReason, skipped } = count.done(rules.map((r: any) => ({ id: r.id, name: r.name, type: String(r.type), definition: r.definition, makes: makes(r) })));
   const checks = rows.reduce((a, r) => a + r.checks, 0), pass = rows.reduce((a, r) => a + r.pass, 0);
-  const result = { topicId, at: new Date().toISOString(), ms: Date.now() - started, cases: rows.length, casesAllPass: rows.filter(r => r.checks && r.pass === r.checks && !r.error).length, checks, pass, byField: Object.fromEntries(byField), groups: Object.fromEntries(groups), rows };
-  await prisma.topic.update({ where: { id: t.id }, data: { settings: { ...((t.settings as any) || {}), migrationCompare: { ...result, rows: rows.slice(0, 500) } } as any } }).catch(() => {});
+  const result = { topicId, at: new Date().toISOString(), ms: Date.now() - started, cases: rows.length, left: sent.length - cases.length, kept: !!kept, casesAllPass: rows.filter(r => r.checks && r.pass === r.checks && !r.error).length, checks, pass, byField: Object.fromEntries(byField), byRule, byReason, skipped, groups: Object.fromEntries(groups), rows };
+  // the cases that differ are kept first; the settings are read again, since they may have changed while the cases ran
+  const differs = (r: any) => r.error || r.diffs.length; const first = rows.length > 500 ? [...rows.filter(differs), ...rows.filter(r => !differs(r))].slice(0, 500) : rows;
+  const now = await prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } });
+  await prisma.topic.update({ where: { id: t.id }, data: { settings: { ...(((now || t).settings as any) || {}), migrationCompare: { ...result, rows: first } } as any } }).catch(() => {});
   return result;
 }
 

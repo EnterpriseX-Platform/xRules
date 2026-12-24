@@ -3,6 +3,7 @@
 // their ranges and steps, and the targets; the run tries settings over past applications with a bad flag and shows the
 // efficient frontier, the best candidates, one candidate against Live, and Create draft (working copies; tests and approval follow).
 import { NotPerformed } from '@/components/simulation/NotPerformed';
+import { amountOf, badColumn, columnsQuery, numberResults } from '@/components/simulation/run-fields';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -11,6 +12,7 @@ import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Responsive
 import { api } from '@/lib/api';
 import { namesOf, withDetails } from '@/lib/pick';
 import { useCan } from '@/lib/perms';
+import { useTerms } from '@/lib/terms';
 import { PageHead, Panel, Btn, Input, Notice, SearchBox, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Empty, Status } from '@/components/ui/frame';
 import { Select } from '@/components/ui/Select';
@@ -25,6 +27,7 @@ const MOST = 8;
 const small = 'text-[12px] leading-4 text-[#6f6f6f]';
 const word = 'block text-[12px] text-[#525252] mb-1.5';
 const isNum = (s: string) => s.trim() !== '' && Number.isFinite(Number(s));
+const plain = (s: string) => s.replace(/[,\s]/g, '');   // 1,500,000
 /** What keeps a chosen number from being varied; '' = nothing. */
 const rangeFault = (p: Param) => (!isNum(p.min) || !isNum(p.max) || !isNum(p.step) ? 'needs a lowest, a highest and a step' : Number(p.min) > Number(p.max) ? 'has its lowest above its highest' : '');
 
@@ -52,6 +55,9 @@ export default function OptimisePage() {
   const [objective, setObjective] = useState('approval');
   const [minApproval, setMinApproval] = useState('');
   const [maxBad, setMaxBad] = useState('3');
+  const [lineCap, setLineCap] = useState('');
+  const [maxTotal, setMaxTotal] = useState('');
+  const [sample, setSample] = useState('');
   const [margin, setMargin] = useState('6');
   const [loss, setLoss] = useState('75');
   const [budget, setBudget] = useState('150');
@@ -62,28 +68,38 @@ export default function OptimisePage() {
 
   const nums = useQuery({ queryKey: ['opt-numbers', topicId], enabled: !!topicId, queryFn: () => api.get<any>(`/optimisations/numbers?topic_id=${topicId}`) });
   useEffect(() => { setParams([]); }, [topicId]);
+  // the fields to choose from: the numbers the product answers with, and the columns of the data set
+  const { data: topic, isError: noTopic } = useQuery({ queryKey: ['topic', topicId], enabled: !!topicId, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const { label } = useTerms(projectId); const results = useMemo(() => numberResults(topic), [topic]);
+  useEffect(() => { setLineCap(''); setLimitField(amountOf(results)); }, [topicId, topic?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = useQuery(columnsQuery(projectId, datasets.find(d => d.id === dataset))); const cols = columns.data;
+  useEffect(() => { if (cols?.length) setBadField(v => (cols.some(c => c.name === v) ? v : badColumn(cols))); }, [cols]);
 
   const toggle = (p: Omit<Param, 'min' | 'max' | 'step'>) => setParams(ps => ps.some(x => x.id === p.id) ? ps.filter(x => x.id !== p.id) : ps.length >= MOST ? ps : [...ps, { ...p, ...defaultRange(p.current) }]);
   const setP = (id: string, k: 'min' | 'max' | 'step' | 'label', v: string) => setParams(ps => ps.map(p => p.id === id ? { ...p, [k]: v } : p));
 
   const start = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/optimisations', {
     projectId, name: name || undefined, topicId, dataset, badField: badField.trim(), limitField: limitField.trim() || null,
-    approve: approve.split(',').map(s => s.trim()).filter(Boolean), budget: Number(budget) || 150,
-    targets: { objective, minApproval: minApproval === '' ? null : Number(minApproval) / 100, maxBadRate: maxBad === '' ? null : Number(maxBad) / 100 },
+    approve: approve.split(',').map(s => s.trim()).filter(Boolean), budget: Number(budget) || 150, sample: Number(plain(sample)) || undefined,
+    targets: { objective, minApproval: minApproval === '' ? null : Number(minApproval) / 100, maxBadRate: maxBad === '' ? null : Number(maxBad) / 100, lineCap: lineCap.trim() || null, maxTotalLimit: plain(maxTotal) === '' ? null : Number(plain(maxTotal)) },
     economics: { margin: Number(margin) / 100, loss: Number(loss) / 100 },
     params: params.map(p => ({ ...p, min: Number(p.min), max: Number(p.max), step: Number(p.step) })),
   }), onSuccess: (r: any) => { setRunId(r.id); runs.refetch(); } });
 
   const q = filter.trim().toLowerCase();
-  const byLimit = objective === 'limit' || objective === 'profit';   // both are sums of the limit in the result
+  const byLimit = objective === 'limit' || objective === 'profit' || !!lineCap.trim() || !!plain(maxTotal);   // each of them reads the limit in the result
   const faulty = params.find(rangeFault);
-  const why = !can('products') ? 'Your teams may not start a run' : !topicId ? 'Choose a product' : !dataset ? 'Choose past applications' : !badField.trim() ? 'Name the bad flag column'
-    : byLimit && !limitField.trim() ? 'Name the limit in the result' : !params.length ? 'Choose a number that may vary' : faulty ? `${faulty.label} ${rangeFault(faulty)}` : '';
+  const why = !can('products') ? 'Your teams may not start a run' : !topicId ? 'Choose a product' : !dataset ? 'Choose past applications' : !cols && !columns.isError ? 'Reading the columns of the data set' : !badField.trim() ? 'Choose the bad flag column'
+    : byLimit && !limitField.trim() ? 'Choose the limit in the result' : plain(maxTotal) && !(Number(plain(maxTotal)) >= 0) ? 'Total limit at most needs a number' : plain(sample) && !/^[1-9]\d*$/.test(plain(sample)) ? 'Applications to use needs a whole number' : !params.length ? 'Choose a number that may vary' : faulty ? `${faulty.label} ${rangeFault(faulty)}` : '';
   const productName = (id?: string) => (topics.data || []).find((t: any) => t.id === id)?.name;
   const dataName = (id?: string) => (setNames || []).find(d => d.id === id)?.name;
   const view = useRef<HTMLDivElement>(null);
   useEffect(() => { if (runId) view.current?.scrollIntoView?.({ block: 'start' }); }, [runId]);
-  const limitInput = <Input id="o-limit" label="Limit in the result" value={limitField} onChange={setLimitField} mono placeholder="linetotal" />;
+  // a product whose rules name no number (a flow answers for it), or that could not be read, leaves the name to be typed
+  const field = (id: string, title: string, value: string, set: (v: string) => void, none: string, not = '') => ((topic || noTopic) && !results.length ? <Input id={id} label={title} value={value} onChange={set} mono />
+    : <div><label htmlFor={id} className={word}>{title}</label>
+      <Select id={id} value={value} onChange={e => set(e.target.value)} disabled={!topic} className="w-full h-10"><option value="">{none}</option>{results.filter(x => x.value !== not).map(x => <option key={x.value} value={x.value}>{x.label === x.value ? label(x.value) : x.label}</option>)}</Select></div>);
+  const limitInput = field('o-limit', 'Limit in the result', limitField, v => { setLimitField(v); if (v === lineCap) setLineCap(''); }, byLimit ? 'Choose' : 'None');
   return (
     <div className="page-pad">
       <PageHead title="Strategy optimiser"
@@ -99,7 +115,9 @@ export default function OptimisePage() {
           <div><label className={word}>Past applications</label>
             <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name}{d.rowCount == null ? '' : ` · ${n0(d.rowCount)} rows`}</option>)}</Select>
             {!!setNames && !datasets.length && <div className="mt-1.5 text-[13px] text-[#525252]">No data set here yet. <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/data-sets`}>Open data sets</Link></div>}</div>
-          <Input id="o-bad" label="Bad flag column" value={badField} onChange={setBadField} mono />
+          {columns.isError || (cols && !cols.length) ? <Input id="o-bad" label="Bad flag column" value={badField} onChange={setBadField} mono />
+            : <div><label htmlFor="o-bad" className={word}>Bad flag column</label>
+              <Select id="o-bad" value={cols ? badField : ''} onChange={e => setBadField(e.target.value)} disabled={!cols} className="w-full h-10"><option value="">Choose</option>{(cols || []).map(c => <option key={c.name} value={c.name}>{c.name}</option>)}</Select></div>}
         </section>
 
         <section className="p-4 space-y-4">
@@ -115,6 +133,8 @@ export default function OptimisePage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <Input id="o-maxb" label="Bad rate at most (%)" value={maxBad} onChange={setMaxBad} />
             <Input id="o-mina" label="Approval rate at least (%)" value={minApproval} onChange={setMinApproval} />
+            {field('o-cap', 'Line never above', lineCap, setLineCap, 'None', limitField)}
+            <Input id="o-maxt" label="Total limit at most" value={maxTotal} onChange={setMaxTotal} />
           </div>
           <div>
             <div className={word}>Numbers that may vary{params.length ? ` · ${params.length} of ${MOST}` : ''}</div>
@@ -170,7 +190,10 @@ export default function OptimisePage() {
               <Input id="o-margin" label="Margin on a good limit (%)" value={margin} onChange={setMargin} />
               <Input id="o-loss" label="Loss on a bad limit (%)" value={loss} onChange={setLoss} />
             </div>
-            <Input id="o-budget" label="Settings to try" value={budget} onChange={setBudget} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input id="o-budget" label="Settings to try" value={budget} onChange={setBudget} />
+              <Input id="o-sample" label="Applications to use" value={sample} onChange={setSample} />
+            </div>
             <Input id="o-name" label="Name of the run" value={name} onChange={setName} placeholder="Optimise" />
           </div>
         </details>
@@ -196,7 +219,7 @@ export default function OptimisePage() {
 
 function RunView({ id, projectId }: { id: string; projectId: string }) {
   const run = useQuery({ queryKey: ['optimisation', id], queryFn: () => api.get<any>(`/optimisations/${id}`), refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false) });
-  const can = useCan({ projectId });
+  const can = useCan({ projectId }); const { label } = useTerms(projectId);
   const [pick, setPick] = useState<number | null>(null);
   const r = run.data?.result; const c = run.data?.config;
   useEffect(() => { setPick(r?.best ?? null); }, [id, r?.best]);
@@ -217,7 +240,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
     <>
       <Panel title={run.data.name} className="mb-4">
         <NotPerformed of={r.notPerformed} />
-        <div className="text-[14px] text-[#525252] mb-3">{r.evaluated} settings tried over {n0(r.rows)} applications{r.method === 'grid' ? ', every combination' : ''} · Live is {r.live?.release || 'the working copies'}{tgt.maxBadRate != null ? ` · bad rate at most ${pc(tgt.maxBadRate)}` : ''}{tgt.minApproval != null ? ` · approval at least ${pc(tgt.minApproval)}` : ''}</div>
+        <div className="text-[14px] text-[#525252] mb-3">{r.evaluated} settings tried over {n0(r.rows)} applications{r.method === 'grid' ? ', every combination' : ''} · Live is {r.live?.release || 'the working copies'}{tgt.maxBadRate != null ? ` · bad rate at most ${pc(tgt.maxBadRate)}` : ''}{tgt.minApproval != null ? ` · approval at least ${pc(tgt.minApproval)}` : ''}{tgt.lineCap ? ` · line never above ${label(tgt.lineCap)}` : ''}{tgt.maxTotalLimit != null ? ` · total limit at most ${n0(tgt.maxTotalLimit)}` : ''}</div>
         <div className="h-[340px]">
           <ResponsiveContainer width="100%" height="100%">
             <ScatterChart margin={{ top: 10, right: 20, bottom: 30, left: 10 }}>
@@ -238,13 +261,13 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
 
       <section className="my-8">
         <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Candidates</h2>
-        <Table search={false} head={['Candidate', { label: 'Approval', right: true }, { label: 'Bad rate', right: true }, { label: 'Total limit', right: true }, { label: 'Profit', right: true }, 'Targets']}
+        <Table search={false} head={['Candidate', { label: 'Approval', right: true }, { label: 'Bad rate', right: true }, { label: 'Total limit', right: true }, ...(tgt.lineCap ? [{ label: 'Over the limit', right: true }] : []), { label: 'Profit', right: true }, 'Targets']}
           empty={(r.candidates || []).length ? null : <Empty>No setting could be tried without errors</Empty>}>
-          {live && <tr className="text-[#525252]"><Td>Live</Td><Td className="text-right">{pc(live.approvalRate)}</Td><Td className="text-right">{pc(live.badRate, 2)}</Td><Td className="text-right">{n0(live.totalLimit)}</Td><Td className="text-right">{n0(live.profit)}</Td><Td /></tr>}
+          {live && <tr className="text-[#525252]"><Td>Live</Td><Td className="text-right">{pc(live.approvalRate)}</Td><Td className="text-right">{pc(live.badRate, 2)}</Td><Td className="text-right">{n0(live.totalLimit)}</Td>{tgt.lineCap && <Td className="text-right">{n0(live.overLimit || 0)}</Td>}<Td className="text-right">{n0(live.profit)}</Td><Td /></tr>}
           {(r.candidates || []).map((i: number) => { const p = pts[i]; const mark = [i === r.best && 'Best', front.has(i) && 'on the frontier'].filter(Boolean).join(', '); return (
             <tr key={i} onClick={() => setPick(i)} aria-current={pick === i ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]">
               <Td className="py-1.5"><button type="button" className="text-left text-[#0f62fe] hover:underline">Candidate {i + 1}</button>{mark && <div className={small}>{mark[0].toUpperCase() + mark.slice(1)}</div>}</Td>
-              <Td className="text-right">{pc(p.m.approvalRate)}</Td><Td className="text-right">{pc(p.m.badRate, 2)}</Td><Td className="text-right">{n0(p.m.totalLimit)}</Td><Td className="text-right">{n0(p.m.profit)}</Td>
+              <Td className="text-right">{pc(p.m.approvalRate)}</Td><Td className="text-right">{pc(p.m.badRate, 2)}</Td><Td className="text-right">{n0(p.m.totalLimit)}</Td>{tgt.lineCap && <Td className="text-right">{n0(p.m.overLimit || 0)}</Td>}<Td className="text-right">{n0(p.m.profit)}</Td>
               <Td>{p.f ? 'Met' : 'Missed'}</Td>
             </tr>); })}
         </Table>
@@ -264,7 +287,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
             <div className="min-w-0 text-[14px]">
               {!cmp.data ? <div className="text-[#525252]">{cmp.error ? String((cmp.error as any).message) : 'Running Live and this candidate over the applications'}</div> : (
                 <Table search={false} head={['', { label: 'Live', right: true }, { label: 'Candidate', right: true }]}>
-                    {[['Approved', (m: any) => `${n0(m.approved)} · ${pc(m.approvalRate)}`], ['Bad rate', (m: any) => `${m.bads} · ${pc(m.badRate, 2)}`], ['Total limit', (m: any) => n0(m.totalLimit)], ['Profit', (m: any) => n0(m.profit)]].map(([k, f]: any) =>
+                    {[['Approved', (m: any) => `${n0(m.approved)} · ${pc(m.approvalRate)}`], ['Bad rate', (m: any) => `${m.bads} · ${pc(m.badRate, 2)}`], ['Total limit', (m: any) => n0(m.totalLimit)], ...(tgt.lineCap ? [['Over the limit', (m: any) => n0(m.overLimit || 0)]] : []), ['Profit', (m: any) => n0(m.profit)]].map(([k, f]: any) =>
                       <tr key={k}><Td>{k}</Td><Td className="text-right">{f(cmp.data.live)}</Td><Td className="text-right">{f(cmp.data.candidate)}</Td></tr>)}
                     <tr><Td>Now approved</Td><Td /><Td className="text-right">{cmp.data.moves.nowApproved} · {cmp.data.moves.badsIn} bad</Td></tr>
                     <tr><Td>Now declined</Td><Td /><Td className="text-right">{cmp.data.moves.nowDeclined} · {cmp.data.moves.badsOut} bad</Td></tr>

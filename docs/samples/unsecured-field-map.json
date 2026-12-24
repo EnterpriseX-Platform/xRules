@@ -1,0 +1,25 @@
+{
+  "inputs": [
+    { "from": "age", "to": "App.Age" },
+    { "from": "monthly_income", "to": "App.MonthlyIncome" },
+    { "from": "monthly_debt", "to": "App.MonthlyDebt" },
+    { "from": "blacklisted", "to": "App.Blacklisted" },
+    { "from": "worst_dpd_12m", "to": "App.WorstDPD12M" },
+    { "from": "customer_type", "to": "App.CustomerType", "values": { "existing": "E", "new": "N" } },
+    { "from": "bureau_record", "to": "App.BureauRecord", "values": { "hit": "H", "no_hit": "N" } },
+    { "from": "pre_approved", "to": "App.OfferFlag" },
+    { "from": "credit_score", "to": "App.Score" }
+  ],
+  "outputs": [
+    { "to": "segment", "from": "Calc.Segment", "values": { "ETBP": "ETB pre-approved" } },
+    { "to": "journey", "from": "Calc.Journey" },
+    { "to": "dsr", "from": "Calc.DSR" },
+    { "to": "max_line", "from": "Calc.MaxLine" },
+    { "to": "risk_grade", "from": "Calc.Grade" },
+    { "to": "interest_rate", "from": "Out.Rate" },
+    { "to": "approved_line", "from": "Out.Line" },
+    { "to": "reasons", "from": "Out.RejectCodes" },
+    { "to": "reasons", "from": "Out.ScoreCodes" },
+    { "to": "reasons", "from": "Out.ReviewCodes" }
+  ]
+}
