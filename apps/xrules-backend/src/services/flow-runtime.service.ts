@@ -468,7 +468,7 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
         const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Number(data.timeoutMs) || 10_000);
         const undo = bought(opts.__calls, cur);
         try {
-          const r = await safeFetch(url, over ? { method, body, signal: ac.signal, headers: over.headers, redirect: 'manual' } : { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } })
+          const r = await safeFetch(url, over ? { method, body, signal: ac.signal, headers: over.headers, redirect: 'manual' } : { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } }, { tls: over?.tls })
             .catch(e => { if (e instanceof ValidationError) undo(); throw e; });   // refused before it was sent
           const text = await r.text();
           let parsed: any = text; try { parsed = JSON.parse(text); } catch {}
