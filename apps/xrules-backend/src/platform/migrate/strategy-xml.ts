@@ -200,6 +200,7 @@ export const strategyXml: Importer = {
       importer: 'strategy-xml', name: opts.name || 'Imported strategy',
       topics: [{ name: opts.name || 'Imported strategy', steps: calls.map((c, i) => ({ name: c.name, rules: [{ name: `${c.name} (imported)`, type: 'SCRIPT' as const, definition: { source: stepSource(model, [c.value], fm), language: 'javascript', timeoutMs: 20000 }, imported: { kind: 'strategy-step', call: c.value, index: i } }] })) }],
       reference: tables, words, reasons, report, model,
+      fields: Object.entries<any>(model.chars).map(([path, c]) => ({ path, type: c.type === 1 ? 'number' as const : 'text' as const })),
     };
   },
 };

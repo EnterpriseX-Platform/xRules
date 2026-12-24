@@ -48,6 +48,21 @@ export function stepOf(trace: TraceStep[], field: string): TraceStep | null {
   return last;
 }
 const low = (s: any) => String(s ?? '').trim().toLowerCase();
+/** Whose answer it is when the steps of the run were not kept, and when a limit of the product changed it after the last step. */
+export const UNKNOWN = '?', LIMITS = 'limits';
+type Words = { result?: string | null; decision?: string | null; reasons?: string | null; reasonText?: string | null };
+/** The id of the rule or flow that gave one result of a run, '' when no step did. A list of reasons counts for the rule of the first of them.
+ *  A step that was skipped, on a day it is not valid, gave nothing. names: the words that receive the decision and the reasons. */
+export function giver(trace: (TraceStep & { skipped?: any })[] | null | undefined, field: string, out: any, names: Words = {}): string {
+  if (!trace) return UNKNOWN; const ran = trace.filter(s => !s.skipped), last = (ok: (s: TraceStep) => boolean) => [...ran].reverse().find(ok)?.id;
+  const is = (...xs: (string | null | undefined)[]) => xs.some(x => !!x && low(x) === low(field)); const top = out?.reason ? String(out.reason) : '';
+  const raised = top ? last(s => !!s.added?.includes(top)) : undefined, decided = last(s => !!s.decision);
+  if (decided === LIMITS && is('reason', 'reasonText', 'outcome', 'decisionResult', names.decision, names.result, names.reasonText)) return LIMITS;
+  if (is('reasons', 'reason', 'reasonText', names.reasons, names.reasonText)) return raised ?? '';
+  // a step that sets the word of the result itself keeps it
+  const set = is('outcome', 'decisionResult', names.decision) ? undefined : stepOf(ran, field)?.id;
+  return set ?? (is('outcome', 'decisionResult', names.decision, names.result) ? decided ?? raised ?? '' : '');
+}
 const NO_REASON = 'No reason raised', NO_RULE = 'No rule gives it';
 
 /** Counts the compared cases by rule and by reason. names: the words that receive the decision and the reasons (topicSettings().outputs);

@@ -14,6 +14,8 @@ export type ImportPlan = {
   model?: any;
   /** what was made of each table, for a file whose columns have to be told apart (excel.ts) */
   tables?: any[];
+  /** the names of the other system a field map can pair with the words of a project */
+  fields?: { path: string; type: 'number' | 'text' }[];
   /** test cases found in the file */
   cases?: { name: string; input: any; expected: Record<string, any> }[];
 };

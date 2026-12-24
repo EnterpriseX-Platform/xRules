@@ -12,6 +12,7 @@ import { strategyXml } from './strategy-xml.js';
 import { blaze, pega } from './planned.js';
 import { casesFrom, excel, isWorkbook, workbookText } from './excel.js';
 import { getPath, sameValue, tally, type Checked } from './reconcile.js';
+import { FIELDS_MAX } from './pairing.js';
 import { decisionDateIn } from '../../services/table-eval.js';
 import { dayOf, timeOf } from '../shadow.js';
 import { zoneOf, type Zone } from '../decision-day.js';
@@ -60,7 +61,7 @@ async function previewOf(body: FileBody) {
   return { importer: { key: imp.key, name: imp.name }, name: plan.name, summary: summary(plan), report: plan.report,
     topics: plan.topics.map(t => ({ name: t.name, steps: t.steps.map(s => ({ name: s.name, rules: s.rules.map(r => ({ name: r.name, type: r.type })) })) })),
     reference: (plan.reference || []).map(r => ({ name: r.name, type: r.type, rows: r.definition?.rules?.length || 0 })),
-    ...(plan.tables && { tables: plan.tables }), cases: plan.cases?.length || 0 };
+    ...(plan.tables && { tables: plan.tables }), ...(plan.fields?.length && { fields: plan.fields.slice(0, FIELDS_MAX), fieldsLeft: Math.max(0, plan.fields.length - FIELDS_MAX) }), cases: plan.cases?.length || 0 };
 }
 
 /** Create a new project from a file: words, reasons, a steps topic per plan topic, reference tables, and the report. */
@@ -88,7 +89,7 @@ async function importOf(body: FileBody & { projectId?: string }, user: AuthUser,
   if (body.projectId) await (await import('../product-live.js')).keepLive(p.id);
   const res = await applyPlan(p.id, plan, user);
   // the mapping report travels with the topic it made (projects have no settings of their own)
-  const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
+  const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), by: user.email || user.userId, byId: user.userId, summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
   for (const m of res.topics) await prisma.topic.update({ where: { id: m.topicId }, data: { settings: { migration } as any } }).catch(() => {});
   await (await import('../../services/governance.service.js')).audit(p.id, user, 'project.import', 'project', p.id, { file: body.fileName || null, importer: imp.key, products: res.topics.map(t => t.name) });
   // the cases in the file are run at once, so the first thing seen is how far the import answers as the file says
@@ -180,8 +181,10 @@ export async function lastCompare(topicId: string, user: AuthUser) {
 
 export async function projectMigration(projectId: string, user: AuthUser) {
   const p: any = await assertProjectAccess(projectId, user);
-  const topics = await onlySeen('topic', await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, projectId: true, name: true, settings: true }, orderBy: { createdAt: 'asc' } }), user);
-  return { projectId: p.id, topics: topics.map((t: any) => ({ id: t.id, name: t.name, migration: (t.settings as any)?.migration || null, compare: (t.settings as any)?.migrationCompare || null })) };
+  const topics = await onlySeen('topic', await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, projectId: true, name: true, product: true, settings: true }, orderBy: { createdAt: 'asc' } }), user);
+  const { canSign, signOffs } = await import('./report.js'); const imported = topics.filter((t: any) => t.settings?.migration), signed = await signOffs(imported, p.workspaceId);
+  const mine = new Set((await Promise.all(imported.map(async (t: any) => ((await canSign(t, user, p.workspaceId)) ? t.id : null)))).filter(Boolean));
+  return { projectId: p.id, topics: topics.map((t: any) => ({ id: t.id, name: t.name, migration: (t.settings as any)?.migration || null, compare: (t.settings as any)?.migrationCompare || null, signoff: signed.get(t.id)?.[0] ?? null, canSign: mine.has(t.id) })) };
 }
 
 // ---------- AI-assisted field mapping: only the model configured for this workspace, never a hosted cloud model

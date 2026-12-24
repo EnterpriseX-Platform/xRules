@@ -119,3 +119,22 @@ test('test cases made of requests say which personal data stays in them, of the 
   await add(); await until(() => /1 test cases are kept/.test(page()), 'kept'); assert.match(page(), /kept with the product\. Personal data stays in them: applicant\.phone, full_name\. Open Test/); assert.deepEqual(s.sent[0], ['/shadow/topics/t1/cases', { ids: ['r1'] }]);
   kept = []; await add(); await until(() => !/Personal data/.test(page()), 'nothing personal'); assert.match(page(), /kept with the product\. Open Test/);
 });
+
+test('how often both agree by result and by rule, and what the old system answers in another way', async t => {
+  let baselineAt: string | null = null; const rates = { byField: [{ field: 'limit', total: 200, same: 150 }, { field: 'decision', total: 200, same: 200 }], byRule: [{ ruleId: 'r7', name: 'Pricing', kind: 'rule', total: 200, same: 150 }, { ruleId: null, name: 'No rule gives it', kind: null, total: 200, same: 200 }], counted: 200, moved: 1 };
+  const moved = { ...row, id: 'm1', key: 'OLD-9', changes: [{ field: 'limit', was: 5, now: 6 }] }; const s = await open(t, { view: () => ({ ...overview({}, { ...run, baselineAt }), ...rates }), rows: () => ({ total: 1, page: 0, size: 50, rows: [baselineAt ? moved : row] }),
+    post: () => ({ baselineAt, requests: 300 }) });
+  assert.match(page(), /By result200 of 299 requests/); assert.match(page(), /limit20075\.0%50/); assert.match(page(), /decision200100%0/); assert.match(page(), /Pricing20075\.0%50/); assert.match(page(), /No rule gives it/); assert.equal(document.querySelector('a[href$="/rules/r7"]')?.textContent, 'Pricing'); assert.doesNotMatch(page(), /Old answer changed/);
+  await press('limit'); await until(() => /limit differs/.test(page()), 'the requests with that result'); assert.ok(s.asked.some(u => /show=open&page=0&field=limit$/.test(u)));
+
+  await menu('Set baseline'); assert.equal(s.sent.length, 0, 'asked first'); baselineAt = '2026-12-05T00:00:00Z'; await inDialog('Set baseline'); await until(() => /Old answer changed \(1\)/.test(page()), 'the list'); assert.deepEqual(s.sent[0], ['/shadow/topics/t1/baseline', {}]); assert.equal(document.querySelector('[role=dialog]'), null);
+  await act(async () => { (Array.from(document.querySelectorAll('button')).find(b => /^Old answer changed/.test(b.textContent || '')) as HTMLButtonElement).click(); }); await until(() => /limit: 5 → 6/.test(page()), 'the change'); assert.match(page(), /Baseline → now/);
+});
+
+test('the steps of a request are run when asked for, and say when the answer is another one now', async t => {
+  const { createRoot } = await import('react-dom/client'); const { api } = await import('@/lib/api'); const { Steps } = await import('./Match'); const sent: string[] = [];
+  (api as any).post = async (u: string) => { sent.push(u); return { error: null, sameAsKept: false, steps: [{ seq: 1, nodeId: 'r7', kind: 'step', label: 'Pricing step', status: 'ok', output: { limit: 5 } }] }; };
+  const qc = new QueryClient(); const root = createRoot(document.getElementById('root')!); t.after(async () => { await act(async () => root.unmount()); qc.clear(); });
+  await act(async () => { root.render(<QueryClientProvider client={qc}><Steps at="/shadow/topics/t1" id="r1" /></QueryClientProvider>); }); assert.equal(sent.length, 0);
+  await press('Show steps'); await until(() => /Pricing step/.test(page()), 'the steps'); assert.deepEqual(sent, ['/shadow/topics/t1/rows/r1/trace']); assert.match(page(), /another answer now/);
+});

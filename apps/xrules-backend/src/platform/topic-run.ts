@@ -120,7 +120,7 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
     return p;
   };
   return {
-    topic: t, set, release: release ? { id: release.id, name: release.name } : null,
+    topic: t, set, release: release ? { id: release.id, name: release.name } : null, plan,
     async decide(input: any, { asOf, ...o }: { lines?: boolean; asOf?: Date; run?: Run } = {}): Promise<{ output: any; trace: any[] }> {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
       const [prep, day] = await Promise.all([prepFor(product), dayFor(t.projectId, input, set, { day: opts.day, asOf })]);

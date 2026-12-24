@@ -105,7 +105,7 @@ function namesItsReasons(b: Body, source: () => string[]): boolean {
 
 // ---------------------------------------------------------------- the models and offers that answer for it
 /** What a rule or a step asks a model or an offer set for: the version of the model that answers now (another one can go live at any time), and the offers. */
-async function answersFor(b: Body): Promise<string[]> {
+export async function answersFor(b: Body): Promise<string[]> {
   const d: any = b.content, graph = graphOf(b), out: string[] = []; const own = { workspace: { projects: { some: { id: b.projectId } } } };
   const kindOf = (n: any) => String(n?.type || n?.data?.kind || '').toLowerCase(); const offers = b.type === 'NEXT_BEST_OFFER' ? [d?.setId] : (graph?.nodes ?? []).filter((n: any) => kindOf(n) === 'nextbestoffer').map((n: any) => n.data?.setId);
   for (const id of [...new Set(offers.filter(Boolean).map(String))] as string[]) {
