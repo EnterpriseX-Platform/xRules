@@ -21,7 +21,7 @@ import { ksAuc } from './ranking.js';
 
 export type Line = { ok: boolean; name: string; detail?: string; value?: any };
 export type SuiteResult = { key: string; artifact: string; artifactType: 'topic' | 'scorecard' | 'api'; artifactName: string; team: string; suite: string; blocking: boolean; lines: Line[]; ok: boolean; ms: number; reused?: boolean; at: string };
-type Artifact = { id: string; type: 'topic' | 'scorecard' | 'api'; name: string; hash: string; topicId?: string; item?: any; refRule?: any; pin?: any; op?: any };
+type Artifact = { id: string; type: 'topic' | 'scorecard' | 'api'; name: string; hash: string; topicId?: string; /** run beside the system it replaces */ beside?: boolean; item?: any; refRule?: any; pin?: any; op?: any };
 
 const sha = (x: any) => createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 16);
 const key = (projectId: string, product: string) => `${projectId}:${product}`;
@@ -39,7 +39,9 @@ async function artifactsOf(projectId: string, product: string): Promise<{ topics
   for (const t of topics) {
     const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
     const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, input: true, expectations: true }, orderBy: { id: 'asc' } });
-    list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.input, c.expectations])]) });
+    const old = await prisma.shadowRun.findUnique({ where: { topicId: t.id }, select: { endedAt: true } });
+    const beside = !!old && (!old.endedAt || !!(await prisma.shadowAnswer.findFirst({ where: { topicId: t.id }, select: { id: true } })));   // after the end as long as requests are kept
+    list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, ...(beside && { beside }), hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.input, c.expectations])]) });
     for (const r of rules) {
       const ref: any = r.libraryRef; if (!ref?.itemId) continue;
       const item = await prisma.rule.findUnique({ where: { id: ref.itemId } });
@@ -104,6 +106,8 @@ async function scorecardRows(a: Artifact, x: Ctx, version?: any) {
   return { rows, c };
 }
 
+/** Only for a product that is run beside the system it replaces. */
+const BESIDE = 'Match with the old system';
 const SUITES: Record<string, Suite[]> = {
   scorecard: [
     { suite: 'Reference match', team: TEAMS.RISK, blocking: true, run: async (a, x) => {
@@ -326,10 +330,18 @@ const SUITES: Record<string, Suite[]> = {
       return [{ ok: rel.length >= 1, name: rel.length ? `${rel.length} earlier release${rel.length > 1 ? 's' : ''} to roll back to (latest ${rel[0].name})` : 'No earlier release to roll back to' },
         { ok: !!drill, name: drill ? `Rollback drill recorded ${new Date(drill.at).toISOString().slice(0, 10)} by ${drill.by}${drill.note ? `: ${drill.note}` : ''}` : 'No rollback drill recorded' }];
     } },
+    { suite: BESIDE, team: TEAMS.CP, blocking: false, run: async (a, x) => {
+      const m = await (await import('./shadow.js')).matchNow(a.id); if (!m) return [{ ok: false, name: 'Not run beside another system' }];
+      const least = x.cfg.shadowRequestsMin ?? 100, target = x.cfg.shadowMatchMin ?? 0.95; const about = [m.since && `compared since ${m.since.toISOString().slice(0, 16).replace('T', ' ')} UTC`, m.older && `${m.older} answered by an earlier version, not counted`].filter(Boolean).join('; ');
+      return [{ ok: m.total > 0 && m.total >= least, name: `${m.total} request${m.total === 1 ? '' : 's'} answered by what is approved now (at least ${least})`, ...(about && { detail: about }) },
+        ...(m.total ? [{ ok: m.right / m.total >= target, name: `${pct(m.right / m.total)} the same as the old system, or accepted by a person (target ${pct(target)})`, value: m.right / m.total }] : [])];
+    } },
     { suite: 'Evidence report', team: TEAMS.AUDIT, blocking: false, run: async () => [{ ok: true, name: 'Evidence report kept with this run (checks, versions, approvals, who ran it)' }] },
   ],
   api: [],
 };
+
+const suitesOf = (a: Artifact): Suite[] => (SUITES[a.type] || []).filter(su => su.suite !== BESIDE || a.beside);
 
 // ---------- the thresholds the checks read (x.cfg.*): each belongs to the team that owns its check
 type Limit = { key: string; suite: string; name: string; kind: 'number' | 'text' | 'list'; unit: string; standard: number | string | null; max?: number };
@@ -345,6 +357,8 @@ const LIMITS: Limit[] = [
   { key: 'historyPath', suite: 'Statistics', name: 'Band in history is in', kind: 'text', unit: 'field', standard: 'ApplicationScoreLog' },
   { key: 'labelPath', suite: 'Statistics', name: 'Outcome is in', kind: 'text', unit: 'field', standard: 'FinalDecision' },
   { key: 'coverageMin', suite: 'Rule line coverage', name: 'Rule lines hit by a case, at least', kind: 'number', unit: '%', standard: 1, max: 1 },
+  { key: 'shadowMatchMin', suite: BESIDE, name: 'Same as the old system, at least', kind: 'number', unit: '%', standard: 0.95, max: 1 },
+  { key: 'shadowRequestsMin', suite: BESIDE, name: 'Requests compared, at least', kind: 'number', unit: 'requests', standard: 100 },
   { key: 'timeoutMs', suite: 'Resilience', name: 'Answer when something is down, within', kind: 'number', unit: 'ms', standard: 2000 },
   { key: 'p95Ms', suite: 'Performance', name: 'p95 of the cases, at most', kind: 'number', unit: 'ms', standard: 500 },
   { key: 'loadP95Ms', suite: 'Performance', name: 'p95 in the load test, at most', kind: 'number', unit: 'ms', standard: 1000 },
@@ -353,7 +367,7 @@ const LIMITS: Limit[] = [
 const ownerOf = (suite: string) => Object.values(SUITES).flat().find(s => s.suite === suite)?.team;
 /** What one check reads of the thresholds: another value means its last result no longer counts. */
 const readBy = (cfg: any, suite: string) => sha([LIMITS.filter(l => l.suite === suite).map(l => cfg?.[l.key] ?? l.standard), cfg?.blocking?.[suite] ?? null]);
-const movedLimits = (s: { run: any; cfg: any }, list: Artifact[]) => !!s.run && list.some(a => (SUITES[a.type] || []).some(su => readBy(s.run.limits, su.suite) !== readBy(s.cfg, su.suite)));
+const movedLimits = (s: { run: any; cfg: any }, list: Artifact[]) => !!s.run && list.some(a => suitesOf(a).some(su => readBy(s.run.limits, su.suite) !== readBy(s.cfg, su.suite)));
 /** The thresholds after a change and the teams that own what is in it. An empty value goes back to the standard one. */
 function changeLimits(cur: any, values: any) {
   if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) throw new ValidationError('Name the thresholds to change');
@@ -449,7 +463,7 @@ async function standOf(projectId: string, product: string, user: AuthUser) {
   const writes = await assertProjectAccess(p.id, user, 'write').then(() => true, () => false);
   const acts = (await teamsFor(user, p.id, await limitOf(p.id, product))).filter(t => writes || t !== TEAMS.OPS);
   // the thresholds of the checks this release has; `mine` = this person may change it, as record() decides
-  const limits = LIMITS.filter(l => list.some(a => (SUITES[a.type] || []).some(su => su.suite === l.suite))).map(l => { const team = ownerOf(l.suite)!;
+  const limits = LIMITS.filter(l => list.some(a => suitesOf(a).some(su => su.suite === l.suite))).map(l => { const team = ownerOf(l.suite)!;
     return { key: l.key, suite: l.suite, name: l.name, kind: l.kind, unit: l.unit, standard: l.standard, max: l.max ?? null, value: s.cfg[l.key] ?? null, team: L[team] || team, mine: writes && acts.includes(team as any) }; });
   return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
     lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run || movedLimits(s, list),
@@ -489,10 +503,10 @@ async function runNow(data: RunAsk, user: AuthUser) {
     for (const a of [...list.filter(a => a.type === 'topic'), ...list.filter(a => a.type !== 'topic')]) {
       const fresh = data.all || (data.only ? data.only.includes(a.id) : s.run?.hashes?.[a.id] !== a.hash);
       let again = fresh;
-      for (const su of SUITES[a.type] || []) {
+      for (const su of suitesOf(a)) {
         const old = prev.find(r => r.artifact === a.id && r.suite === su.suite);
-        // sign-offs, recorded results and the regression set are read fresh every time
-        const always = ['Impact', 'Performance', 'Rollback drill', 'Regression'].includes(su.suite);
+        // sign-offs, recorded results, the regression set and the requests beside the old system are read fresh every time
+        const always = ['Impact', 'Performance', 'Rollback drill', 'Regression', BESIDE].includes(su.suite);
         const moved = readBy(s.run?.limits, su.suite) !== readBy(s.cfg, su.suite);   // a new threshold is held against this check again
         if (!fresh && !always && old && !moved) { results.push({ ...old, reused: true }); continue; }
         again ||= moved;
@@ -558,7 +572,11 @@ export async function assertReady(projectId: string, product: string) {
   const stale = list.filter(a => s.run.hashes?.[a.id] !== a.hash);
   if (stale.length) throw new AppError('GATE_STALE', `Changed since the last check: ${stale.map(a => a.name).join(', ')}. Run the checks again`, 409);
   if (movedLimits(s, list)) throw new AppError('GATE_STALE', 'The thresholds are not the ones of the last check. Run the checks again', 409);
-  const sum = summary(s.run.results || []);
+  // requests come in, and approvals too, after the last run: where this check stops a release, it is asked again now
+  const results: SuiteResult[] = await Promise.all((s.run.results || []).map(async (r: SuiteResult) => {
+    const a = r.suite === BESIDE && r.blocking ? list.find(y => y.id === r.artifact) : undefined; if (!a) return r;
+    const lines = await SUITES.topic.find(su => su.suite === BESIDE)!.run(a, { cfg: s.cfg } as Ctx); return { ...r, lines, ok: lines.every(l => l.ok) }; }));
+  const sum = summary(results);
   if (!sum.ready) { const L = await labelsOf(projectId); throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.map(t => L[t] || t).join(', ')}`, 409); }
   return sum;
 }

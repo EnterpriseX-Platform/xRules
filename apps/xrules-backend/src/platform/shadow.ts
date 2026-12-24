@@ -14,6 +14,10 @@ import { getPath, isPersonalKey } from './sim-agg.js';
 import { uncommented } from './live-use.js';
 import { pathsOf } from '../services/expr.js';
 import { dayIn, startOf, zoneOf, type Zone } from './decision-day.js';
+import { answerKey, answerKeyNow } from './answer-key.js';
+import { giver } from './migrate/reconcile.js';
+import { sheet } from '../utils/sheet-cell.js';
+import { ratesOf, type FieldCount, type RuleCount } from './shadow-rates.js';
 
 export type Pair = { theirs: string; ours: string; tolerance?: number; values?: Record<string, string> };
 export type Diff = { field: string; theirs: any; ours: any };
@@ -50,6 +54,14 @@ export function compareAnswers(theirs: any, ours: any, pairs: Pair[] = [], ignor
   }
   return out;
 }
+/** The answers of the old system that are compared. */
+export const comparedFields = (theirs: any, ignore: string[] = []): string[] => Object.keys(leaves(theirs)).filter(f => !ignore.includes(f));
+export type Moved = { field: string; was: any; now: any };
+/** What the old system answers now and did not answer then: another value, one that is gone, one that is new. */
+export function movedFields(was: any, now: any, ignore: string[] = []): Moved[] {
+  const [a, b] = [leaves(was), leaves(now)]; const differ = new Set([...compareAnswers(was, now, [], ignore), ...compareAnswers(now, was, [], ignore)].map(d => d.field));
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(f => differ.has(f)).map(field => ({ field, was: a[field] ?? null, now: b[field] ?? null }));
+}
 
 // ---- the set-up
 const topicOf = async (id: string) => { const t = await prisma.topic.findFirst({ where: { id, deletedAt: null }, select: { id: true, name: true, projectId: true } }); if (!t) throw new NotFoundError('Product'); return t; };
@@ -83,16 +95,26 @@ const pairsOf = (r: any): Pair[] => (Array.isArray(r.pairs) ? r.pairs : []);
 export const dayOf = (at: Date, zone?: Zone) => dayIn(zone, at);
 /** A time as it was sent; a day alone is that day here. */
 export const timeOf = (v: any, zone?: Zone) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim()) ? startOf(String(v).trim(), zone) : new Date(v));
+type Answered = { ours: any; error: string | null; ms: number; /** missing when the run gave none */ trace?: any[] };
 /** The approved content, read once for a list of requests. asOf: the day the old system decided, so a line valid from a later
- *  date does not answer for it. */
+ *  date does not answer for it. key: the mark of what answers (answer-key.ts); names: the words that receive the decision and the reasons. */
 async function answering(topicId: string, projectId: string, userId?: string) {
   const { compileTopic } = await import('./topic-run.js'); const { rehearse } = await import('./reach-out.js'); const { underRecord } = await import('./decision-record.js'); const { callerText } = await import('./served.js');
   const c = await compileTopic(topicId, { serve: true }); const zone = await zoneOf(projectId); const run = { projectId, ...(userId && { userId }) } as any;
-  return async (input: any, at: Date): Promise<{ ours: any; error: string | null; ms: number }> => {
+  // without a mark an answer is kept and compared; it does not count as one of what is approved now
+  const key = c.plan ? await answerKey(c.topic as any, c.plan).catch((e: any) => { console.error('[shadow] mark of the answer', e?.message || e); return null; }) : null;
+  const answer = async (input: any, at: Date): Promise<Answered> => {
     const t0 = Date.now();
-    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf: dayOf(at, zone), run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0 }; }
-    catch (e: any) { if (['NOT_PUBLISHED', 'NOT_FOUND'].includes(e?.code)) throw e; return { ours: null, error: callerText(e), ms: Date.now() - t0 }; }
+    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf: dayOf(at, zone), run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0, trace: r.trace }; }
+    catch (e: any) { if (['NOT_PUBLISHED', 'NOT_FOUND'].includes(e?.code)) throw e; return { ours: null, error: callerText(e), ms: Date.now() - t0, ...(Array.isArray(e?.trace) && { trace: e.trace }) }; }
   };
+  /** The answer beside the one of the old system, as it is kept. A request without an answer compares no field. */
+  const judge = (theirs: any, a: Answered, r: { pairs: any; ignore: string[] }) => {
+    const pairs = pairsOf(r), diffs = a.error ? [] : compareAnswers(theirs, a.ours, pairs, r.ignore), fields = a.error ? [] : comparedFields(theirs, r.ignore);
+    const rules = Object.fromEntries(fields.map(f => [f, giver(a.trace, find(a.ours, pairs.find(p => p.theirs === f)?.ours || f)[0], a.ours, c.set.outputs)]));
+    return { ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: !a.error && !diffs.length, error: a.error, ms: a.ms, fields, rules, answeredBy: key, comparedAt: new Date() };
+  };
+  return { answer, judge };
 }
 /** The database gives the keys of a kept object back in another order. */
 const sameDiffs = (a: Diff[], b: Diff[]) => { const say = (ds: Diff[]) => JSON.stringify((ds || []).map(d => [d.field, d.theirs ?? null, d.ours ?? null].map(v => (isPlain(v) ? Object.entries(leaves(v)).sort() : v)))); return say(a) === say(b); };
@@ -120,15 +142,16 @@ export async function record(topicId: string, body: any, by: { userId?: string }
     const key = x.key === undefined || x.key === null || x.key === '' ? null : String(x.key).slice(0, 200); if (key && seen.has(key)) throw new ValidationError(`${n}the key ${key} stands there twice`); if (key) seen.add(key);
     return { key, at, input: x.input, theirs: x.answer };
   });
-  const answer = await answering(t.id, t.projectId, by.userId); const keys = rows.flatMap(x => x.key ?? []);
-  const before = new Map((keys.length ? await prisma.shadowAnswer.findMany({ where: { topicId: t.id, key: { in: keys } }, select: { key: true, input: true, theirs: true, diffs: true, error: true } }) : []).map(x => [x.key, x]));
+  const { answer, judge } = await answering(t.id, t.projectId, by.userId); const keys = rows.flatMap(x => x.key ?? []);
+  const before = new Map((keys.length ? await prisma.shadowAnswer.findMany({ where: { topicId: t.id, key: { in: keys } }, select: { key: true, input: true, theirs: true, diffs: true, error: true, baseline: true, createdAt: true } }) : []).map(x => [x.key, x]));
   const kept = await inTurns(rows, 8, async x => {
-    const a = await answer(x.input, x.at); const diffs = a.error ? [] : compareAnswers(x.theirs, a.ours, pairsOf(r), r.ignore);
-    const data = { at: x.at, input: x.input, theirs: x.theirs, ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: !a.error && !diffs.length, error: a.error, ms: a.ms, comparedAt: new Date() };
+    const data = { at: x.at, input: x.input, theirs: x.theirs, ...judge(x.theirs, await answer(x.input, x.at), r) }; const diffs: Diff[] = data.diffs;
     // sent again: it came in now, so it is kept as long as a new one; a request that says nothing new leaves alone what a person said
-    const was = x.key ? before.get(x.key) : undefined; const settled = !!was && sameData(was.input, x.input) && sameData(was.theirs, x.theirs) && holds(was, { ...data, diffs });
-    const row = x.key ? await prisma.shadowAnswer.upsert({ where: { topicId_key: { topicId: t.id, key: x.key } }, create: { topicId: t.id, key: x.key, ...data }, update: { ...data, createdAt: new Date(), ...(!settled && UNSAID) }, select: { id: true } }) : await prisma.shadowAnswer.create({ data: { topicId: t.id, ...data }, select: { id: true } });
-    return { id: row.id, ...(x.key && { key: x.key }), same: data.same, ...(diffs.length && { differences: diffs }), ...(a.error && { error: a.error }) };
+    const was = x.key ? before.get(x.key) : undefined; const asked = !!was && sameData(was.input, x.input), settled = asked && sameData(was!.theirs, x.theirs) && holds(was!, { ...data, diffs });
+    // what the old system answered at the baseline goes with the request from now on: this answer takes the place of it. Another request under the same key has none
+    const base = asked ? was!.baseline ?? (r.baselineAt && was!.createdAt <= r.baselineAt ? was!.theirs : null) : null, moved = base !== null && movedFields(base, x.theirs, r.ignore).length > 0;
+    const row = x.key ? await prisma.shadowAnswer.upsert({ where: { topicId_key: { topicId: t.id, key: x.key } }, create: { topicId: t.id, key: x.key, ...data }, update: { ...data, baseline: base === null ? Prisma.DbNull : base as any, moved, createdAt: new Date(), ...(!settled && UNSAID) }, select: { id: true } }) : await prisma.shadowAnswer.create({ data: { topicId: t.id, ...data }, select: { id: true } });
+    return { id: row.id, ...(x.key && { key: x.key }), same: data.same, ...(diffs.length && { differences: diffs }), ...(data.error && { error: data.error }) };
   });
   const same = kept.filter(k => k.same).length; return { kept: kept.length, same, different: kept.filter(k => !k.same && !k.error).length, failed: kept.filter(k => k.error).length, items: kept };
 }
@@ -158,12 +181,22 @@ export async function take(topicId: string, body: any, user: AuthUser) {
 export async function again(topicId: string, body: { after?: string; all?: boolean }, user: AuthUser) {
   const t = await topicOf(topicId); await assertEditItem('topic', t.id, user); const r = await runOf(t.id);
   const rows = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, ...(body?.after && { id: { gt: String(body.after) } }), ...(!body?.all && { same: false }) }, orderBy: { id: 'asc' }, take: 100 });
-  let same = 0; const answer = rows.length ? await answering(t.id, t.projectId, user.userId) : null!;
+  let same = 0; if (!rows.length) return { done: 0, same, next: null }; const { answer, judge } = await answering(t.id, t.projectId, user.userId);
   await inTurns(rows, 8, async x => {
-    const a = await answer(x.input, x.at); const diffs = a.error ? [] : compareAnswers(x.theirs, a.ours, pairsOf(r), r.ignore); const ok = !a.error && !diffs.length; if (ok) same++;
-    await prisma.shadowAnswer.update({ where: { id: x.id }, data: { ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: ok, error: a.error, ms: a.ms, comparedAt: new Date(), ...(!holds(x, { same: ok, diffs, error: a.error }) && UNSAID) } });
+    const now = judge(x.theirs, await answer(x.input, x.at), r); if (now.same) same++;
+    // which answers are not compared may be another list now
+    const moved = !!x.baseline && movedFields(x.baseline, x.theirs, r.ignore).length > 0;
+    await prisma.shadowAnswer.update({ where: { id: x.id }, data: { ...now, moved, ...(!holds(x, now) && UNSAID) } });
   });
   return { done: rows.length, same, next: rows.length === 100 ? rows[99].id : null };
+}
+/** From here on the old system is compared with itself as well: what it had answered by now is what its later answers to the same requests, sent
+ *  again under their keys, are held against. */
+export async function baseline(topicId: string, user: AuthUser) {
+  const t = await topicOf(topicId); await assertEditItem('topic', t.id, user); await runOf(t.id); const baselineAt = new Date();
+  await prisma.shadowRun.update({ where: { topicId: t.id }, data: { baselineAt, baselineBy: user.email || user.userId } });
+  const { count } = await prisma.shadowAnswer.updateMany({ where: { topicId: t.id }, data: { baseline: Prisma.DbNull, moved: false } });
+  await audit(t.projectId, user, 'shadow.baseline', t.id, { requests: count }); return { baselineAt, requests: count };
 }
 
 // ---- reading and settling
@@ -175,27 +208,51 @@ const since = (days: any) => (Number(days) > 0 ? new Date(Date.now() - Math.min(
 const SIDE = Prisma.sql`CASE WHEN jsonb_typeof(d->'theirs') = 'number' AND jsonb_typeof(d->'ours') = 'number' THEN CASE WHEN (d->>'ours')::numeric > (d->>'theirs')::numeric THEN 'higher' ELSE 'lower' END END`;
 export async function overview(topicId: string, q: { days?: any }, user: AuthUser) {
   const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const run = await prisma.shadowRun.findUnique({ where: { topicId: t.id } });
-  if (!run) return { run: null, totals: totalsOf([]), days: [], patterns: [], fields: [] };
+  if (!run) return { run: null, totals: totalsOf([]), days: [], patterns: [], fields: [], byField: [], byRule: [], counted: 0, moved: 0 };
   const from = since(q.days); const tz = process.env.TZ || 'Asia/Bangkok';
-  const [days, patterns, fields] = await Promise.all([
+  const window = { topicId: t.id, at: { gte: from } };
+  const [days, patterns, fields, byField, byRule, counted, moved] = await Promise.all([
     prisma.$queryRaw<DayRow[]>`SELECT to_char(at AT TIME ZONE 'UTC' AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day, count(*)::int AS total, (count(*) FILTER (WHERE same))::int AS same, (count(*) FILTER (WHERE NOT same AND verdict IN ('ours', 'agreed')))::int AS settled, (count(*) FILTER (WHERE NOT same AND verdict = 'theirs'))::int AS tofix, (count(*) FILTER (WHERE error IS NOT NULL))::int AS failed FROM shadow_answers WHERE "topicId" = ${t.id} AND at >= ${from} GROUP BY 1 ORDER BY 1`,
     prisma.$queryRaw<any[]>`SELECT field, side, CASE WHEN side IS NULL THEN theirs END AS theirs, CASE WHEN side IS NULL THEN ours END AS ours, count(*)::int AS n, (count(*) FILTER (WHERE verdict IS NULL))::int AS open, (count(*) FILTER (WHERE verdict IS NULL AND alone))::int AS alone, avg(gap)::float8 AS gap FROM (SELECT d->>'field' AS field, ${SIDE} AS side, d->>'theirs' AS theirs, d->>'ours' AS ours, verdict, jsonb_array_length(diffs) = 1 AS alone, CASE WHEN jsonb_typeof(d->'theirs') = 'number' AND jsonb_typeof(d->'ours') = 'number' THEN (d->>'ours')::numeric - (d->>'theirs')::numeric END AS gap FROM shadow_answers, jsonb_array_elements(diffs) d WHERE "topicId" = ${t.id} AND at >= ${from} AND NOT same) x GROUP BY 1, 2, 3, 4 ORDER BY n DESC, field LIMIT 100`,
     prisma.$queryRaw<{ field: string; n: number }[]>`SELECT d->>'field' AS field, count(*)::int AS n FROM shadow_answers, jsonb_array_elements(diffs) d WHERE "topicId" = ${t.id} AND at >= ${from} AND NOT same GROUP BY 1 ORDER BY n DESC LIMIT 100`,
+    prisma.$queryRaw<FieldCount[]>`SELECT f.field, count(*)::int AS total, (count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.diffs) d WHERE d->>'field' = f.field)))::int AS same FROM shadow_answers a, unnest(a.fields) AS f(field) WHERE a."topicId" = ${t.id} AND a.at >= ${from} AND a.error IS NULL GROUP BY 1`,
+    prisma.$queryRaw<RuleCount[]>`SELECT r.rule, count(*)::int AS total, (count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.diffs) d WHERE d->>'field' = r.field)))::int AS same FROM shadow_answers a, jsonb_each_text(a.rules) AS r(field, rule) WHERE a."topicId" = ${t.id} AND a.at >= ${from} AND a.error IS NULL GROUP BY 1`,
+    // requests from before it was kept which answers were compared are in the totals only
+    prisma.shadowAnswer.count({ where: { ...window, error: null, answeredBy: { not: null } } }), prisma.shadowAnswer.count({ where: { ...window, moved: true } }),
   ]);
-  return { run, totals: totalsOf(days), days, patterns, fields };
+  return { run, totals: totalsOf(days), days, patterns, fields, ...(await ratesOf(byField, byRule)), counted, moved };
 }
-const SHOW: Record<string, any> = { open: { same: false, verdict: null }, settled: { same: false, verdict: { in: ['ours', 'agreed'] } }, tofix: { same: false, verdict: 'theirs' }, failed: { error: { not: null } }, same: { same: true }, all: {} };
+const SHOW: Record<string, any> = { open: { same: false, verdict: null }, settled: { same: false, verdict: { in: ['ours', 'agreed'] } }, tofix: { same: false, verdict: 'theirs' }, failed: { error: { not: null } }, same: { same: true }, moved: { moved: true }, all: {} };
 export async function rows(topicId: string, q: { show?: string; field?: string; key?: string; days?: any; page?: any }, user: AuthUser) {
   const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const page = Math.max(0, Number(q.page) || 0), size = 50;
   const where: any = { topicId: t.id, at: { gte: since(q.days) }, ...(SHOW[q.show || 'open'] || SHOW.open), ...(q.key && { key: { contains: String(q.key), mode: 'insensitive' } }), ...(q.field && { diffs: { array_contains: [{ field: String(q.field) }] } }) };
-  const [total, list] = await Promise.all([prisma.shadowAnswer.count({ where }), prisma.shadowAnswer.findMany({ where, orderBy: [{ at: 'desc' }, { id: 'desc' }], skip: page * size, take: size, select: { id: true, key: true, at: true, same: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true, verdictAt: true } })]);
-  return { total, page, size, rows: list };
+  const [total, list] = await Promise.all([prisma.shadowAnswer.count({ where }), prisma.shadowAnswer.findMany({ where, orderBy: [{ at: 'desc' }, { id: 'desc' }], skip: page * size, take: size, select: { id: true, key: true, at: true, same: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true, verdictAt: true, moved: true, ...(q.show === 'moved' && { theirs: true, baseline: true }) } })]);
+  if (q.show !== 'moved') return { total, page, size, rows: list };
+  const ignore = (await prisma.shadowRun.findUnique({ where: { topicId: t.id }, select: { ignore: true } }))?.ignore;
+  return { total, page, size, rows: list.map(({ theirs, baseline: was, ...x }: any) => ({ ...x, changes: movedFields(was, theirs, ignore) })) };
 }
 const rowOf = async (topicId: string, id: string) => { const x = await prisma.shadowAnswer.findFirst({ where: { id, topicId } }); if (!x) throw new NotFoundError('Request'); return x; };
 const inputsSeen = async (user: AuthUser, topicId: string) => { const { areaOf, capable } = await import('../services/access.service.js'); return (await capable(user, 'view_inputs', { ...(await areaOf('topic', topicId)), resourceType: 'topic', resourceId: topicId })).allowed; };
 export async function row(topicId: string, id: string, user: AuthUser) {
   const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const x = await rowOf(t.id, id); const seen = await inputsSeen(user, t.id);
   return { ...x, input: seen ? x.input : null, inputHidden: !seen };
+}
+/** The steps of one request as what is approved now takes it, on the day of the request. Nothing is kept: the answer may be another one than the
+ *  one that was compared, and then sameAsKept says so. */
+export async function trace(topicId: string, id: string, user: AuthUser) {
+  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const x = await rowOf(t.id, id);
+  if (!(await inputsSeen(user, t.id))) throw new AppError('FORBIDDEN', 'You may not see the data of this request', 403);   // the steps show it
+  const a = await (await answering(t.id, t.projectId, user.userId)).answer(x.input, x.at); const { productTrace } = await import('./decision-record.js');
+  return { at: x.at, answer: a.ours, error: a.error, steps: productTrace(a.trace), sameAsKept: a.error ? a.error === x.error : !x.error && sameData(x.ours, a.ours) };
+}
+/** How often the kept requests got the same answer from what is approved now. older: answered by something else before, not counted. since: when
+ *  the oldest counted one was compared, because what a service outside answers can have changed after that. null = not run beside another system. */
+export async function matchNow(topicId: string): Promise<{ total: number; right: number; older: number; since: Date | null } | null> {
+  if (!(await prisma.shadowRun.findUnique({ where: { topicId }, select: { id: true } }))) return null;
+  const key = await answerKeyNow(topicId), all = await prisma.shadowAnswer.count({ where: { topicId } }); if (!key || !all) return { total: 0, right: 0, older: all, since: null };
+  const mine = { topicId, answeredBy: key };
+  const [total, right, first] = await Promise.all([prisma.shadowAnswer.count({ where: mine }), prisma.shadowAnswer.count({ where: { ...mine, OR: [{ same: true }, { verdict: { in: ['ours', 'agreed'] } }] } }), prisma.shadowAnswer.findFirst({ where: mine, orderBy: { comparedAt: 'asc' }, select: { comparedAt: true } })]);
+  return { total, right, older: all - total, since: first?.comparedAt ?? null };
 }
 /** Say who is right: about one request, or about every open request whose only difference is this one. */
 export async function settle(topicId: string, body: { ids?: string[]; pattern?: { field: string; side?: string | null; theirs?: string | null; ours?: string | null }; verdict: Verdict | null; note?: string; days?: any }, user: AuthUser) {
@@ -385,12 +442,21 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
   const made = await (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.id.slice(-6)}`, input: inputOf(x), expected: expected(x) })) }, user);
   return { ...made, kept: [...kept].sort() };
 }
-/** The differences as a workbook, without the data of the requests. */
+/** The differences as a workbook, without the data of the requests, and the requests the old system answers in another way since the baseline. */
 export async function workbook(topicId: string, q: { days?: any }, user: AuthUser): Promise<Buffer> {
   const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const { areaOf, assertCapable } = await import('../services/access.service.js'); await assertCapable(user, 'export_data', { ...(await areaOf('topic', t.id)), resourceType: 'topic', resourceId: t.id });
-  const list = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, same: false, at: { gte: since(q.days) } }, orderBy: { at: 'desc' }, take: 50_000, select: { key: true, at: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true } });
-  const ExcelJS = (await import('exceljs')).default; const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Differences'); ws.addRow(['Request', 'Decided at', 'Result', 'Old system', 'XRules', 'Who is right', 'Note', 'Said by']);
-  const show = (v: any) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v); const safe = (v: any) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? `'${v}` : v); const SAID: Record<string, string> = { ours: 'XRules', theirs: 'Old system', agreed: 'Accepted' };
-  for (const x of list) for (const d of (x.error ? [{ field: 'No decision', theirs: '', ours: x.error }] : (x.diffs as any[]))) ws.addRow([x.key || '', x.at, d.field, show(d.theirs), show(d.ours), SAID[x.verdict || ''] || '', x.note || '', x.verdictBy || ''].map(safe));
-  ws.columns.forEach(c => { c.width = 22; }); ws.getRow(1).font = { bold: true }; return Buffer.from(await wb.xlsx.writeBuffer());
+  const ExcelJS = (await import('exceljs')).default; const wb = new ExcelJS.Workbook(); await differencesSheet(wb, t.id, since(q.days));
+  const run = await prisma.shadowRun.findUnique({ where: { topicId: t.id } });
+  if (run?.baselineAt) {
+    const list = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, moved: true, at: { gte: since(q.days) } }, orderBy: { at: 'desc' }, take: 50_000, select: { key: true, at: true, theirs: true, ours: true, baseline: true } }); const pairs = pairsOf(run);
+    sheet(wb, 'Old answer changed', ['Request', 'Decided at', 'Result', 'At the baseline', 'Now', 'XRules'], list.flatMap(x => movedFields(x.baseline, x.theirs, run.ignore).map(c => [x.key, x.at, c.field, c.was, c.now, find(x.ours ?? {}, pairs.find(p => p.theirs === c.field)?.ours || c.field)[1]])));
+  }
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+const SAID: Record<string, string> = { ours: 'XRules', theirs: 'Old system', agreed: 'Accepted' };
+/** The sheet of the differences, for this workbook and for the conversion report (migrate/report.ts). */
+export async function differencesSheet(wb: any, topicId: string, from = new Date(0)) {
+  const list = await prisma.shadowAnswer.findMany({ where: { topicId, same: false, at: { gte: from } }, orderBy: { at: 'desc' }, take: 50_000, select: { key: true, at: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true } });
+  sheet(wb, 'Differences', ['Request', 'Decided at', 'Result', 'Old system', 'XRules', 'Who is right', 'Note', 'Said by'],
+    list.flatMap(x => (x.error ? [{ field: 'No decision', theirs: '', ours: x.error }] : (x.diffs as any[])).map(d => [x.key, x.at, d.field, d.theirs, d.ours, SAID[x.verdict || ''], x.note, x.verdictBy])));
 }
