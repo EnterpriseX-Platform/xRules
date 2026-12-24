@@ -15,6 +15,7 @@ import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, emptyCuts, addDecision, mergeRollup, cutFrom, binOf, binLabels,
   flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, badField, badRates, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
 } from './drift.js';
+import { savedRates } from './expected-bad.js';
 
 export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
 export const WM_KEY = 'decision-monitor-watermark';
@@ -309,7 +310,8 @@ export async function setProfile(topicId: string, body: any, user: AuthUser) {
   for (const k of ['scoreField', 'limitField']) if (body[k] !== undefined) data[k] = body[k] || null;
   if (Array.isArray(body.approveOutcomes)) data.approveOutcomes = body.approveOutcomes.map(String).filter(Boolean);
   if (Array.isArray(body.keyFields)) data.keyFields = body.keyFields.map(String).slice(0, 30);
-  if (body.expectedBad !== undefined) data.expectedBad = body.expectedBad;
+  // against the row as it is now: another copy of the server may have taken a backtest since this one read the settings
+  if (body.expectedBad !== undefined) data.expectedBad = savedRates((await prisma.decisionMonitorProfile.findUnique({ where: { topicId }, select: { expectedBad: true } }))?.expectedBad, body.expectedBad);
   const recount = ['scoreField', 'limitField', 'approveOutcomes', 'keyFields'].some(k => data[k] !== undefined && JSON.stringify(data[k]) !== JSON.stringify(p[k]));
   if (data.scoreField !== undefined || data.keyFields) {
     // new fields get cut points from a fresh sample; fields already watched keep theirs

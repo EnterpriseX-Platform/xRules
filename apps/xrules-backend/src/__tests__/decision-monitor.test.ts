@@ -8,6 +8,7 @@ import { prisma } from '../config/database.js';
 import * as monitor from '../platform/decision-monitor.js';
 import { evaluateAll } from '../platform/monitor.js';
 import { badField, emptyRollup } from '../platform/drift.js';
+import { savedRates } from '../platform/expected-bad.js';
 import platformRoutes from '../routes/platform.routes.js';
 
 const HOUR = 3_600_000; const hourAgo = (h: number) => new Date(Math.floor((Date.now() - h * HOUR) / HOUR) * HOUR);
@@ -115,6 +116,22 @@ test('rows of the past that say who turned bad give the expected bad rate of eac
   await monitor.takeExpected(T, 'backtest', ann); assert.notEqual(profile().expectedBad.from, 'bad_flag', 'typed rates are carried over, not replaced');
   profile().expectedBad = null; await monitor.takeExpected(T, 'backtest', ann); const e = profile().expectedBad; assert.equal(e.from, 'bad_flag'); assert.deepEqual([e.byBand[0], e.byBand[1], e.byBand[2], e.byBand[9]], [0.5, 0.5, 0, 0]);
   db('bulkRunRow').forEach(r => { r.input.bad_flag = 0; }); await monitor.takeExpected(T, 'backtest', ann); assert.equal(profile().expectedBad.byBand[0], 0, 'a later backtest replaces what an earlier one gave');
+});
+test('saving another setting keeps the rates a backtest worked out and where they came from; a rate that is typed counts as typed', async () => {
+  backtest(300); db('bulkRunRow').forEach((r, i) => { r.input.bad_flag = i < 7 ? 1 : 0; }); profile().expectedBad = { overall: 0.02 }; await monitor.takeExpected(T, 'backtest', ann);
+  const worked = structuredClone(profile().expectedBad); assert.deepEqual([worked.from, worked.byBand[0], worked.overall], ['bad_flag', 0.2333, 0.02]);
+  // what the form sends: every band in percent with one decimal, and no word of where they came from
+  const form = (o: any = {}) => ({ byBand: { ...Object.fromEntries(Object.entries<number>(worked.byBand).map(([k, v]) => [k, Number(String(Math.round(v * 1000) / 10)) / 100])), ...o } });
+  await monitor.setProfile(T, { keyFields: ['income', 'age'], expectedBad: form() }, ann); assert.deepEqual(profile().expectedBad, worked); assert.deepEqual(profile().keyFields, ['income', 'age']);
+  await monitor.setProfile(T, { expectedBad: { ...form(), from: 'made up' } }, ann); assert.equal(profile().expectedBad.from, 'bad_flag');
+  await monitor.setProfile(T, { expectedBad: form({ 0: 0.2334 }) }, ann); const typed = profile().expectedBad; assert.deepEqual(['from' in typed, typed.byBand[0], typed.overall], [false, 0.2334, 0.02]);
+  db('bulkRunRow').forEach(r => { r.input.bad_flag = 0; }); await monitor.takeExpected(T, 'backtest', ann); assert.equal(profile().expectedBad.byBand[0], 0.2334, 'a backtest does not replace what was typed');
+});
+test('a band that is emptied counts as typed, and what is no list of bands is kept as it is sent', () => {
+  const was = { byBand: { 0: 0.1333, 1: 0.05 }, from: 'bad_flag', overall: 0.08 };
+  assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 1: 0.05 } }), was); assert.deepEqual(savedRates(was, { byBand: { 0: 0.133 } }), { byBand: { 0: 0.133 }, overall: 0.08 });
+  assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 2: 0.05 } }), { byBand: { 0: 0.133, 2: 0.05 }, overall: 0.08 }); assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 1: 0.05 }, overall: 0.1 }), { ...was, overall: 0.1 });
+  assert.equal(savedRates(was, 0.02), 0.02); assert.equal(savedRates(was, null), null); assert.deepEqual(savedRates(null, { byBand: { 0: 0.1 }, from: 'x' }), { byBand: { 0: 0.1 } }); assert.deepEqual(savedRates(0.02, { byBand: {} }), { byBand: {} });
 });
 test('the field that says who turned bad is found by its name and its values', () => {
   assert.equal(badField([{ score: 1, bad_flag: 0 }, { score: 0, bad_flag: 1 }]), 'bad_flag'); assert.equal(badField([{ 'customer.isBad': 'yes' }, { 'customer.isBad': 'no' }]), 'customer.isBad');

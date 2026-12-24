@@ -3,7 +3,7 @@
 // First approval rate and score, now beside before; then what moved most, with the distribution of the one chosen beside the
 // list; then both over time. Outcomes and the seven days of all flows are tabs. What is chosen lives in the address (lib/monitor: readLive).
 // Every number comes from hourly rollups on the server, so the page reads a few hundred rows at most.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -236,14 +236,15 @@ function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSave
   const [approve, setApprove] = useState((p.approveOutcomes || []).join(', '));
   const [keys, setKeys] = useState((p.keyFields || []).join('\n'));
   const [exp, setExp] = useState<Record<string, string>>(() => typedRates(p.expectedBad?.byBand));
+  const given = useRef(exp);   // the rates nobody typed over here: they are not sent back
   const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
   const save = useMutation({ mutationFn: () => api.put<any>(`/platform/monitor/live/${d.topic.id}/settings`, {
       scoreField: score, limitField: limit, approveOutcomes: approve.split(',').map((s: string) => s.trim()).filter(Boolean),
       keyFields: keys.split('\n').map((s: string) => s.trim()).filter(Boolean),
-      expectedBad: { byBand: Object.fromEntries(Object.entries(exp).filter(([, v]) => v !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v) / 100])) } }),
+      ...(exp !== given.current && { expectedBad: { byBand: Object.fromEntries(Object.entries(exp).filter(([, v]) => v !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v) / 100])) } }) }),
     onSuccess: (r: any) => { toastChanged(r.recounting ? 'Saved. Counting the last 30 days again; refresh in a minute.' : 'Saved the monitoring settings'); onSaved(); onClose(); }, onError: (e: any) => setErr(e.message) });
   const take = useMutation({ mutationFn: (source: string) => api.post<any>(`/platform/monitor/live/${d.topic.id}/expected`, { source }),
-    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)${r.recounting ? '. Bands set again. Counting the last 30 days again; refresh in a minute.' : ''}`); if (r.expectedBad) setExp(typedRates(r.expectedBad.byBand)); onSaved(); }, onError: (e: any) => setErr(e.message) });
+    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)${r.recounting ? '. Bands set again. Counting the last 30 days again; refresh in a minute.' : ''}`); if (r.expectedBad) setExp(given.current = typedRates(r.expectedBad.byBand)); onSaved(); }, onError: (e: any) => setErr(e.message) });
   return (
     <Modal title={`Monitoring settings for ${d.topic.product || d.topic.name}`} wide onClose={onClose} onSubmit={() => { setErr(null); setMsg(null); save.mutate(); }} submitDisabled={save.isPending} error={err}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
