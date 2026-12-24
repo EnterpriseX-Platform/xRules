@@ -4,13 +4,14 @@
 import { Script } from 'node:vm';
 import { readExpression, type Read } from './sandbox-expr.js';
 import { runInProcess } from './sandbox-pool.js';
+import { assertRuns } from './script-language.js';
 
 export { readExpression };
 const DEFAULT_TIMEOUT_MS = 5000, MAX_TIMEOUT_MS = 60_000;
 
 interface ScriptingDefinition {
   source: string;
-  language?: 'javascript';
+  language?: string;
   timeoutMs?: number;
 }
 /** Who the script runs for; handed on to the rules it calls. */
@@ -29,6 +30,7 @@ export function setSolveResolver(fn: SolveFn) {
 // so it can `await DR.solve(...)` etc.
 export function runScripting(def: ScriptingDefinition, input: any, ruleVariables?: any, opts?: ScriptOptions): Promise<any> {
   if (!def?.source) throw new Error('Scripting rule has no source');
+  assertRuns(def);
   const ms = Number(def.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   // only the text of an error reaches the script; when it ends the script, the caller gets the error itself (its code, the steps that failed)
   const refused = new Map<string, any>();

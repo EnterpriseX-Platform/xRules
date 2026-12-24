@@ -41,7 +41,11 @@ export function ScriptingDesigner({
   const [vars, setVars] = useState<RuleVar[]>(initialVars);
 
   const readOnly = useReadOnly();
-  function emitSource(s: string) { setSource(s); onChange({ source: s, language: 'javascript' }); }
+  // what else the rule holds (its time limit) stays; a rule written as a sentence is a script once its code is changed by hand
+  function emitSource(s: string) {
+    setSource(s); const { sentence: _s, ast: _a, ...kept } = definition || {};
+    onChange({ ...kept, source: s, language: 'javascript' });
+  }
   function emitVars(next: RuleVar[]) {
     setVars(next);
     const obj: Record<string, any> = {};

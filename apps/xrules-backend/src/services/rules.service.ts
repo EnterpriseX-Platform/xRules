@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { assertScriptLanguage } from './script-language.js';
 import { contentOf, stable, writeLive } from './live-version.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { isCard } from './access.service.js';
@@ -269,6 +270,7 @@ export async function createRule(data: NewRule, user: AuthUser) {
 
 /** The new rule itself, without the check: for a project that is being filled by the system (template, import). */
 export async function insertRule(data: NewRule, user: AuthUser) {
+  assertScriptLanguage(data.type, data.definition);
   // a name by which a live product calls a rule of another project is taken too: the new rule would catch those calls
   const { nameInUse } = await import('../platform/live-use.js');
   const baseSlug = generateSlug(data.name);
@@ -358,7 +360,7 @@ export async function updateRule(
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
   if (data.description !== undefined) updateData.description = data.description;
-  if (data.definition) updateData.definition = data.definition;
+  if (data.definition) { assertScriptLanguage(rule.type, data.definition); updateData.definition = data.definition; }
   if (data.input_schema) updateData.inputSchema = data.input_schema;
   if (data.output_schema) updateData.outputSchema = data.output_schema;
   if (data.engine) { updateData.engine = data.engine; updateData.solver = data.engine; }
@@ -452,6 +454,7 @@ export async function publishRule(id: string, user: AuthUser, o: { approved?: bo
     const m = await checkMembership(rule.project.workspaceId, user.userId);
     if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
   } else await (await import('../platform/teams.js')).assertPublisher('rule', id, rule.projectId, user);
+  assertScriptLanguage(rule.type, rule.definition);
   // an AI rule without a model would only fail when it runs: say so now
   if (rule.type === 'AI_AGENT') {
     const ai = await import('./ai-models.service.js');

@@ -26,6 +26,7 @@ test('readBundle rejects duplicates and unknown kinds', async () => {
   await assert.rejects(readBundle({ bundle: b({ words: [{ key: 'a' }, { key: 'a' }] }) }), /twice/);
   await assert.rejects(readBundle({ bundle: b({ nope: [] }) }), /Unknown kind/);
   assert.ok(await readBundle({ bundle: b({ words: [] }) }));
+  await assert.rejects(readBundle({ bundle: b({ rules: [{ key: 'fee', name: 'Fee', type: 'SCRIPT', definition: { source: 'return 1', language: 'python' } }] }) }), /Rule "Fee" is written in python/);
 });
 
 test('production is read-only for decisions, open for live parameters and runs', () => {

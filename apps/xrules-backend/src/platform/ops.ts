@@ -8,6 +8,7 @@ import YAML from 'yaml';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertScriptLanguage } from '../services/script-language.js';
 import { assertProjectAccess, assertView } from '../services/_access.js';
 import { assertProjectReleaser, assertReleaseMove, needsApproval as moveWaits, pathOf, place, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -204,6 +205,7 @@ export async function readBundle(body: any): Promise<Bundle> {
   if (typeof body?.zip === 'string') b = await fromZip(Buffer.from(body.zip, 'base64'));
   else if (typeof b === 'string') b = YAML.parse(b);
   validateShape(b);
+  for (const r of b.parts.rules || []) assertScriptLanguage(r.type, r.definition, `Rule "${r.name || r.key}"`);
   return b;
 }
 function validateShape(b: any) {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { Script, createContext } from 'node:vm';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression, readExpression, runScripting, setSolveResolver } from '../services/sandbox.service.js';
+import { assertScriptLanguage } from '../services/script-language.js';
 import { CHILD_SOURCE } from '../services/sandbox-child.js';
 import { compileExpr, getter } from '../services/expr.js';
 import { runCalc, tryLocalExecutor } from '../services/execute.service.js';
@@ -197,4 +198,15 @@ test('nothing of one script is there for the next', async () => {
 test('50 scripts at once', async () => {
   const r = await Promise.all(Array.from({ length: 50 }, (_, i) => runScripting({ source: 'let s = 0; for (let k = 0; k < 1e5; k++) s += k % 7; return { i: input.i, s }' }, { i }, {}, { projectId: `p${i % 2}` })));
   assert.deepEqual(r.map(x => x.i), Array.from({ length: 50 }, (_, i) => i)); assert.equal(new Set(r.map(x => x.s)).size, 1);
+});
+
+// ---------- the language a script is written in
+test('a script in a language that does not run here is refused where it is stored, and Python is never read as JavaScript', async () => {
+  for (const language of [undefined, '', 'javascript', 'JavaScript', 'js', 'rule-sentence']) assertScriptLanguage('SCRIPT', { source: 'return 1', language });
+  assert.throws(() => assertScriptLanguage('SCRIPT', { language: 'python' }), /written in python: only JavaScript runs here/);
+  assert.throws(() => assertScriptLanguage('script', { language: 'ruby' }, 'Rule "Fee"'), /Rule "Fee" is written in ruby/);
+  assertScriptLanguage('DECISION_TABLE', { language: 'python' });
+  // "return 1" is right in both: it does not answer as if it were JavaScript
+  assert.throws(() => js('return 1', {}, undefined, { language: 'python' }), /written in Python/);
+  assert.equal(await js('return 1', {}, undefined, { language: 'typescript' }), 1);
 });
