@@ -29,7 +29,8 @@ export async function holdSet(tx: Prisma.TransactionClient, id: string) {
   if (!(await tx.dataset.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count) return null;
   return tx.dataset.findUnique({ where: { id }, select: { id: true, projectId: true, name: true, origin: true, activeSnapshotId: true } });
 }
-export const changeOrigin = (id: string, to: (was: SetOrigin | null) => SetOrigin) => prisma.$transaction(async tx => { const d = await holdSet(tx, id); if (d) await tx.dataset.update({ where: { id }, data: { origin: to(originOf(d)) as any } }); });
+export const changeOriginIn = async (tx: Prisma.TransactionClient, id: string, to: (was: SetOrigin | null) => SetOrigin) => { const d = await holdSet(tx, id); if (d) await tx.dataset.update({ where: { id }, data: { origin: to(originOf(d)) as any } }); };
+export const changeOrigin = (id: string, to: (was: SetOrigin | null) => SetOrigin) => prisma.$transaction(tx => changeOriginIn(tx, id, to));
 /** The cases of a product that were made from decisions. Prisma where. */
 export const DECISION_CASES = (topicId: string) => ({ targetType: 'topic', targetId: topicId, source: { path: ['kind'], equals: 'decision' } });
 

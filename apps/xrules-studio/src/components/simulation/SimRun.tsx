@@ -76,8 +76,8 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
           {closed ? <Notice>{String((closed as any).message || closed)}</Notice> : <SwapSample rows={sample} />}
         </Panel>
 
-        {segs.length > 0 && <Panel title="By segment" actions={segs.length > 1 && <div className="w-[240px]"><Dropdown id="sim-seg" value={curSeg?.field} onChange={setSeg} options={segs.map((x: any) => ({ value: x.field, label: x.field }))} /></div>}>
-          <Table head={[curSeg.field, 'Rows', 'A approval', 'B approval', 'Change', 'A average limit', 'B average limit', ...(r.riskField ? ['A loss proxy', 'B loss proxy'] : [])]}>
+        {segs.length > 0 && <Panel title="By segment" actions={segs.length > 1 && <div className="w-[240px]"><Dropdown id="sim-seg" value={curSeg?.field} onChange={setSeg} options={segs.map((x: any) => ({ value: x.field, label: x.name || x.field }))} /></div>}>
+          <Table empty={curSeg.few ? <Empty>Too few to show</Empty> : undefined} head={[curSeg.name || curSeg.field, 'Rows', 'A approval', 'B approval', 'Change', 'A average limit', 'B average limit', ...(r.riskField ? ['A loss proxy', 'B loss proxy'] : [])]}>
             {curSeg.rows.map((x: any) => <tr key={x.value}><Td>{x.value}</Td><Td mono>{n0(x.n)}</Td><Td mono>{pc(x.aRate)}</Td><Td mono>{pc(x.bRate)}</Td><Td mono>{pts(x.aRate, x.bRate)}</Td><Td mono>{n0(x.aAvgLine)}</Td><Td mono>{n0(x.bAvgLine)}</Td>
               {r.riskField && <><Td mono>{n0(x.aLoss)}</Td><Td mono>{n0(x.bLoss)}</Td></>}</tr>)}
           </Table>

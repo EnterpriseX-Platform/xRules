@@ -109,6 +109,32 @@ test('a data set made up from one of decisions, or from their test cases, is clo
   db('testCase')[0].source = { kind: 'decision', executionId: 'a', at: day(5).toISOString() }; await scaleSet({ projectId: 'p1', name: 'Cases', rows: 10, fromTopic: 't1' }, p.cp); assert.equal(await open(db('dataset').find(d => d.slug === 'cases').id, p.dk), false);
 });
 
+test('rows made up from decisions say so before anybody can read them, and are not kept when one of these is deleted meanwhile', async () => {
+  const ann = person('ann'); decided('a', day(5)); decided('b', day(6)); const { id, slug } = await makeSet(ask(), ann); const big = () => db('dataset').find(d => d.slug === 'big');
+  const snaps = prisma.datasetSnapshot as any, was = { create: snaps.create, updateMany: snaps.updateMany }; let read: any, first = true;
+  snaps.updateMany = async (x: any) => { if (first) { first = false; read = structuredClone(big()); } return was.updateMany(x); };                                       // the first step of making it active
+  try { await scaleSet({ projectId: 'p1', name: 'Big', rows: 10, fromDataset: slug }, ann); } finally { snaps.updateMany = was.updateMany; }
+  // older rows that could not be removed are no reason to take away the new ones, which are in use already
+  const all = snaps.findMany; snaps.findMany = async () => { throw new Error('busy'); }; try { await assert.rejects(scaleSet({ projectId: 'p1', name: 'Kept', rows: 10, fromDataset: slug }, ann), /busy/); } finally { snaps.findMany = all; }
+  const kept = db('dataset').find(d => d.slug === 'kept'); assert.ok(db('datasetSnapshot').some(x => x.id === kept.activeSnapshotId)); assert.deepEqual(Object.keys(kept.origin.made), [kept.activeSnapshotId]);
+  assert.equal(read.activeSnapshotId ?? null, null); assert.deepEqual([read.origin.kind, Object.values(read.origin.made).length], ['made', 1]);
+  db('dataset').push({ id: 'plain', projectId: 'p1', slug: 'plain', name: 'Plain', activeSnapshotId: 'old', retention: 30, origin: null }); db('datasetSnapshot').push({ id: 'old', datasetId: 'plain', status: 'ACTIVE' }); db('testCase').push({ id: 'c1', projectId: 'p1', targetType: 'topic', targetId: 't1', input: { Score: 1 }, deletedAt: null, source: { kind: 'decision', executionId: 'b', at: day(6).toISOString() } });
+  const lose = async (from: any, name: string, act: () => Promise<any>) => { snaps.create = async (x: any) => { const r = await was.create(x); await act(); return r; }; try { await refused(scaleSet({ projectId: 'p1', name, rows: 10, ...from }, ann), 409, /deleted while/); } finally { snaps.create = was.create; } };
+  // of the rows of a data set; a data set made for it goes again, one that was there keeps the rows and the mark it had
+  await lose({ fromDataset: slug }, 'New', () => prisma.execution.deleteMany({ where: { id: 'a' } })); assert.ok(!db('dataset').some(d => d.slug === 'new'));
+  const both = () => db('dataset').find(d => d.slug === 'both'); await lose({ fromDataset: slug }, 'Both', async () => { db('datasetSnapshot').push({ id: 'theirs', datasetId: both().id, status: 'ACTIVE' }); both().activeSnapshotId = 'theirs'; });   // somebody else made one of the same name
+  assert.deepEqual([both().activeSnapshotId, both().origin, db('datasetSnapshot').filter(x => x.datasetId === both().id).map(x => x.id)], ['theirs', null, ['theirs']]);
+  await lose({ fromTopic: 't1' }, 'Plain', () => prisma.execution.deleteMany({ where: { id: 'b' } })); const plain = db('dataset').find(d => d.id === 'plain'); assert.deepEqual([plain.activeSnapshotId, plain.origin, db('datasetSnapshot').filter(x => x.datasetId === 'plain').map(x => x.id)], ['old', null, ['old']]);
+  // rows that name no decision go as a whole: then the ones they were made from are not there
+  await lose({ fromDataset: 'big' }, 'Bigger', async () => { db('datasetSnapshot').splice(db('datasetSnapshot').findIndex(x => x.id === big().activeSnapshotId), 1); }); assert.ok(db('dataset').some(d => d.id === id));
+});
+
+test('only the decisions of a segment', async () => {
+  const ann = person('ann'); decided('a', day(5)); decided('b', day(6), { input: { Score: 400 } }); db('segment').push({ id: 's1', projectId: 'p1', name: 'High', rules: [{ field: 'Score', op: 'gte', value: 600 }], deletedAt: null }, { id: 's2', projectId: 'p2', name: 'Far', rules: [], deletedAt: null });
+  const r = await makeSet(ask({ segment: 's1' }), ann); assert.deepEqual([r.rows, r.found, db('datasetRow').map(x => x.key.split('|')[1]), db('dataset')[0].origin.segment], [1, 1, ['a'], { id: 's1', name: 'High' }]);
+  await refused(makeSet(ask({ segment: 's2' }), ann), 404, /Segment/); assert.equal((await makeSet(ask({ segment: '' }), ann)).rows, 2);
+});
+
 test('production is read-only, and that is where the decisions are: saving them stays open', () => {
   const was = process.env.XRULES_ENV; process.env.XRULES_ENV = 'PROD'; let on = 0;
   try { for (const x of ['data-set', 'cases']) productionReadOnly({ method: 'POST', path: `/platform/explore/decisions/${x}` }, { status: () => ({ json: () => {} }) }, () => { on++; }); } finally { if (was === undefined) delete process.env.XRULES_ENV; else process.env.XRULES_ENV = was; }
