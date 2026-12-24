@@ -17,6 +17,9 @@ import {
 } from './drift.js';
 import { savedRates } from './expected-bad.js';
 import { limitsFor } from './limits.js';
+import { addSegments } from './segment-match.js';
+import { segmentRows } from './segment-counts.js';
+import { current } from './segments.js';
 import { byDay, dayStart, reviewCount } from './review-load.js';
 
 export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
@@ -110,6 +113,7 @@ async function fold(rows: Row[]) {
     const k = `${e.topic}|${hour.toISOString()}`;
     const a = acc.get(k) || acc.set(k, { topicId: e.topic, projectId: p.projectId, hour, r: emptyRollup() }).get(k)!;
     addDecision(a.r, toProfile(p), e.input, e.output, e.status !== 'SUCCESS', Array.isArray(e.limits) ? e.limits.map(String) : []);
+    addSegments(a.r.segments, await current(p.projectId), toProfile(p), e.input, e.output, e.status !== 'SUCCESS');
   }
   for (const a of acc.values()) {
     await prisma.$transaction(async tx => {
@@ -219,7 +223,7 @@ function binRows(cut: Cut | undefined, cur: Bins, base: Bins | null) {
 export type BaselineMode = 'previous' | 'custom' | 'expected';
 export interface Window { from: Date; to: Date; baseline: BaselineMode; baseFrom?: Date; baseTo?: Date }
 
-async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: Rollup; label: string; from?: string; to?: string } | null> {
+async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: Rollup; rows?: any[]; label: string; from?: string; to?: string } | null> {
   if (w.baseline === 'expected') {
     const e = p.expected as any; if (!e?.rollup) return null;
     return { total: mergeRollup(emptyRollup(), e.rollup), label: e.source === 'backtest' ? `Expected from backtest "${e.name || ''}"` : 'Expected from the test cases' };
@@ -227,7 +231,7 @@ async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: 
   let from = w.baseFrom, to = w.baseTo;
   if (w.baseline !== 'custom' || !from || !to) { const len = w.to.getTime() - w.from.getTime(); to = new Date(w.from); from = new Date(w.from.getTime() - len); }
   const s = await sum(topicId, from, to);
-  return { total: s.total, label: 'Earlier period', from: from.toISOString(), to: to.toISOString() };
+  return { ...s, label: 'Earlier period', from: from.toISOString(), to: to.toISOString() };
 }
 
 /** How often each limit of the product was broken: the ones in force now, and those that were broken in the window. Tests and backtests say nothing of it. */
@@ -271,7 +275,7 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
     current: stats(cur.total),
     series: hourly(cur.rows, w.from, w.to),
     score: { field: p.scoreField, psi: scorePsi, n: scoreN, baseN: scoreBaseN, verdict: verdict(scorePsi, few(scoreN, scoreBaseN)), rows: scoreRows },
-    fields, reasons, limits: await limitRows(t, cur.total, w.baseline === 'expected' ? null : B), review: reviewLoad(p, cur, B),
+    fields, reasons, limits: await limitRows(t, cur.total, w.baseline === 'expected' ? null : B), review: reviewLoad(p, cur, B), segments: await segmentRows(t, cur.rows, base?.rows ?? null, user),
     outcomes: await outcomeTable(topicId, p, w, cur.total, cuts),
     profile: { scoreField: p.scoreField, limitField: p.limitField, approveOutcomes: p.approveOutcomes, reviewOutcomes: p.reviewOutcomes || [], reviewCapacity: p.reviewCapacity ?? null, keyFields: p.keyFields, expectedBad: p.expectedBad,
       expected: p.expected ? { source: p.expected.source, name: p.expected.name, at: p.expected.at, n: p.expected.n } : null },
