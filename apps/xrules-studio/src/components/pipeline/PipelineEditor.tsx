@@ -260,10 +260,12 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const runNow = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: () => api.post<any>(`/data/flows/${flowId}/run`), onSuccess: r => setPreview({ ...r, mode: 'run' }) });
   const runTrigger = useMutation({ mutationFn: () => api.post<any>(`/platform/triggers/${flowId}/run-now`, {}), onSuccess: r => setPreview({ ok: !r.error, mode: 'run', rowCount: undefined, error: r.error, trace: undefined, traceSteps: r.trace }), onError: (e: any) => setPreview({ ok: false, mode: 'run', error: e.message }) });
   // back where it was, as a draft: the server finds the place
-  const restore = useMutation({ meta: { failLabel: "Couldn't restore the flow" }, mutationFn: () => api.post<any>(`/flows/${flowId}/restore`, { was: { status: 'DRAFT' } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['flow', flowId] }) });
+  const listed = () => qc.invalidateQueries({ queryKey: ['flows', projectId] });
+  const restore = useMutation({ meta: { failLabel: "Couldn't restore the flow" }, mutationFn: () => api.post<any>(`/flows/${flowId}/restore`, { was: { status: 'DRAFT' } }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['flow', flowId] }); listed(); } });
   // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo. A flow that answers callers is refused, and the page says why
   const archive = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/flows/${flowId}/archive`, {}), onSuccess: (r: any) => {
-    toastRemoved(`Archived flow ${flow?.name || ''}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any)?.topicId } }));
+    listed(); qc.invalidateQueries({ queryKey: ['flow', flowId] });
+    toastRemoved(`Archived flow ${flow?.name || ''}`, async () => { await api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any)?.topicId } }); listed(); });
     router.push((flow as any)?.topicId && mayOpenProduct ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
   } });
   const doPreview = useMutation({ mutationFn: async () => { if (dirty) await save.mutateAsync(); return api.post<any>(`/data/flows/${flowId}/preview`); }, onSuccess: r => setPreview({ ...r, mode: 'preview' }) });
@@ -292,7 +294,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const liveVersion = published ? flow.version : Math.max(flow.version - 1, 0);
   const pendingReview = (flow as any)?.reviewState === 'PENDING';
   // only what the stage bar beside it does not say
-  const state = dirty ? { dot: '#f1c21b', text: 'Unsaved changes' } : pendingReview && published ? { dot: '#0f62fe', text: 'Changes waiting for approval' } : { dot: null, text: `Version ${flow.version}` };
+  const state = archived ? { dot: null, text: `Archived, version ${flow.version}` } : dirty ? { dot: '#f1c21b', text: 'Unsaved changes' } : pendingReview && published ? { dot: '#0f62fe', text: 'Changes waiting for approval' } : { dot: null, text: `Version ${flow.version}` };
   const isStrategy = nodes.some(n => ['items', 'screen', 'score', 'rank', 'pick'].includes(String(n.type)));
   const shownView = view ?? (isStrategy ? 'steps' : 'canvas');
   const runOf = (k: string) => (testResult?.trace || []).find((t: any) => String(t.kind).toLowerCase() === k)?.output;
@@ -308,7 +310,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">{(flow as any).topicName || 'Product'}</Link></>
             : backHref ? <Link href={backHref} className="text-[#0f62fe] hover:underline">{backLabel || 'Back'}</Link> : null}</div>
           <h1 className="text-[20px] leading-7 font-semibold text-[#0043ce] break-words">{flow.name}</h1>
-          <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>
+          {!archived && <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>}
           {kind === 'decision' && <div className="mt-2"><LinksBar kind="flow" id={flowId} name={flow.name} href={`/p/${projectId}/flows/${flowId}`} /></div>}
         </div>
         <span className="flex items-center gap-1.5 text-[13px] text-[#525252] whitespace-nowrap">{state.dot && <span className="h-2 w-2 rounded-full" style={{ background: state.dot }} />}{state.text}</span>
