@@ -108,6 +108,10 @@ test('the product a flow decided for is found in a flow it calls, with the side 
 });
 
 // ---------------------------------------------------------------- who sees it
+test('the limits a product broke inside a flow, and the one that changed the decision, come with it', () => {
+  const step = (output: any) => ({ seq: 1, nodeId: 'p', kind: 'topicCall', name: 'p', status: 'ok', output }) as any;
+  assert.deepEqual(productIn([step({ topicId: 't9', limits: ['l1', 'l2'], turnedBy: 'l2' })]), { topicId: 't9', limits: ['l1', 'l2'], turnedBy: 'l2' }); assert.deepEqual(productIn([step({ topicId: 't9', limits: [] })]), { topicId: 't9' });
+});
 test('the key that decided reads it back; other keys, other projects and other organizations find nothing', async () => {
   const k = key('core'); const id = (await call(decideRoutes, '/topics/t1/decide', { key: k, body: { input: { age: 30 } } })).body.execution_id; db('workspace').find(w => w.id === 'ws1').slug = 'bank-one';
   const real = 'c' + 'a'.repeat(24); rows()[0].id = real;                       // the public address takes ids of the usual shape only
