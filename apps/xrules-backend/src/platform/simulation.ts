@@ -828,9 +828,9 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const strip = (o: any) => { const x = JSON.parse(JSON.stringify(o ?? {})); delete x._errors; return x; };
   let same = 0; let outcomeSame = 0; const diffs: any[] = [];
   for (let i = 0; i < rows.length; i++) {
-    const js = strip((await c.decide(rows[i], { lines: false })).output); const en = r[i]?.error ? { _error: r[i].error } : strip(r[i]?.output);
+    const js: any = await c.decide(rows[i], { lines: false }).then(x => strip(x.output), e => ({ _error: String(e?.message || e) })); const en = r[i]?.error ? { _error: r[i].error } : strip(r[i]?.output);
     if (String(js.outcome) === String(en.outcome) && close(js.reasons, en.reasons)) outcomeSame++;
-    if (close(js, en)) { same++; continue; }
+    if (close(js, en) || (js._error && en._error)) { same++; continue; }   // no decision on both sides, each in its own words
     if (diffs.length < 10) {
       const keys = Array.from(new Set([...Object.keys(js), ...Object.keys(en)])).filter(k => !close(js[k], en[k]));
       diffs.push({ row: from + i + 1, outcome: js.outcome ?? null, reason: js.reason ?? null, reasons: js.reasons ?? null, words: keys.slice(0, 12).map(k => ({ word: k, api: js[k] ?? null, engine: en[k] ?? null })) });
