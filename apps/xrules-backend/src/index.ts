@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
+import { reportSecrets } from './config/secrets.js';
 import routes from './routes/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './data/dataflow.service.js';
@@ -16,6 +17,8 @@ import './platform/ml.js';                 // registers the ml.train queue handl
 
 // JSON has no BigInt: raw SQL counts (count(*)) come back as BigInt
 (BigInt.prototype as any).toJSON = function () { return Number(this); };
+
+if (reportSecrets()) process.exit(1);
 
 const app = express();
 
