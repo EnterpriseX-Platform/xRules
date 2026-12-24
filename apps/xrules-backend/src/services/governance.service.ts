@@ -634,15 +634,16 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
   await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: { projectId, ...(teams.length ? { teams } : {}), ...(meta ?? {}) } } }).catch(() => {});
 }
 
-/** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Read by whoever may view the audit area. */
+/** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Read by whoever may view the audit area.
+ *  f.by: only those of these people, by address; f.resourceId: only those of one item. */
 export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?: number; before?: string; list?: Record<string, any> } = {}) {
   const p = await assertView(projectIdOrSlug, user, 'audit');
   await (await import('./access.service.js')).assertCapable(user, 'view_audit', { area: 'audit', workspaceId: p.workspaceId, projectId: p.id });
-  const fmtA = (a: any) => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null });
+  const fmtA = (a: any) => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, userId: a.userId, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null });
   const LQ = await import('../platform/listquery.js');
   if (q.list && LQ.wantsEnvelope(q.list)) {
     const base = { workspaceId: p.workspaceId, OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }], ...(q.list.signins === '0' ? { NOT: [{ action: { startsWith: 'auth.' } }, { action: { contains: 'login' } }, { action: { contains: 'logout' } }] } : {}) };
-    const r = await LQ.runList<any>(prisma.auditLog, LQ.parseList(LQ.SPECS.audit, q.list, base), { include: { user: { select: { email: true, name: true } } } });
+    const r = await (await import('../platform/audit-filter.js')).auditList(q.list, base);
     return { ...r, items: r.items.map(fmtA) };
   }
   const take = Math.min(Math.max(Number(q.take) || 100, 1), 500);
@@ -651,7 +652,7 @@ export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?:
       OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }] },
     orderBy: { createdAt: 'desc' }, take, include: { user: { select: { email: true, name: true } } },
   });
-  return rows.map(a => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null }));
+  return rows.map(fmtA);
 }
 
 /** Organization-level entries (member and role changes). */
