@@ -562,6 +562,10 @@ model TestCase {
   // removed from a test sheet: stamped, not deleted
   deletedAt    DateTime?
   deletedBy    String?
+  // the last run that passed: { at, input, expectations, parts, app }; an edit does not clear it
+  lastPass     Json?
+  // a case made from a recorded decision: { kind: "decision", executionId, at }; empty for any other
+  source       Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -591,6 +595,9 @@ model Dataset {
   activeSnapshotId String?
   retention        Int      @default(30)
   piiFields        String[] @default([])
+  createdBy        String?
+  // where the rows came from: { kind: decisions | dataset | made, topicId, snapshotId, from, to, segment, … }
+  origin           Json?
 
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -638,10 +645,29 @@ model DatasetRow {
   idx        Int
   key        String
   data       Json
+  // what was answered to this row, where the rows are recorded decisions; kept beside the data so nobody reads it as a field
+  answer     Json?
 
   @@index([snapshotId, key])
   @@index([snapshotId, idx])
   @@map("dataset_rows")
+}
+
+// A group of requests, described once in a project: to sample a data set and to break down simulations and live decisions.
+model Segment {
+  id        String    @id @default(cuid())
+  projectId String
+  name      String
+  // [{ field, op, value }]: all of them hold
+  rules     Json      @default("[]")
+  createdBy String?
+  // stamped, not deleted: runs name it
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([projectId])
+  @@map("segments")
 }
 
 // Excel/CSV template a File Check node validates uploads against (TOR 4.4.1.7).
@@ -894,6 +920,8 @@ model Execution {
   bulkRunId   String?
   requestId   String?
   traceFull   Boolean @default(false)
+  // the program that decided; empty in rows from before it was kept
+  programVersion String?
 
   @@index([ruleId, createdAt])
   @@index([flowId, createdAt])
@@ -932,6 +960,8 @@ model ApiKey {
   rateLimitPerMin Int       @default(600)
   active          Boolean   @default(true)
   systemName      String?
+  // the key made to take its place; this one ends at expiresAt
+  replacedById    String?
 
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -954,6 +984,8 @@ model Webhook {
   active  Boolean  @default(true)
   ruleIds String[] @default([])
 
+  deliveries WebhookDelivery[]
+
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -962,6 +994,31 @@ model Webhook {
 
   @@index([workspaceId, createdAt])
   @@map("webhooks")
+}
+
+// One event sent, or to be sent, to a webhook. A copy of the server takes a waiting one by its status and time.
+model WebhookDelivery {
+  id         String    @id @default(cuid())
+  webhookId  String
+  webhook    Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event      String
+  // the exact text that is signed and sent, encrypted: it can hold a decision about a person. Empty once it was sent
+  body       String?
+  test       Boolean   @default(false)
+  // WAITING | SENT | FAILED
+  status     String    @default("WAITING")
+  attempts   Int       @default(0)
+  statusCode Int?
+  error      String?
+  ms         Int?
+  nextAt     DateTime?
+  lastAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([webhookId, createdAt])
+  @@index([status, nextAt])
+  @@index([createdAt])
+  @@map("webhook_deliveries")
 }
 
 model AuditLog {
@@ -980,6 +1037,7 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([workspaceId, createdAt])
+  @@index([workspaceId, resourceId, createdAt])
   @@map("audit_logs")
 }
 
@@ -1481,11 +1539,31 @@ model DecisionMonitorProfile {
   expected        Json?
   // expected bad rate: { overall?: number, byBand?: { [scoreBin]: number } }
   expectedBad     Json?
-  updatedAt       DateTime @updatedAt
+  updatedAt       DateTime @default(now()) @updatedAt
   createdAt       DateTime @default(now())
 
   @@index([projectId])
   @@map("decision_monitor_profiles")
+}
+
+// A limit every decision of a product, or of all products of a project, must keep. Rows stay as long as the audit needs them.
+model DecisionLimit {
+  id          String    @id @default(cuid())
+  projectId   String
+  // empty: every product of the project
+  topicId     String?
+  // being edited or waiting for approval
+  draft       Json?
+  // approved: the only content that is evaluated
+  live        Json?
+  version     Int       @default(0)
+  createdById String?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([projectId])
+  @@map("decision_limits")
 }
 
 // One row per topic per hour, added to as live decisions come in (never recomputed from raw executions on a page load).
@@ -1503,7 +1581,11 @@ model DecisionRollup {
   reasons   Json     @default("{}")
   score     Json     @default("{}")
   fields    Json     @default("{}")
-  updatedAt DateTime @updatedAt
+  // { [limit id]: decisions that broke it } (DecisionLimit)
+  limits    Json     @default("{}")
+  // per segment and definition, "<segment id>:<hash of its rules>": { n, errors, approved, limitSum, limitN } (Segment)
+  segments  Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([topicId, hour])
   @@index([projectId, hour])
@@ -1590,7 +1672,7 @@ model ListView {
   items       String[] @default([])
   config      Json     @default("{}")
   createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime @default(now()) @updatedAt
 
   @@index([workspaceId, list])
   @@map("list_views")
@@ -1626,7 +1708,7 @@ model Dashboard {
   tags       String[]  @default([])
   reportNext DateTime?
   createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  updatedAt  DateTime  @default(now()) @updatedAt
 
   @@index([projectId])
   @@index([reportNext])
@@ -1638,7 +1720,7 @@ model DashboardPref {
   userId      String
   scope       String
   dashboardId String
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime @default(now()) @updatedAt
 
   @@id([userId, scope])
   @@map("dashboard_prefs")
@@ -1659,6 +1741,9 @@ model ShadowRun {
   startedAt DateTime  @default(now())
   endedAt   DateTime?
   endedBy   String?
+  // the answers the old system had given by then are what its later answers are compared with
+  baselineAt DateTime?
+  baselineBy String?
   updatedAt DateTime  @default(now()) @updatedAt
 
   @@map("shadow_runs")
@@ -1678,6 +1763,14 @@ model ShadowAnswer {
   // [{ field, theirs, ours }]
   diffs       Json      @default("[]")
   same        Boolean
+  // the answers that were compared, and which rule or flow gave ours: { [field]: id, "" when no step gives it }
+  fields      String[]  @default([])
+  rules       Json      @default("{}")
+  // the approved content that answered; empty for rows from before it was kept
+  answeredBy  String?
+  // what the old system answered at the baseline, and whether it answers something else now
+  baseline    Json?
+  moved       Boolean   @default(false)
   error       String?
   ms          Int?
   // ours | theirs | agreed: who is right about a difference, said by a person
@@ -1691,7 +1784,24 @@ model ShadowAnswer {
   @@unique([topicId, key])
   @@index([topicId, at])
   @@index([topicId, same, at])
+  @@index([topicId, moved, at])
   @@map("shadow_answers")
+}
+
+/// Days on which the rules of a project are not changed; one row per project.
+model ProjectFreeze {
+  id         String   @id @default(cuid())
+  projectId  String   @unique
+  // first and last day, "2026-12-24"
+  fromDay    String
+  toDay      String
+  reason     String
+  // people who may change them all the same: [{ userId, why }]
+  exceptions Json     @default("[]")
+  setBy      String?
+  setAt      DateTime @default(now())
+
+  @@map("project_freezes")
 }
 
 /// A value the Cache step of a flow keeps for a while (platform/kept-values.ts).
