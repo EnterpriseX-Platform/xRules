@@ -75,6 +75,14 @@ test('the mark follows what a step calls: a rule, a data set and a model', async
   db('dataset')[0].activeSnapshotId = 'b'; await moved('the rows it looks up'); db('modelVersion')[0].id = 'mv2'; await moved('the model that answers');
 });
 
+test('a script that works out which rule it calls: any rule of the project can change its answer', async () => {
+  product(); const script = (source: string) => { rule('s', [], { type: 'SCRIPT', definition: { source } }); db('ruleVersion').at(-1).definition = { source }; }; rule('other', [{ name: 'x', expr: '1' }], { topicId: null });
+  const again = (n: number) => db('ruleVersion').push({ ...db('ruleVersion').find(v => v.ruleId === 'other'), id: `other-${n}`, version: n, definition: { lines: [{ name: 'x', expr: String(n) }] } }); db('topic')[0].stages[0].items.push('s');
+  script('return await DR.solve("r1", input);'); let was = await answerKeyNow('t1'); again(2); assert.equal(await answerKeyNow('t1'), was, 'the name is known, and it is another rule');
+  reset(); product(); rule('other', [{ name: 'x', expr: '1' }], { topicId: null }); db('topic')[0].stages[0].items.push('s'); script('return await DR.solve(input.which, input);');
+  was = await answerKeyNow('t1'); assert.ok(was); assert.equal(await answerKeyNow('t1'), was); again(2); assert.notEqual(await answerKeyNow('t1'), was);
+});
+
 test('from the baseline on, a request that is sent again shows where the old system changed', async () => {
   product(); const a = ann(); await sh.start('t1', { ignore: ['time'] }, a); const send = (key: string, answer: any, input: any = { Score: 700 }) => sh.record('t1', { key, input, answer }); const row = (k: string) => answers().find(x => x.key === k);
   for (const k of ['A', 'B', 'C']) await send(k, { Approved: true, time: 1 }); const set = await sh.baseline('t1', a); assert.equal(set.requests, 3); assert.equal(+db('shadowRun')[0].baselineAt, +set.baselineAt); assert.equal(db('shadowRun')[0].baselineBy, a.email);
@@ -86,6 +94,20 @@ test('from the baseline on, a request that is sent again shows where the old sys
   assert.equal((await sh.overview('t1', {}, a)).moved, 1);
   await sh.change('t1', { ignore: ['time', 'Approved', 'extra'] }, a); await sh.again('t1', { all: true }, a); assert.equal(row('A').moved, false, 'an answer that is not compared any more');
   await send('A', { Approved: true, time: 1 }); assert.equal(row('A').moved, false); await sh.baseline('t1', a); assert.deepEqual([row('A').baseline, row('A').moved], [null, false]);
+});
+/** What another copy of the server does right after the kept requests were read once. */
+const meanwhile = (change: () => void) => { const m = (prisma as any).shadowAnswer, read = m.findMany; m.findMany = async (q: any) => { m.findMany = read; const out = await read(q); change(); return out; }; };
+test('a request that is sent again while the kept ones are run again keeps its own answer', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); await sh.record('t1', { key: 'A', input: { Score: 700 }, answer: { Approved: false } }); assert.equal(answers()[0].same, false);
+  meanwhile(() => Object.assign(answers()[0], { input: { Score: 1 }, theirs: { Approved: false }, ours: { Approved: false }, diffs: [], same: true, createdAt: new Date() }));
+  assert.deepEqual(await sh.again('t1', { all: true }, a), { done: 1, same: 0, next: null }); assert.deepEqual([answers()[0].same, answers()[0].ours, answers()[0].diffs], [true, { Approved: false }, []]);
+});
+test('a baseline that is set while requests are answered is the one that counts', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); const send = (answer: any) => sh.record('t1', { key: 'A', input: { Score: 700 }, answer }); await send({ Approved: true }); await sh.baseline('t1', a); await send({ Approved: false }); assert.equal(answers()[0].moved, true);
+  const set = () => { db('shadowRun')[0].baselineAt = new Date(Date.now() + 1000); Object.assign(answers()[0], { baseline: null, moved: false }); };
+  meanwhile(set); await sh.again('t1', { all: true }, a); assert.deepEqual([answers()[0].moved, answers()[0].baseline], [false, null], 'run again');
+  Object.assign(answers()[0], { baseline: { Approved: true }, moved: true }); meanwhile(() => { set(); db('shadowRun')[0].baselineAt = new Date(Date.now() + 2000); });
+  await send({ Approved: false }); assert.deepEqual([answers()[0].moved, answers()[0].baseline], [false, { Approved: false }], 'sent again: held against what it had answered by then');
 });
 test('the steps of a request show its data: who may not see that gets none, and who only looks sets no baseline', async () => {
   product(); const a = ann(); await sh.start('t1', {}, a); await sh.record('t1', { key: 'A', at: '2025-03-01', input: { Score: 550 }, answer: { Approved: true } }); const [x] = answers();
@@ -114,4 +136,10 @@ test('ready to go live: the match with the old system is there for a product bes
   // turned on, it is asked again when the release is made, whatever the last run said
   const failing = async () => Number(/(\d+) blocking/.exec(await gate.assertReady('p1', 't1').then(() => '0 blocking', (e: any) => e.message))?.[1]); const n = await failing();
   answers()[0].answeredBy = 'an earlier one'; assert.equal(await failing(), n + 1);
+});
+test('a check that stops a release is worked out for a product that was put beside the old system after the last run', async () => {
+  product(); const boss = person('boss', 'OWNER'); setTeams([{ name: 'Credit Policy', members: ['boss'] }]); const G = { projectId: 'p1', product: 't1' }; const settled = async () => { while ((await gate.gate('p1', 't1', boss)).running) await new Promise(r => setTimeout(r, 5)); };
+  await gate.run({ ...G, wait: true }, boss); await settled(); await gate.record({ ...G, kind: 'config', values: { shadowRequestsMin: 1, blocking: { 'Match with the old system': true } } }, boss); await settled();
+  const failing = async () => Number(/(\d+) blocking/.exec(await gate.assertReady('p1', 't1').then(() => '0 blocking', (e: any) => e.message))?.[1]); const n = await failing(); assert.ok(Number.isInteger(n));
+  await sh.start('t1', {}, boss); assert.equal(await failing(), n + 1, 'no request yet'); await sh.record('t1', { key: 'A', input: { Score: 700 }, answer: { Approved: true } }); assert.equal(await failing(), n);
 });

@@ -49,6 +49,8 @@ export function callsIn(b: Body): Ref[] {
   const graph = graphOf(b); if (graph) return inGraph(graph);
   return b.type === 'SCRIPT' ? [...new Set(solved(String(b.content?.source ?? ''), b.vars).names)].map(ref => ({ kind: 'rule' as const, ref })) : [];
 }
+/** Does callsIn give every rule it calls? Not where a script works the name out: then any rule may be called. */
+export const callsKnown = (b: Body): boolean => !!graphOf(b) || b.type !== 'SCRIPT' || solved(String(b.content?.source ?? ''), b.vars).sure;
 /** The products a step graph decides with, a For each that runs one for every item too; null = one that only the request names (a gateway). */
 export const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []).flatMap((n: any) => {
   const d = n?.data || {}, type = String(n?.type || d.kind || '').toLowerCase(); if (type === 'routeproduct' || (type === 'condition' && (d.branches || []).some((x: any) => x?.product))) return [null];

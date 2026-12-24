@@ -332,7 +332,7 @@ const SUITES: Record<string, Suite[]> = {
     } },
     { suite: BESIDE, team: TEAMS.CP, blocking: false, run: async (a, x) => {
       const m = await (await import('./shadow.js')).matchNow(a.id); if (!m) return [{ ok: false, name: 'Not run beside another system' }];
-      const least = x.cfg.shadowRequestsMin ?? 100, target = x.cfg.shadowMatchMin ?? 0.95; const about = [m.since && `compared since ${m.since.toISOString().slice(0, 16).replace('T', ' ')} UTC`, m.older && `${m.older} answered by an earlier version, not counted`].filter(Boolean).join('; ');
+      const least = x.cfg.shadowRequestsMin ?? 100, target = x.cfg.shadowMatchMin ?? 0.95; const about = [m.release && `answered by the live release ${m.release}`, m.since && `compared since ${m.since.toISOString().slice(0, 16).replace('T', ' ')} UTC`, m.older && `${m.older} answered by an earlier version, not counted`].filter(Boolean).join('; ');
       return [{ ok: m.total > 0 && m.total >= least, name: `${m.total} request${m.total === 1 ? '' : 's'} answered by what is approved now (at least ${least})`, ...(about && { detail: about }) },
         ...(m.total ? [{ ok: m.right / m.total >= target, name: `${pct(m.right / m.total)} the same as the old system, or accepted by a person (target ${pct(target)})`, value: m.right / m.total }] : [])];
     } },
@@ -572,10 +572,11 @@ export async function assertReady(projectId: string, product: string) {
   const stale = list.filter(a => s.run.hashes?.[a.id] !== a.hash);
   if (stale.length) throw new AppError('GATE_STALE', `Changed since the last check: ${stale.map(a => a.name).join(', ')}. Run the checks again`, 409);
   if (movedLimits(s, list)) throw new AppError('GATE_STALE', 'The thresholds are not the ones of the last check. Run the checks again', 409);
-  // requests come in, and approvals too, after the last run: where this check stops a release, it is asked again now
-  const results: SuiteResult[] = await Promise.all((s.run.results || []).map(async (r: SuiteResult) => {
-    const a = r.suite === BESIDE && r.blocking ? list.find(y => y.id === r.artifact) : undefined; if (!a) return r;
-    const lines = await SUITES.topic.find(su => su.suite === BESIDE)!.run(a, { cfg: s.cfg } as Ctx); return { ...r, lines, ok: lines.every(l => l.ok) }; }));
+  // requests come in, approvals too, and a product can be put beside the old system after the last run: where this check stops a release, it is
+  // worked out now for every product that is beside one, whatever the last run says
+  const last: SuiteResult[] = s.run.results || [], beside = SUITES.topic.find(su => su.suite === BESIDE)!; let results = last;
+  if (s.cfg.blocking?.[BESIDE] ?? beside.blocking) results = [...last.filter(r => r.suite !== BESIDE), ...await Promise.all(list.filter(a => a.type === 'topic' && a.beside).map(async (a): Promise<SuiteResult> => {
+    const t0 = Date.now(), lines = await beside.run(a, { cfg: s.cfg } as Ctx); return { key: `${a.id}:${BESIDE}`, artifact: a.id, artifactType: a.type, artifactName: a.name, team: beside.team, suite: BESIDE, blocking: true, lines, ok: lines.every(l => l.ok), ms: Date.now() - t0, at: new Date().toISOString() }; }))];
   const sum = summary(results);
   if (!sum.ready) { const L = await labelsOf(projectId); throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.map(t => L[t] || t).join(', ')}`, 409); }
   return sum;

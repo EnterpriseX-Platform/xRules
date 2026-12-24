@@ -14,7 +14,7 @@ import { getPath, isPersonalKey } from './sim-agg.js';
 import { uncommented } from './live-use.js';
 import { pathsOf } from '../services/expr.js';
 import { dayIn, startOf, zoneOf, type Zone } from './decision-day.js';
-import { answerKey, answerKeyNow } from './answer-key.js';
+import { answerKey, answersNow } from './answer-key.js';
 import { giver } from './migrate/reconcile.js';
 import { sheet } from '../utils/sheet-cell.js';
 import { ratesOf, type FieldCount, type RuleCount } from './shadow-rates.js';
@@ -149,7 +149,9 @@ export async function record(topicId: string, body: any, by: { userId?: string }
     // sent again: it came in now, so it is kept as long as a new one; a request that says nothing new leaves alone what a person said
     const was = x.key ? before.get(x.key) : undefined; const asked = !!was && sameData(was.input, x.input), settled = asked && sameData(was!.theirs, x.theirs) && holds(was!, { ...data, diffs });
     // what the old system answered at the baseline goes with the request from now on: this answer takes the place of it. Another request under the same key has none
-    const base = asked ? was!.baseline ?? (r.baselineAt && was!.createdAt <= r.baselineAt ? was!.theirs : null) : null, moved = base !== null && movedFields(base, x.theirs, r.ignore).length > 0;
+    // a baseline that was set while the requests were answered took the place of the one read before
+    const from = asked ? (await prisma.shadowRun.findUnique({ where: { topicId: t.id }, select: { baselineAt: true } }))?.baselineAt ?? null : null, newer = +(from ?? 0) !== +(r.baselineAt ?? 0);
+    const base = asked ? (newer ? null : was!.baseline) ?? (from && was!.createdAt <= from ? was!.theirs : null) : null, moved = base !== null && movedFields(base, x.theirs, r.ignore).length > 0;
     const row = x.key ? await prisma.shadowAnswer.upsert({ where: { topicId_key: { topicId: t.id, key: x.key } }, create: { topicId: t.id, key: x.key, ...data }, update: { ...data, baseline: base === null ? Prisma.DbNull : base as any, moved, createdAt: new Date(), ...(!settled && UNSAID) }, select: { id: true } }) : await prisma.shadowAnswer.create({ data: { topicId: t.id, ...data }, select: { id: true } });
     return { id: row.id, ...(x.key && { key: x.key }), same: data.same, ...(diffs.length && { differences: diffs }), ...(data.error && { error: data.error }) };
   });
@@ -183,10 +185,11 @@ export async function again(topicId: string, body: { after?: string; all?: boole
   const rows = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, ...(body?.after && { id: { gt: String(body.after) } }), ...(!body?.all && { same: false }) }, orderBy: { id: 'asc' }, take: 100 });
   let same = 0; if (!rows.length) return { done: 0, same, next: null }; const { answer, judge } = await answering(t.id, t.projectId, user.userId);
   await inTurns(rows, 8, async x => {
-    const now = judge(x.theirs, await answer(x.input, x.at), r); if (now.same) same++;
-    // which answers are not compared may be another list now
-    const moved = !!x.baseline && movedFields(x.baseline, x.theirs, r.ignore).length > 0;
-    await prisma.shadowAnswer.update({ where: { id: x.id }, data: { ...now, moved, ...(!holds(x, now) && UNSAID) } });
+    const now = judge(x.theirs, await answer(x.input, x.at), r); const it = { id: x.id, createdAt: x.createdAt };
+    // sent again meanwhile: the row holds another request or another answer by now, and this one says nothing about it
+    const { count } = await prisma.shadowAnswer.updateMany({ where: it, data: { ...now, ...(!holds(x, now) && UNSAID) } }); if (count && now.same) same++;
+    // which answers are not compared may be another list now; where a new baseline was set meanwhile nothing has moved
+    const moved = !!x.baseline && movedFields(x.baseline, x.theirs, r.ignore).length > 0; if (moved !== x.moved) await prisma.shadowAnswer.updateMany({ where: { ...it, baseline: { not: Prisma.AnyNull } }, data: { moved } });
   });
   return { done: rows.length, same, next: rows.length === 100 ? rows[99].id : null };
 }
@@ -246,13 +249,14 @@ export async function trace(topicId: string, id: string, user: AuthUser) {
   return { at: x.at, answer: a.ours, error: a.error, steps: productTrace(a.trace), sameAsKept: a.error ? a.error === x.error : !x.error && sameData(x.ours, a.ours) };
 }
 /** How often the kept requests got the same answer from what is approved now. older: answered by something else before, not counted. since: when
- *  the oldest counted one was compared, because what a service outside answers can have changed after that. null = not run beside another system. */
-export async function matchNow(topicId: string): Promise<{ total: number; right: number; older: number; since: Date | null } | null> {
+ *  the oldest counted one was compared, because what a service outside answers can have changed after that. release: the one that is live and
+ *  answered, when there is one. null = not run beside another system. */
+export async function matchNow(topicId: string): Promise<{ total: number; right: number; older: number; since: Date | null; release?: string } | null> {
   if (!(await prisma.shadowRun.findUnique({ where: { topicId }, select: { id: true } }))) return null;
-  const key = await answerKeyNow(topicId), all = await prisma.shadowAnswer.count({ where: { topicId } }); if (!key || !all) return { total: 0, right: 0, older: all, since: null };
-  const mine = { topicId, answeredBy: key };
+  const now = await answersNow(topicId), all = await prisma.shadowAnswer.count({ where: { topicId } }); const release = now?.release ? { release: now.release } : {}; if (!now || !all) return { total: 0, right: 0, older: all, since: null, ...release };
+  const mine = { topicId, answeredBy: now.key };
   const [total, right, first] = await Promise.all([prisma.shadowAnswer.count({ where: mine }), prisma.shadowAnswer.count({ where: { ...mine, OR: [{ same: true }, { verdict: { in: ['ours', 'agreed'] } }] } }), prisma.shadowAnswer.findFirst({ where: mine, orderBy: { comparedAt: 'asc' }, select: { comparedAt: true } })]);
-  return { total, right, older: all - total, since: first?.comparedAt ?? null };
+  return { total, right, older: all - total, since: first?.comparedAt ?? null, ...release };
 }
 /** Say who is right: about one request, or about every open request whose only difference is this one. */
 export async function settle(topicId: string, body: { ids?: string[]; pattern?: { field: string; side?: string | null; theirs?: string | null; ours?: string | null }; verdict: Verdict | null; note?: string; days?: any }, user: AuthUser) {

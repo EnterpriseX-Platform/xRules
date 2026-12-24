@@ -4,7 +4,8 @@
 //     The release has to stay in it: the steps it holds have no version of their own;
 //   - the limits that are enforced on the answer (limitsPart);
 //   - live setting values, which are approved apart from the product;
-//   - the rules, flows and products the steps call, however deep, as callers get them;
+//   - the rules, flows and products the steps call, however deep, as callers get them; every rule of its project where a script works out the
+//     name of the rule it calls;
 //   - the rows a step looks up in a data set, the version of each model that answers now, and the offers;
 //   - the time zone, which says what day a time is. The day itself follows from the request, so it is no part;
 //   - without approval every edit is live at once, so there the content counts and not its version.
@@ -12,7 +13,7 @@
 import { prisma } from '../config/database.js';
 import { stable } from '../services/live-version.js';
 import { zoneOf } from './decision-day.js';
-import { callsIn, graphOf, productsIn, type Body } from './live-use.js';
+import { callsIn, callsKnown, graphOf, productsIn, type Body } from './live-use.js';
 import { liveContent, readsWith, settingRows } from './product-live.js';
 import { answersFor, markOf } from './ran-on.js';
 import { resolveRef } from './scope.js';
@@ -44,6 +45,12 @@ async function stepsOf(t: Topic, plan: ServedPlan): Promise<Body[]> {
     ...await Promise.all(flows.map(async (x): Promise<Body> => { const p = plan.flows[x.id]; const v = p.graph || !p.version ? null : await prisma.flowVersion.findFirst({ where: { flowId: x.id, version: p.version }, select: { graph: true } });
       return { kind: 'flow', id: x.id, name: x.name, type: 'FLOW', projectId: x.projectId, content: p.graph ?? v?.graph ?? x.graph }; }))];
 }
+/** Every rule of a project as a caller gets it by name, for a script that may call any of them: one that was never approved runs as it is being worked on. */
+async function anyRule(projectId: string): Promise<string[]> {
+  const [rules, versions] = await Promise.all([prisma.rule.findMany({ where: { projectId }, select: { id: true, slug: true, alias: true, status: true, updatedAt: true } }), prisma.ruleVersion.findMany({ where: { status: 'PUBLISHED' as any, rule: { projectId } }, select: { id: true, ruleId: true, version: true, readsAt: true } })]);
+  const newest = new Map<string, typeof versions[number]>(); for (const v of versions) if (v.version > (newest.get(v.ruleId)?.version ?? -1)) newest.set(v.ruleId, v);
+  return inOrder(rules.map(r => { const v = newest.get(r.id); return [r.id, r.slug, r.alias ?? null, String(r.status) === 'ARCHIVED', v ? [v.id, v.readsAt ? +new Date(v.readsAt) : 0] : +new Date(r.updatedAt)]; }));
+}
 /** The limits that change an answer after its last step. There are none yet: whoever adds them gives their mark here, else an answer from before a
  *  limit still counts for the product with it. */
 const limitsPart = async (_t: Topic): Promise<any[]> => [];
@@ -58,6 +65,7 @@ export async function answerKey(t: Topic, plan: ServedPlan, asked: Set<string> =
       others.push([name, x.id, String(x.status) === 'ARCHIVED']); const at = `${kind}:${x.id}`; if (seen.has(at)) continue; seen.add(at);
       const c = await called(kind, x); others.push([at, c.mark]); queue.push(c.body);
     }
+    if (!callsKnown(b) && !found.has(`${b.projectId}|any rule`)) { found.add(`${b.projectId}|any rule`); others.push([b.projectId, 'any rule', await anyRule(b.projectId)]); }
     // the rows a step looks up: a snapshot goes live without anything of the product changing
     for (const ref of new Set<string>((graph?.nodes ?? []).map((n: any) => n?.data?.dataset).filter(Boolean).map(String))) {
       const name = `${b.projectId}|dataset|${ref}`; if (found.has(name)) continue; found.add(name);
@@ -80,11 +88,12 @@ export async function answerKey(t: Topic, plan: ServedPlan, asked: Set<string> =
   if (!plan.product) parts.push(['live', inOrder(steps.map(b => [b.id, markOf([b.content ?? null, b.vars ?? null])])), t.product ?? null, t.stages ?? null, topicSettings(t), await Promise.all(projects.map(listsOf))]);
   return markOf(parts);
 }
-/** The mark of what answers for a product now; null = nothing approved answers. */
-export async function answerKeyNow(topicId: string): Promise<string | null> {
+/** What answers for a product now: its mark, and the release that is live, if one is; null = nothing approved answers. */
+export async function answersNow(topicId: string): Promise<{ key: string; release: string | null } | null> {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) return null;
-  try { return await answerKey(t, await servedPlan(t)); } catch (e) { if (e instanceof NotPublishedError) return null; throw e; }
+  try { const plan = await servedPlan(t); return { key: await answerKey(t, plan), release: plan.release?.name ?? null }; } catch (e) { if (e instanceof NotPublishedError) return null; throw e; }
 }
+export const answerKeyNow = async (topicId: string): Promise<string | null> => (await answersNow(topicId))?.key ?? null;
 /** The reasons, words and lists of a project as they are being worked on. The values of a list can be thousands: the time it was written stands for them. */
 async function listsOf(projectId: string): Promise<any> {
   const [{ reasons, lists }, sets] = await Promise.all([liveContent(projectId), prisma.valueSet.findMany({ where: { projectId, deletedAt: null }, select: { id: true, version: true, updatedAt: true } })]);
