@@ -5,6 +5,7 @@
 //   { lo, hi, loInc, hiInc }             a range of numbers; either end may be left out; loInc defaults to true, hiInc to false
 //   { in: [..], not? }                   one of the values (text or numbers); not: none of them
 // A value is a number or text (null: nothing). Rows may carry an id (the studio's, for Undo); the evaluators ignore it.
+import { newKey } from './newKey';
 
 export type Cond = { lo?: number | null; hi?: number | null; loInc?: boolean; hiInc?: boolean; in?: (string | number)[]; not?: boolean };
 export type Val = number | string | null;
@@ -275,8 +276,7 @@ function tidy(t: LookupTable): LookupTable {
 /** Points table bins as bands too. */
 export function tidyBins<B extends { when: Cond }>(bins: B[]): B[] { const cs = bands(bins.map(b => b.when)); return bins.map((b, i) => ({ ...b, when: cs[i] })); }
 
-// ---- Paste or import { newKey } from './newKey';
-import from Excel ----
+// ---- Paste or import from Excel ----
 const isHeader = (row: any[]) => row.some(c => typeof c === 'string' && /[A-Za-z]/.test(c) && parseCond(c)?.in && !/^(otherwise|any)$/i.test(c.trim()));
 /** Rows read from Excel (first row naming the columns, or not) into a table of the same kind. `word` turns a column
  *  title or characteristic name into its data word. */
