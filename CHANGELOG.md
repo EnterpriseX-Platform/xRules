@@ -4,36 +4,124 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ## [Unreleased]
 
-### Fixed
+### Upgrade notes
 
-Answers that looked right and were not. **Before upgrading**, run the test cases of products that use what is named here: an approved rule answers the corrected way at once, without a new approval.
+Before:
 
-- **"contains" on a text with a comma or a colon** looked for a whole item, so an address, a link or a sentence never matched a part of itself. A text is read as a list only when every item of it is a code (`M002:M003`, `TH, SG`); "list has" reads items as before. The same holds for `CONTAINS( )` in formulas
-- **A total over a list in a calculation** (`@total debt`) was 0. It is worked out as in a decision table, once per run; one that cannot be worked out is an error of its line, is listed before approval, and stops a next best offer. Test results of such a calculation go out of date when the total changes. The simulation runs such a product in the API instead of the engine
-- **A new decision table said "Every line that matches" and stopped at its first line.** New tables are saved with "First line that matches"; an older one without a choice shows what it really does and keeps that with the next edit
-- **Import from Excel into a table** kept `18-25`, `18 to 25`, `A, B`, `not A` and `contains x` as plain text that never matched. They become the condition they say, days in Excel cells are read as days, a new column gets the type of what it holds, and conditions nobody can read are listed before the lines come in
-- **For each** stopped after 1,000 items and a **database lookup** after 1,000 rows without a word. For each takes 10,000 items and the lookup 1,000 rows, both can be raised in the step, and more than that is an error of the step
-- A decision tree deeper than 100 questions gave an empty answer
-- "Every line with its result" inside a product also took the values of lines that did not match; its Else line now gives its result when no other line matches
-- **A date less a date** in a formula gave no number, or milliseconds with `DATE( )`, and 0 inside ROUND, SUM, MAX or IF. It is the days between them in every form: `(Paid date - Due date) * 10`. In a decision table, dates of eight digits (20250301) still need `DATE( )` around them. A formula that divides by 86400000 must drop that. Install the engine of the same version, and run simulations of such products again
-- **The 30 minutes after a go-live** are judged on the calls of published APIs too, not only on runs from the Studio. Automatic roll back, where it is on, reacts to them: a product with slow lookups may need a higher limit for the time a call takes. The approval rate is compared only where enough answers say an outcome
-- **An archived rule or flow** cannot be sent for approval, published or called in a test: restore it first. A test case that passed because a rule calls an archived one now fails, as the live call did. A flow that is archived says so on its page and leaves the list at once. Cases of archived items are left out of the test run of a project
-- Sending something for approval without saying what is a plain error (400)
-- `/metrics` answers inside the cluster only: read it at the Service or the pod, not through the public address
-- Failed background jobs are removed after 90 days; the newest failure of each queue stays
-- **A run, a simulation or a training whose work was given up** says Failed with the reason, and a failed bulk run can go on. Until now it said Running for ever. A job whose server stops each time is given up after its attempts
-- **A long job is worked on once.** One that took more than 10 minutes was started a second time beside the first. Retries wait and scheduled simulations start at their time also where the database is not in UTC
-- **A scheduled simulation** goes on the next day or week after a time that could not start; the page says why and Monitor gets a note. A schedule that already stopped has to be turned off and on once
-- **Nightly suites** all run, also after a case whose operation or flow was removed: that case fails with its reason. Removed cases are not run any more
-- A data sync that a restart cut off is shown as failed, and the address of a trigger is told when it is given up
-- A call to `/hooks/{name}` or `/metrics` while the database is away answers 500; it ended the API process before. `/ready` does not show the text of the database any more
-- The Helm chart and the engine image ask the engine for its health at the address it has
-- A script in a language that does not run here is refused when it is saved, imported or published
-- `^` in a formula is a power; it was a bitwise operation. A minus before it needs brackets: `(-a) ^ 2`
-- DMN import tells when the hit policies UNIQUE and OUTPUT ORDER change their meaning, and export writes a power as DMN does
+- **Run the test cases before upgrading**, of products that use what is named first under Fixed, above all date fields in formulas: an approved rule answers the corrected way at once, without a new approval
+- `POSTGRES_PASSWORD` is needed in `.env`. An installation that never had it uses `xrules_secret`: put that in, then change it (`./install.sh` puts it in by itself). If `admin@example.com` still has the published password, change that too
+- **An installation made with `prisma db push` needs its baseline.** The tables now come from migrations. `./install.sh` writes the baseline by itself, then makes a copy of the database and runs the migrations. By hand, make the copy first. With `docker compose up -d --build` alone the new version stops and says what to run, and **the API is down until then**: see "From db push to migrations" in `docs/deployment/docker.md`
+- Check that the databases that flows read or write allow 10 connections for each copy of the API, and more where batches run (`XRULES_DB_POOL_MAX`)
+- A script that makes PostgreSQL connections with `ssl: true` to a server with its own certificate now has to send `ca`, or `verifyCert: false`
+- The Kubernetes manifests in `k8s/` are written anew; those before did not start. Nothing of them is taken over
+- Seven migrations, `20261224150000` to `20261224210000`: new tables, columns and indexes. They can be run again without harm
+
+During:
+
+- **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with segments, with dates on lines or rules, or with date fields in formulas. Such a run then takes the slower way through the API, or does not start when it has one, three or four versions, recorded answers or other values of live settings
+
+After:
+
+- **Wait until every copy of the server runs the new version** before you approve a first limit, save decisions as a data set or test cases, turn on "The body may be flat or nested", freeze a project or add a first segment. A copy on the older version decides without limits, shows and exports recorded decisions, refuses a flat body, takes changes and go-lives of a frozen project, and counts without segments. A simulation with segments that ran during the update has to be started again
+- **Run the test cases once after upgrading.** A case that fails says why only after it has passed once with this version. Saved results count as old once where the case runs a decision table that reads a date field, and where they are from a version that did not keep what a result ran on
+- Requests compared beside an old system before this version count in the totals only: **Run every request again** brings them into the tables by result and by rule and into the go-live check
+- In an installation whose served environment has another short name than `XRULES_ENV`, such as `production` for `PROD`, a roll back now switches that environment; before, it could switch nothing
+
+The order of the steps, and the limits to know, are in `docs/self-hosting.md` ("Upgrading to this version", "Known limits").
+
+### Added
+
+- **Limits**: what no decision of a product, or of any product of a project, may do, for example an approved line above a fixed amount. A limit is recorded, or it changes the decision to the outcome of its reason, and then only to a stricter one. It is approved by a different person like any other change, can start on a date, and holds for every way a product is decided, also in older releases and challengers. **Try on live decisions** shows what it would have done in the last 30 days. Monitoring counts the decisions that broke each limit, an alert can fire at the first one, and a simulation shows for each version how many broke a limit and how many a limit changed
+- **Manual review**: monitoring shows the share of decisions left to a person and the busiest day beside the number of reviews possible a day. An alert can watch today's number, and a simulation shows the share and the cases on a usual day for each version
+- **Segments of a project.** Data has a tab Segments: a name for the requests that meet a few conditions, such as "New customers" or "Large loans" (up to 20 conditions that all hold, up to 20 segments a project). They are used again in three places:
+  - **Simulation**: up to 4 under Measures, More options, Break down by. The results show for each version the approval rate and the average limit in the segment and outside it. A run keeps the conditions it was started with
+  - **Data sets**: "Save as data set" in Decision traces can take only the decisions of a segment. "Take a sample" on a data set, or on a file uploaded for a simulation, makes a data set with the first or random rows, all or those of a segment
+  - **Live decisions**: a table with the share, approval rate and average limit of each segment, now and before. A segment that is new or was changed is counted from then on, and the table says since when
+- **A segment that reads personal data shows no figures** to people who may not see the inputs of decisions while fewer than 20 requests are in it or outside it
+- **Why a test case fails.** A case that passed before and fails now says what changed since: the rule, flow, list, setting, reason, model, data set, limit, order of the steps, day, or the case itself. Each change shows who made it last and when, and opens that entry of the change history. The word "Certain" is used only when everything that can change the answer was compared, one thing differs and nothing new is read beside it, or when only the expected values were edited and the old ones still come; otherwise it says "Likely"
+- **Freeze a project.** An administrator of a project can freeze its rules from one day to another, for instance while its answers are compared with those of the system it moves from. Rules, decision flows, products, reasons, lists, settings, limits, models and the plain values of an environment stay as they are, and no new release goes live, also not through a bundle, git, the assistant or MCP. A list of data fields that is imported waits too; a single new one does not, unless its data has a field already. The refusal says from when to when, why, and who may change rules all the same. Rolling back one part, the automatic roll back and fix sessions always work; a roll back of the whole project is refused only when it goes to a newer release that never ran. A model version that was live before can go live again, a bundle with nothing but integration flows, APIs and test cases can be imported, and monitoring, alerts, test cases, data sets, simulations and running beside the old system go on
+- **What waits for a freeze goes live after it.** A planned go-live, or a change of a live setting that was approved before, says until when it waits and is made after the last day. A partial rollout keeps its share until then
+- API: `/platform/segments` and `/platform/segments/sample`, `named` in `POST /platform/sim-runs`, `segment` in `POST /platform/explore/decisions/data-set`, `segments` in `GET /platform/monitor/live`; `GET /platform/tests/{id}/cause`; `GET`, `PUT` and `DELETE /projects/{id}/freeze` with the error `PROJECT_FROZEN` (409). New in the change history: `segment.create`, `segment.update`, `segment.delete`, `dataset.sample`, `project.freeze`, `project.unfreeze`, `unit.activate.held` and `live_param.waits`
+- The change history opens an entry named in its address (`?entry=`)
+- **Dates on the lines of a decision table and on a whole rule** ("Valid from", "Valid until", both included). They are read against the decision date, so a case of last year is decided with the lines of last year. A product goes on without a rule outside its days and says so in its steps; such a rule or scorecard called by itself answers `NOT_IN_FORCE`. The dates are in the menu of a line, in Excel and CSV, in the table checks, in version compare and in the approval sentences
+- **Decision date from a data field.** A product can read its decision date from a date or text field of the request. When the field is blank and the product has no fixed date, or when it holds no date, the request is refused with `NO_DECISION_DATE` and never decided with today by accident
+- **A simulation for a chosen day** ("Decision date" under More options, `decisionDate` in `POST /platform/sim-runs`)
+- **A time zone for the organization**: "today" is the day there. Without one it is the time zone of the server, as before
+- **Recorded decisions as a data set or as test cases** (Decision traces, menu): the answered calls of one product in up to 366 days, by outcome and reason, the latest or a random pick; or up to 200 chosen ones, each as a case that expects what was answered. Personal data that no rule reads is hidden. Both work in production, and as `POST /platform/explore/decisions/data-set` and `/cases`. Only calls of the product itself can be saved, not those through a flow or a published API, and no decision of a challenger as a case
+- **Beside the old system: the match by result and by rule**, the most differences first. **Show steps** runs one request again and shows every step, without keeping anything. **Set baseline** keeps what the old system has answered by now; a request that it answers otherwise later is listed with both values, also in the workbook of the differences
+- **Go-live check "Match with the old system"** for a product that runs beside another one: at least 100 requests answered by what is approved now, and at least 95% of them the same or accepted by a person. It does not block unless the team that owns it says so, both numbers can be changed, and it is worked out anew at every run
+- **Import: pair your words with the names of the old system on the page**, for a strategy XML added to a project. Names written alike are suggested; a person chooses the name and whether it is an input or an answer. A JSON field map can still be dropped, and keeps what it says about values
+- **Conversion report as a workbook, and sign-off of an import.** The report has the parts of the file and what became of them, the results by field, rule and reason, the differences and every sign-off. Somebody other than the person who imported it accepts the import or returns it with a reason; the entry stands in the audit log, and the page says when the results changed since
+- **KS, Gini and the bad rate of the approved** on backtests and bulk runs whose rows say who turned bad, with the gap to the expected bad rate, worked out as in the go-live checks
+- **Deliveries of a webhook**: what was sent, how it went and when the next try is. A message that was not received is tried 8 times over about 21 hours (after 10 seconds, 1, 5 and 30 minutes, 2, 6 and 12 hours), also after a restart, and can be sent again by hand. "Send a test" sends one message that says it is a test. New headers `X-XRules-Delivery-Id` (the same on every try), `X-XRules-Timestamp` and `X-XRules-Signature-V2` over the time and the body; the headers of before are unchanged
+- **Replace an API key**: a new key with the same limits, while the old one goes on working for 0 to 30 days (7 unless another number is given). The new key reads back the decisions of the old one
+- **Most days an API key may last** (Admin › Safety), empty for no limit. A limit changes no key there is. Creating, changing and replacing a key are in the change history
+- **Private CA and client certificate** for REST API and PostgreSQL connections, per environment. They are checked when they are saved: a wrong key, a missing passphrase or a certificate that ended is said at once
+- **Body flat or nested**, as a choice of an API operation: dotted names and nested objects are both accepted and put into the shape the API declares, also in batches, test cases and bulk runs. A name with two possible places, or a field sent twice with different values, answers 400 and says which. Turning it on is no breaking change; turning it off is one
+- **Refuse an empty key**, as a choice of a Write to database step: nothing is written, and the call answers 400 `EMPTY_KEY` when the key came with the request
+- **A note on promote, change of release, go-live and roll back.** It is kept in the change history and with the release, with the go-live checks that were passed, who asked and who approved
+- **A planned go-live can be cancelled before its time.** One that did not happen, and an automatic roll back, are told to the people of the project who may see that part, and to webhooks for `monitoring.alert`
+- **The version of the program on every decision record**, on the page of a call and in `/health` of the backend and the engine. The evidence pack lists the versions that made the decisions of its period
+- **The change history can be narrowed to a person and to one item**
+- **An install that holds every part**: `./install.sh` makes the secrets, builds and starts the Studio, the API, the engine, the model service and PostgreSQL on one machine, and says where the first password is. `--identity https://…` adds sign-in for several applications, `--demo` the demo data
+- **A Helm chart** (0.2.0, `deploy/helm/xrules`) with every part. It makes its secrets at the first install and keeps them in the cluster, and brings the routes of the Studio, the public API and sign-in. `existingSecret` takes a Secret of your own; use it with tools that only render the chart. `k8s/create-secret.sh` makes the Secrets for the plain Kubernetes manifests
+- `node dist/install/database.js migrate` makes the tables or brings them up to the version before the API starts. Copies that start together wait for each other
+- **An organization can choose how long decisions are kept** (Admin › Safety), from 30 to 3650 days. Off by default. Turning it on or shortening it is confirmed, nothing is deleted in the first 24 hours, and clearing the box stops it. Finished decision records go in small batches; the counts of Monitor, outcomes, results of experiments, the change history, approvals and versions stay. Each pass that deletes something is one entry in the change history. Late outcomes for a deleted decision are not stored: see "Choose how long decisions are kept" in the user guide. A simulation on live traffic that has not ended holds back the decisions it reads, and the Safety page names it. Migration `20261223160000_experiment_execution` adds one index
+- **Import rules from Excel.** A workbook of decision tables becomes a product: the tables are found and put in the order in which they use each other, a guess about conditions and results can be put right before anything is made, every cell that is not read is named, and a sheet of test cases is run at once
+- **A product beside the system it replaces.** The old system's requests and answers come in by API (`POST /api/v1/topics/{id}/shadow`) or as a file; approved content answers the same requests without sending anything. The page groups the differences, keeps who is right and why, makes test cases of them, and runs them again after a change is approved. Migration `20261223140000_shadow` adds two tables
+- Delete an API key (organization and project API keys pages): owners and admins of the key's own organization, after a confirm dialog, written to the audit trail with the key's name (never its secret)
+- Preparation steps of a data set are part of the model version: learned on the training rows, repeated for every prediction, so callers send raw columns. Rows removed as outliers are left out of training only
+- Random parameter search (number of rounds) next to grid search
+- `POST /{tenant}/v{n}/predictions/{model}`: a published model called with an API key (Execute scope); address, inputs, request and response on the version
+- Read-only catalogue for calling systems (API key with `read` scope): `GET /api/v1/rules`, `GET /api/v1/rules/{idOrAlias}/versions`, `GET /api/v1/rules/{idOrAlias}/versions/{version}` (input/output schema per published version); API key form chooses scopes
+- AGPL-3.0 license
+- README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY documents
+- GitHub Actions CI for backend (TypeScript) + studio (Next.js) + engine (Rust)
+
+- **Sidebar restructure** following user journey: Build / Test / Deploy / Integrate / Monitor
+- **Rules unified page** — single `/rules` URL with type filter chips and folder tree drag-drop
+- **New Rule modal** — card-style picker over 8 rule types
+- **Integrations section** — `/integrations/endpoints` per-rule OpenAPI viewer with curl + TS + Python snippets; API Keys + Webhooks moved here
+- **DRD viewer** as the 8th tab on Rule Detail (ReactFlow auto-layout from RuleDependency)
+- **Scorecard rule type** + designer (weighted attribute scoring)
+
+- **AI Agent real LLM adapter** — model providers wired through Connection
+- **JS sandbox** for Scripting Rule + Custom Code + Transform via `isolated-vm`
+- **Backend Flow runner** evaluating all 22 node types (HTTP, DB, Branch, Switch, Foreach, Try/Catch, Sub-flow, AI Agent, Append, Join, Collect, …)
+- **Webhook dispatcher** with HMAC-SHA256 signing
+- **Test Suite real runner** — populates pass/fail/coverage per case
+- **Tools UI panels** — Duplicates and Dependencies viewers
+- **Visual debug overlay** on Decision Tables — green/red row tints from execution trace
+- **Mapping UI panel** for Rule Call / HTTP / Transform nodes — visual data-dictionary picker
+- **Rule comparison visual diff** per type (Table cell highlight, Tree node highlight)
+- **Simple Bench** form mode + ignored-outputs UI in the Test tab
+- **AI Assistant** chat panel + 3 sub-agents (Decision Table Architect, Test Data Generator, Rule Summarizer)
+- **Templates library** — 10 starter rules importable from the New-Rule dialog
+
+- **TypeScript SDK** at `sdk/typescript` (publishable as `@xrules/sdk`)
+- **Python SDK** at `sdk/python` (publishable as `xrules-sdk`)
+- **Docusaurus docs site** at `docs/`
+- **Marketing landing page** at `apps/xrules-www`
 
 ### Changed
 
+- **One order for the decision date everywhere**: the day chosen for a simulation, the date in the case, the field the product names, the fixed date of the product, the day of the run this one is part of, today. When a caller is answered, the approved settings of the product count, also for a rule of the product that is called by itself. A flow that is called with a decision date hands it on to what it calls. A scorecard called by itself takes the decision date in the request too; before, `TODAY( )` and `DAYS( )` in it counted from today
+- A test result also keeps what it ran on, part by part, and the last pass of a case is kept on its own
+- **Test coverage** asks for no case for a line or a rule that is over, and the same conditions in two periods are no duplicate line
+- **A DMN export of a product with dates on lines or rules is refused** and names the rules, since DMN cannot hold them
+- The tab "Tags and archive" of the rule details is called "Settings" and holds the dates of the rule
+- Results of test cases count as results of before when a limit that changes decisions of the product is approved or ended
+- **PostgreSQL lookups and writes use a connection again** instead of a new one each time: 10 for each connection in each copy of the API (`XRULES_DB_POOL_MAX`, or `poolMax` in the connection, at most 50). A call that waits more than 10 seconds for one gets `DATABASE_BUSY`
+- **A new PostgreSQL connection with TLS checks the certificate of the server.** Connections stored before go on as they were; the list names the ones that do not check. An address with `sslcert`, `sslkey`, `sslrootcert` or `sslpassword` is refused when it is saved: put the certificates into the connection
+- The webhook event `rule.published` is sent when the approval is complete, not while it is carried out. `rule.archived`, `job.completed` and `job.failed` are sent too
+- The form for a new API key starts with 365 days, or the limit of the organization. The API still makes a key without an end when none is asked for and there is no limit
+- The alert for keys that end soon leaves out keys that ended already, and replaced keys nobody uses any more
+- An answer without a decision is never kept for `Idempotency-Key`
+- **A step that reads a value another step works out waits for that step** when the same person sent both for approval, as for a rule it calls. Steps that need each other wait for neither
+- **A date or time without a zone is read on the clock of the installation** (`DISPLAY_TZ`), and a plain date means the start of that day there; for a live setting it was midnight UTC. A go-live planned for a time that has passed is refused, when it is asked for and when it is approved
+- The ports of a new installation answer on its own machine only (`XRULES_BIND`). `install.sh` keeps an existing one open as it was; with Compose alone set `XRULES_BIND=0.0.0.0`
+- `install.sh` adds the demo accounts only with `--demo`
+- All images run without root rights
 - **Import from Excel into a table** first shows what it would change: lines new, changed with the old and the new value, removed and unchanged. Nothing is saved, and no new data is created, before the last button
 - **One menu open at a time**: on a narrow window the side menu no longer lies over the open project menu; the app switcher, project, notifications, account, search and assistant close each other
 - **Change history has numbered pages**, and sign-ins are left out before the pages are counted, so a page is full
@@ -108,16 +196,52 @@ Answers that looked right and were not. **Before upgrading**, run the test cases
 - Help in the user menu shows the user guide, with contents and search. "help" can no longer be an organization code. **Upgrading:** an image of the Studio needs `docs/user-guide.md` when it is built
 - One word for one thing on every page and in messages: data field, outcome, live settings, product. Release units and model versions show state words instead of codes
 - `setup.sh`, `dev.sh` and `stop.sh` set up, start and stop the whole system on a developer's machine; the backend looks for the database on port 5461 by default
-- **Every live decision leaves one record.** A product decided by its id left one only when it was refused; now each answer is kept too, with its trace, versions, release and side of an experiment, and the caller gets the id (`execution_id`, `X-Execution-Id`; `executionIds` in `/batch`). **Upgrading:** the table of executions grows by one row for each such call and each item of a list, and there is no automatic clean-up; the migration `20261223110000_decision_record` adds a column and an index
+- **Every live decision leaves one record.** A product decided by its id left one only when it was refused; now each answer is kept too, with its trace, versions, release and side of an experiment, and the caller gets the id (`execution_id`, `X-Execution-Id`; `executionIds` in `/batch`). **Upgrading:** the table of executions grows by one row for each such call and each item of a list, and nothing is removed until the organization sets how long decisions are kept; the migration `20261223110000_decision_record` adds a column and an index
 - A flow called by its own name leaves one record, of the flow. Before there was a second one on a rule of the project. `/bi/audit/v2` lists flows and products beside rules, only of projects the person can open, and hides the input from those who may not see it
 - API traffic shows what is called without a published API (products, rules and flows), and Overview counts those calls. A list of inputs is one call
 - A rule or a flow edited after its approval reads as a draft, no longer as "Approved" or "Ready". The Go live tab names a change that waits before it offers a release, and the Approval tab says when systems call the product directly
 - All calls and Executions across projects say where each run came from (published API, direct call, event, bulk run, test) and All calls filters by it
 - A request about a rule is not in the approval queue of the person who made the rule, whom the approval would refuse; failed test cases are no longer listed as failed calls in My work
 - An unknown page says "Page not found" in the look of the Studio, with a way back. A long formula wraps instead of being cut, and a rule with nothing to submit shows no Submit button
+- **Connections** moved into the unified Integrations section (Outbound subtree)
+- "Engine" terminology replaced by "Solver" everywhere
+- Rule list now folder-aware with breadcrumb
 
 ### Fixed
 
+Answers that looked right and were not come first; the rest follows.
+
+- **"contains" on a text with a comma or a colon** looked for a whole item, so an address, a link or a sentence never matched a part of itself. A text is read as a list only when every item of it is a code (`M002:M003`, `TH, SG`); "list has" reads items as before. The same holds for `CONTAINS( )` in formulas
+- **A total over a list in a calculation** (`@total debt`) was 0. It is worked out as in a decision table, once per run; one that cannot be worked out is an error of its line, is listed before approval, and stops a next best offer. Test results of such a calculation go out of date when the total changes. The simulation runs such a product in the API instead of the engine
+- **A new decision table said "Every line that matches" and stopped at its first line.** New tables are saved with "First line that matches"; an older one without a choice shows what it really does and keeps that with the next edit
+- **Import from Excel into a table** kept `18-25`, `18 to 25`, `A, B`, `not A` and `contains x` as plain text that never matched. They become the condition they say, days in Excel cells are read as days, a new column gets the type of what it holds, and conditions nobody can read are listed before the lines come in
+- **For each** stopped after 1,000 items and a **database lookup** after 1,000 rows without a word. For each takes 10,000 items and the lookup 1,000 rows, both can be raised in the step, and more than that is an error of the step
+- A decision tree deeper than 100 questions gave an empty answer
+- "Every line with its result" inside a product also took the values of lines that did not match; its Else line now gives its result when no other line matches
+- **A date less a date** in a formula gave no number, or milliseconds with `DATE( )`, and 0 inside ROUND, SUM, MAX or IF. It is the days between them in every form: `(Paid date - Due date) * 10`. A formula that divides by 86400000 must drop that. Run simulations of such products again
+- **A data field of type date sent as 20250301 is a day in the formulas of a decision table**, as it already was in calculations. "paid date - due date" was the difference of the two numbers (100 for one month) and is the number of days (28). "is after due date" compares by day when one side is 20250301 and the other 2025-03-01; it never matched before. A result that copies such a field gives the text as it was sent, no longer a number. A date inside a function that is added to a number, such as `1 + IF(late, due, 0)`, is joined as text
+- **Two blank dates subtracted give blank** instead of 0, for fields of type date and for `DATE( ) - DATE( )`; `ISBLANK( )` and "is empty" hold for the result
+- **The 30 minutes after a go-live** are judged on the calls of published APIs too, not only on runs from the Studio. Automatic roll back, where it is on, reacts to them: a product with slow lookups may need a higher limit for the time a call takes. The approval rate is compared only where enough answers say an outcome
+- **An archived rule or flow** cannot be sent for approval, published or called in a test: restore it first. A test case that passed because a rule calls an archived one now fails, as the live call did. A flow that is archived says so on its page and leaves the list at once. Cases of archived items are left out of the test run of a project
+- Sending something for approval without saying what is a plain error (400)
+- `/metrics` answers inside the cluster only: read it at the Service or the pod, not through the public address
+- Failed background jobs are removed after 90 days; the newest failure of each queue stays
+- **A run, a simulation or a training whose work was given up** says Failed with the reason, and a failed bulk run can go on. Until now it said Running for ever. A job whose server stops each time is given up after its attempts
+- **A long job is worked on once.** One that took more than 10 minutes was started a second time beside the first. Retries wait and scheduled simulations start at their time also where the database is not in UTC
+- **A scheduled simulation** goes on the next day or week after a time that could not start; the page says why and Monitor gets a note. A schedule that already stopped has to be turned off and on once
+- **Nightly suites** all run, also after a case whose operation or flow was removed: that case fails with its reason. Removed cases are not run any more
+- A data sync that a restart cut off is shown as failed, and the address of a trigger is told when it is given up
+- A call to `/hooks/{name}` or `/metrics` while the database is away answers 500; it ended the API process before. `/ready` does not show the text of the database any more
+- The Helm chart and the engine image ask the engine for its health at the address it has
+- A script in a language that does not run here is refused when it is saved, imported or published
+- `^` in a formula is a power; it was a bitwise operation. A minus before it needs brackets: `(-a) ^ 2`
+- DMN import tells when the hit policies UNIQUE and OUTPUT ORDER change their meaning, and export writes a power as DMN does
+- **A planned go-live** went on although a freeze day was set after its approval, its release was rolled back in the stage before, or something it needs was gone from the environment. It stops then, and also when it is found more than an hour late. One that a roll back or another release overtakes is shown as replaced; it was lost without a word
+- The watch after a go-live is read and closed also when the API stood still when it ended. Calls made after its end no longer count
+- Every copy of the API serves a scorecard release within seconds after it was switched; another copy kept serving the old one
+- A roll back, an emergency fix and an emergency revert reach the environment calls are answered from, also when its short name is not that of the installation
+- **Approved changes of live settings**: one that cannot be made no longer holds up the others. They are made in the order of their dates, all values of a request together and once, also with several copies of the server. A value saved at the same moment stays, and a deleted setting is listed as skipped
+- Saving a monitoring setting no longer loses where the expected bad rates came from, and no longer rounds them
 - A page opened after the session token ran out renews it for every call, so "Invalid or expired token" no longer stays on the page. Older hit policies and the kinds of rules on the dependency map are said in words.
 - Changing what Monitor watches for a product deleted its counts of more than 30 days ago. They stay; only the spread of scores and fields of that time is emptied, because the bands may have changed
 - Deleting decision records through `DELETE /bi/audit/v2` left nothing in the change history. It now says who, how many and which, and deleting a rule, a flow, an operation or an API says how many decision records went with it. The decisions of an experiment that belonged to those records are no longer shown in Explore and lose the key of the customer
@@ -149,54 +273,18 @@ Answers that looked right and were not. **Before upgrading**, run the test cases
 - `/access/can` without an area or action, a comparison without two versions, and a lookup in a data set without rows answer 400 instead of 500
 - A product tested on its own Test tab could be sent for approval but not approved ("no test cases"): its cases now count for the steps that have none of their own. Cases that were never run are said to be not run instead of failing
 - Typing a project name on the import page broke the page; Thai names lost their vowels when a DMN file was imported
+- **Making up a data set** that fails leaves nothing behind: a new data set goes, one that was there keeps the rows it had. Rows made up from recorded decisions are marked as such together with the rows, before anybody can read them. When a decision behind them is deleted meanwhile, nothing is kept and the answer is 409: make the data set again
 
-### Added
+### Security
 
-- **An organization can choose how long decisions are kept** (Admin › Safety), from 30 to 3650 days. Off by default. Turning it on or shortening it is confirmed, nothing is deleted in the first 24 hours, and clearing the box stops it. Finished decision records go in small batches; the counts of Monitor, outcomes, results of experiments, the change history, approvals and versions stay. Each pass that deletes something is one entry in the change history. Late outcomes for a deleted decision are not stored: see "Choose how long decisions are kept" in the user guide. A simulation on live traffic that has not ended holds back the decisions it reads, and the Safety page names it. Migration `20261223160000_experiment_execution` adds one index
-- **Import rules from Excel.** A workbook of decision tables becomes a product: the tables are found and put in the order in which they use each other, a guess about conditions and results can be put right before anything is made, every cell that is not read is named, and a sheet of test cases is run at once
-- **A product beside the system it replaces.** The old system's requests and answers come in by API (`POST /api/v1/topics/{id}/shadow`) or as a file; approved content answers the same requests without sending anything. The page groups the differences, keeps who is right and why, makes test cases of them, and runs them again after a change is approved. Migration `20261223140000_shadow` adds two tables
-- Delete an API key (organization and project API keys pages): owners and admins of the key's own organization, after a confirm dialog, written to the audit trail with the key's name (never its secret)
-- Preparation steps of a data set are part of the model version: learned on the training rows, repeated for every prediction, so callers send raw columns. Rows removed as outliers are left out of training only
-- Random parameter search (number of rounds) next to grid search
-- `POST /{tenant}/v{n}/predictions/{model}`: a published model called with an API key (Execute scope); address, inputs, request and response on the version
-- Read-only catalogue for calling systems (API key with `read` scope): `GET /api/v1/rules`, `GET /api/v1/rules/{idOrAlias}/versions`, `GET /api/v1/rules/{idOrAlias}/versions/{version}` (input/output schema per published version); API key form chooses scopes
-- AGPL-3.0 license
-- README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY documents
-- GitHub Actions CI for backend (TypeScript) + studio (Next.js) + engine (Rust)
-- Production-ready `Dockerfile` per service and `docker-compose.production.yml`
-- Helm chart skeleton under `deploy/helm/xrules`
-- One-line install script `install.sh`
-
-- **Sidebar restructure** following user journey: Build / Test / Deploy / Integrate / Monitor
-- **Rules unified page** — single `/rules` URL with type filter chips and folder tree drag-drop
-- **New Rule modal** — card-style picker over 8 rule types
-- **Integrations section** — `/integrations/endpoints` per-rule OpenAPI viewer with curl + TS + Python snippets; API Keys + Webhooks moved here
-- **DRD viewer** as the 8th tab on Rule Detail (ReactFlow auto-layout from RuleDependency)
-- **Scorecard rule type** + designer (weighted attribute scoring)
-
-- **AI Agent real LLM adapter** — OpenAI and Anthropic providers wired through Connection
-- **JS sandbox** for Scripting Rule + Custom Code + Transform via `isolated-vm`
-- **Backend Flow runner** evaluating all 22 node types (HTTP, DB, Branch, Switch, Foreach, Try/Catch, Sub-flow, AI Agent, Append, Join, Collect, …)
-- **Webhook dispatcher** with HMAC-SHA256 signing and exponential retry
-- **Test Suite real runner** — populates pass/fail/coverage per case
-- **Tools UI panels** — Duplicates and Dependencies viewers
-- **Visual debug overlay** on Decision Tables — green/red row tints from execution trace
-- **Mapping UI panel** for Rule Call / HTTP / Transform nodes — visual data-dictionary picker
-- **Rule comparison visual diff** per type (Table cell highlight, Tree node highlight)
-- **Simple Bench** form mode + ignored-outputs UI in the Test tab
-- **AI Assistant** chat panel + 3 sub-agents (Decision Table Architect, Test Data Generator, Rule Summarizer)
-- **Templates library** — 10 starter rules importable from the New-Rule dialog
-
-- **TypeScript SDK** at `sdk/typescript` (publishable as `@xrules/sdk`)
-- **Python SDK** at `sdk/python` (publishable as `xrules-sdk`)
-- **Docusaurus docs site** at `docs/`
-- **Marketing landing page** at `apps/xrules-www`
-
-### Changed
-
-- **Connections** moved into the unified Integrations section (Outbound subtree)
-- "Engine" terminology replaced by "Solver" everywhere (DR convention)
-- Rule list now folder-aware with breadcrumb
+- **Published secrets are told**: with `NODE_ENV=production` the API names in its log every secret that is missing, short, or stands in this repository. An installation that runs keeps running, a new one is not made with a missing or published one, and `XRULES_STRICT_SECRETS=true` refuses the start everywhere
+- **Without `JWT_REFRESH_SECRET` the refresh token used a secret published with the source code**, so whoever knew it could sign in as anybody. It is now made from `JWT_SECRET`. People on such an installation sign in once more
+- **Copies of recorded decisions keep the rights of the decisions.** A test case or data set made from them is read by who may view the product and see the inputs of its decisions. Others see that a case is there, whether it passes and which value differs, and no value of it. The history of case runs, suites and backtests keeps no request or step values of such cases, and they are not sent to an AI model
+- Test cases made from decisions stay in the installation: they are left out of project files, git, releases, copies of a product and the schemas of a published API
+- Copies of decisions go when the decisions go: with the period set for the organization, counted from the day of the decision, and when an administrator deletes a decision. The change history says how many went. A few copies are not followed: see "Known limits" in `docs/self-hosting.md`
+- Preparing a data set asks for View on that data set, as reading it does
+- The address of a webhook is no longer in the server log
+- The development database answers on its own machine only, and Grafana no longer starts with `admin` / `admin`
 
 ### Notes
 

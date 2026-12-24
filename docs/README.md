@@ -7,7 +7,7 @@
 ```
 docs/
 ├── README.md                 # This file - Documentation index
-├── quickstart.md             # 5-minute install + first rule
+├── quickstart.md             # Install + first rule
 ├── concepts.md               # Core entities (Workspace · Project · Rule · …)
 ├── api-reference.md          # Public Solver API + internal API
 ├── testing/                  # Testing documentation
@@ -20,7 +20,8 @@ docs/
 
 | Topic | Link | Description |
 |-------|------|-------------|
-| **Quickstart** | [quickstart.md](quickstart.md) | 5-minute install + first rule |
+| **Quickstart** | [quickstart.md](quickstart.md) | Install + first rule |
+| **User guide** | [user-guide.md](user-guide.md) | One page for each task: change, approve, release, explain |
 | **Concepts** | [concepts.md](concepts.md) | Workspace · Project · Rule · Flow · Release · Environment |
 | **API Reference** | [api-reference.md](api-reference.md) | Public Solver API + internal API |
 | **TypeScript SDK** | [../sdks/typescript/README.md](../sdks/typescript/README.md) | `@xrules/sdk` |
@@ -28,7 +29,8 @@ docs/
 | **Testing** | [testing/engine-tests.md](testing/engine-tests.md) | Complete test suite guide for Rust Engine |
 | **OpenAPI** | [api/openapi.md](api/openapi.md) | Per-rule OpenAPI 3.1 generation |
 | **Architecture** | [architecture/overview.md](architecture/overview.md) | System design and components |
-| **Deployment** | [deployment/docker.md](deployment/docker.md) | Docker Compose deployment |
+| **Installing** | [deployment/docker.md](deployment/docker.md) | One machine or Kubernetes: install, upgrade, reverse proxy, copies of the database |
+| **Settings for operators** | [self-hosting.md](self-hosting.md) | Secrets, connections, webhooks, time zones, what to do at an upgrade |
 
 ## 🏗️ Project Structure
 

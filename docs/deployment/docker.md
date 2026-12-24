@@ -51,7 +51,7 @@ Compose stops before it starts anything when `JWT_SECRET`, `CONNECTION_ENC_KEY` 
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Written into the database when it is first made. Letters and digits only in the password: it becomes part of an address |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The first administrator, made at a start when the address has no account |
 | `XRULES_ENV` | What kind of place this is, `UAT` by default. A name that starts with `prod` makes the Studio read-only: changes then come in as releases |
-| `XRULES_TZ` | Time zone, for example `Asia/Bangkok` |
+| `XRULES_TZ` | Time zone, for example `Asia/Bangkok`. See [Time zones](../self-hosting.md#time-zones) |
 | `XRULES_BIND` | `127.0.0.1` (only this machine) or `0.0.0.0` |
 | `STUDIO_PORT`, `BACKEND_PORT`, `IDENTITY_PORT` | Ports on this machine: 3000, 4000, 4700 |
 | `PUBLIC_APP_URL`, `PUBLIC_BACKEND_URL` | Public addresses of the Studio and of its API. The second is written into the pages: build again after changing it |
@@ -123,6 +123,13 @@ The script changes no value in `.env`; it adds what is new. Then it
 4. runs the migrations, then starts the new version.
 
 Old copies in `backups/` are yours to remove.
+
+**Do not upgrade with `git pull && docker compose up -d --build` alone** when the tables were made with `prisma db push`, as earlier versions of
+the script did. The new version stops at such a database, and the API is down until `./install.sh`, or the baseline by hand, has run.
+
+With several copies, release the engine before the backend or together with it. Wait until every copy of the backend runs the new version before you
+approve a first limit, save decisions as test data, freeze a project or add a first segment. The whole list is in
+[Upgrading to this version](../self-hosting.md#upgrading-to-this-version).
 
 ## Copies of the database
 
@@ -225,7 +232,7 @@ Needs Kubernetes 1.23, Helm 3.8 and ingress-nginx. The images are not published:
 R=registry.example.com; V=1.0
 docker build -f deploy/docker/backend.Dockerfile  -t $R/xrules/backend:$V  --build-arg XRULES_VERSION=$V .
 docker build -f deploy/docker/studio.Dockerfile   -t $R/xrules/studio:$V .
-docker build -f deploy/docker/engine.Dockerfile   -t $R/xrules/engine:$V   apps/xrules-engine
+docker build -f deploy/docker/engine.Dockerfile   -t $R/xrules/engine:$V   --build-arg XRULES_VERSION=$V apps/xrules-engine
 docker build -f deploy/docker/ml.Dockerfile       -t $R/xrules/ml:$V .
 docker build -f deploy/docker/identity.Dockerfile -t $R/xrules/identity:$V .      # only with identity.enabled
 for i in backend studio engine ml identity; do docker push $R/xrules/$i:$V; done
@@ -255,7 +262,8 @@ The chart makes every secret that is not given, at the first install, and keeps 
 password of the first administrator is its key `ADMIN_PASSWORD`. Keep a copy of the Secret in a safe place.
 
 Before each API pod starts, its first container (`database`) runs the migrations; pods that start together wait for each other. Make
-a copy of the database before `helm upgrade`. A database made with `db push` needs the baseline once: run
+a copy of the database before `helm upgrade`. The chart starts the new engine and the new API at the same moment: until all pods are new, some
+simulations may be refused. A database made with `db push` needs the baseline once: run
 `node dist/install/database.js baseline` in a pod with the new image and the same Secret.
 
 **Tools that only render** (`helm template`, Argo CD, Flux with a diff) cannot see the Secret in the cluster, and would make new
