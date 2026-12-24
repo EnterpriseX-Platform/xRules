@@ -268,7 +268,8 @@ impl Plan {
                     }
                     steps.push(Step::Calc { lines });
                 }
-                "table" => {
+                // a table with dates on its lines has a kind of its own for the same reason
+                "table" | "table_dated" => {
                     let mut fx = HashMap::new();
                     if let Some(m) = st.get("formulas").and_then(|f| f.as_object()) {
                         for (k, c) in m {

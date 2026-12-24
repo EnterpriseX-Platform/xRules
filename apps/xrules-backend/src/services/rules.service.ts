@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { assertScriptLanguage } from './script-language.js';
+import { assertDates } from './effective.js';
 import { contentOf, stable, writeLive } from './live-version.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { isCard } from './access.service.js';
@@ -270,7 +271,7 @@ export async function createRule(data: NewRule, user: AuthUser) {
 
 /** The new rule itself, without the check: for a project that is being filled by the system (template, import). */
 export async function insertRule(data: NewRule, user: AuthUser) {
-  assertScriptLanguage(data.type, data.definition);
+  assertScriptLanguage(data.type, data.definition); assertDates(data.type, data.definition);
   // a name by which a live product calls a rule of another project is taken too: the new rule would catch those calls
   const { nameInUse } = await import('../platform/live-use.js');
   const baseSlug = generateSlug(data.name);
@@ -360,7 +361,7 @@ export async function updateRule(
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
   if (data.description !== undefined) updateData.description = data.description;
-  if (data.definition) { assertScriptLanguage(rule.type, data.definition); updateData.definition = data.definition; }
+  if (data.definition) { assertScriptLanguage(rule.type, data.definition); assertDates(rule.type, data.definition); updateData.definition = data.definition; }
   if (data.input_schema) updateData.inputSchema = data.input_schema;
   if (data.output_schema) updateData.outputSchema = data.output_schema;
   if (data.engine) { updateData.engine = data.engine; updateData.solver = data.engine; }

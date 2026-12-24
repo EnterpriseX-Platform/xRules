@@ -7,6 +7,7 @@
 import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
 import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
+import { hasDates } from '../services/effective.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 import { asApproved } from './product-live.js';
@@ -124,7 +125,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
           }
         }
       } catch (e: any) { return { why: `${r.name} uses ${e?.message || e}` }; }
-      steps.push({ kind: 'table', name: r.name, def, formulas, results });
+      // an engine that does not know dates on lines must refuse the table, not use every line of it
+      steps.push({ kind: hasDates(d.rules) ? 'table_dated' : 'table', name: r.name, def, formulas, results });
       continue;
     }
     return { why: `${r.name} is a ${String(r.type).toLowerCase().replace(/_/g, ' ')} rule` };

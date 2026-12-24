@@ -12,6 +12,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { makes, runTopic, topicSettings } from './topic-run.js';
 import { assertReach, type Run } from './scope.js';
 import { pickArm } from '../services/split.js';
+import { assertDates } from '../services/effective.js';
 import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 import { planOrNull, runMode } from './served.js';
 import { recordUnder } from './decision-record.js';
@@ -97,7 +98,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
     else {
       const r = await prisma.rule.findFirst({ where: { id: String(data.ruleId), topicId: e.topicId, projectId: e.projectId } }); if (!r) throw new NotFoundError('Rule');
       await assertViewItem('rule', r.id, user);
-      const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
+      assertDates(r.type, data.definition); const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
       changes[r.id] = { name: r.name, type: r.type, champion: now, challenger: data.definition ?? prev?.challenger ?? now };
     }
   }

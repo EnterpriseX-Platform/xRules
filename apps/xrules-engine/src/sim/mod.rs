@@ -584,6 +584,39 @@ mod tests {
         assert!(topic::Plan::load(&v).is_err());
     }
 
+    /// A line outside its days is not in the table: no match, no second match and no Else line
+    #[test]
+    fn a_table_is_read_with_the_lines_of_the_day() {
+        let mut def = json!({
+            "strict": true, "hitPolicy": "UNIQUE",
+            "inputs": [{ "name": "x" }], "outputs": [{ "name": "r" }],
+            "rules": [
+                { "inputs": [">= 5"], "outputs": ["old"], "validTo": "2026-03-31" },
+                { "inputs": [">= 5"], "outputs": ["new"], "validFrom": "2026-04-01", "validTo": null },
+                { "inputs": ["else"], "outputs": ["before"], "validTo": "20260331" },
+                { "inputs": ["else"], "outputs": ["after"], "validFrom": "1/4/2026" }
+            ]
+        });
+        let load = |def: &Value, day: &str| {
+            let mut v = plan();
+            v["day"] = json!(day);
+            v["steps"] = json!([{ "kind": "table_dated", "name": "t", "def": def }]);
+            topic::Plan::load(&v)
+        };
+        for (x, day, want) in [
+            (5, "2026-03-31", "old"),
+            (5, "2026-04-01", "new"),
+            (1, "2026-03-31", "before"),
+            (1, "2026-04-01", "after"),
+        ] {
+            let row = js::from_json(&json!({ "x": x }));
+            let o = load(&def, day).unwrap().decide(&row).unwrap();
+            assert_eq!(js::to_json(o.get("r").unwrap()), json!(want), "{}", day);
+        }
+        def["rules"][0]["validTo"] = json!("31/02/2026");
+        assert!(load(&def, "2026-04-01").is_err());
+    }
+
     #[test]
     fn js_semantics() {
         use js::*;

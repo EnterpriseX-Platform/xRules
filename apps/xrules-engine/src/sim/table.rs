@@ -675,6 +675,27 @@ pub struct Row {
     pub clear: Vec<String>,
     pub decision: Option<String>,
     pub is_else: bool,
+    pub span: Span,
+}
+impl Row {
+    /// a line outside its days is as if it were not in the table
+    fn on(&self, today: f64) -> bool {
+        in_force(&self.span, today)
+    }
+}
+/// One end of the days a line holds (effective.ts): none when it is blank, an error when it is no date
+fn day_at(line: &Value, key: &str) -> Result<Option<f64>, String> {
+    let v = match line.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => js::from_json(v),
+    };
+    if js::to_string(&v).trim().is_empty() {
+        return Ok(None);
+    }
+    match day_of(&v) {
+        Some(d) => Ok(Some(d)),
+        None => Err(format!("\"{}\" is not a date", js::to_string(&v))),
+    }
 }
 pub struct Table {
     pub outs: Vec<String>,
@@ -903,6 +924,7 @@ impl Table {
                 clear,
                 decision,
                 is_else: is_else_row,
+                span: (day_at(&r, "validFrom")?, day_at(&r, "validTo")?),
             });
         }
         Ok(Table {
@@ -968,7 +990,7 @@ impl Table {
     /// a line that gets to a field the row does not hold, or lines that disagree under UNIQUE / ANY
     fn refused(&self, input: &Obj, sc: &CellScope) -> bool {
         let mut hits: Vec<V> = vec![];
-        for r in self.rows.iter().filter(|r| !r.is_else) {
+        for r in self.rows.iter().filter(|r| !r.is_else && r.on(sc.today)) {
             let mut ok = true;
             for c in r.groups.iter().flat_map(|g| &g.cells) {
                 let v = getter(input, &c.name);
@@ -992,7 +1014,7 @@ impl Table {
 
     pub fn evaluate(&self, input: &Obj, today: f64, cat: &super::topic::Catalogue) -> Option<V> {
         let sc = CellScope { input, today };
-        let else_row = self.rows.iter().position(|r| r.is_else);
+        let else_row = self.rows.iter().position(|r| r.is_else && r.on(today));
         if self.strict && self.refused(input, &sc) {
             return None;
         }
@@ -1000,7 +1022,7 @@ impl Table {
         let mut all: Vec<V> = vec![];
         let eval_all = self.policy == "EVALUATE_ALL";
         for (i, r) in self.rows.iter().enumerate() {
-            if Some(i) == else_row {
+            if Some(i) == else_row || !r.on(today) {
                 continue;
             }
             let ok = row_matches(r, input, &sc);

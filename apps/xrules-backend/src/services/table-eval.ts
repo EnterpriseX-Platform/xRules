@@ -9,6 +9,7 @@ import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
 import { tableWords } from './rule-tables.js';
 import { AppError } from '../utils/errors.js';
+import { hasDates, inForce, isDated, linesInForce } from './effective.js';
 
 /** A condition names a group or a counted word the lists in use do not hold: a run on approved content (strict) stops, never "no match".
  *  Any other run goes on with no match and notes it, so a test run says it before a caller meets it. */
@@ -162,6 +163,8 @@ export function dayOf(v: any): number | null {
 /** The day written in a condition (2024-01-01, 20240101); a date with a time stays text. */
 const cellDay = (s: string): number | null => { const t = unq(String(s)); return /^(\d{8}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(t) ? dayOf(t) : null; };
 const today = () => { const a = AS_OF.getStore()?.asOf; if (a) return new Date(a.getTime()); const n = new Date(); return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())); };
+/** The decision date of this run as a time. */
+export const currentDay = (): number => today().getTime();
 const DAY = 86400000;
 const txt = (v: any) => (v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v));
 const cnt = (n: any, d = 1) => { const x = Number(n); return n === undefined || n === null || n === '' || isNaN(x) ? d : Math.max(0, Math.floor(x)); };
@@ -536,6 +539,7 @@ function readHolds(c: ReadCell, input: any): boolean {
 }
 export function rowMatches(def: any, row: any, input: any): boolean {
   if (!row || typeof row !== 'object') return true;
+  if (isDated(row) && !inForce(row)) return false;
   const gs = readRow(def, row);
   if (!gs.length) return true;
   return gs.some(g => (g.any ? g.cells.some(c => readHolds(c, input)) : g.cells.every(c => readHolds(c, input))));
@@ -601,7 +605,7 @@ const engineNumber = (v: any) => (typeof v === 'number' || typeof v === 'string'
 export const LONG_TABLE = 200;
 /** Does the engine give the answer of evaluateTable for this plain table and this input? Any doubt is a no: the API works it out. */
 export function engineAnswers(def: any, input: any): boolean {
-  if (!input || typeof input !== 'object' || (def?.rules || []).length >= LONG_TABLE) return false;
+  if (!input || typeof input !== 'object' || (def?.rules || []).length >= LONG_TABLE || hasDates(def?.rules)) return false;
   const cols: any[] = def?.inputs || []; const outs: any[] = def?.outputs || [];
   // the engine reads "a.b" through objects only, not a field named "a.b"
   const sent = (name: string) => (name in input && name.includes('.') ? undefined : name.split('.').reduce((o: any, k) => (o && typeof o === 'object' && !Array.isArray(o) ? o[k] : undefined), input));
@@ -622,7 +626,7 @@ export function expandForEngine(def: any): any[] {
   const cols: any[] = def?.inputs || [];
   const out: any[] = [];
   (def?.rules || []).forEach((r: any, i: number) => {
-    if (isElseRow(r)) return;   // applied after, when nothing matched
+    if (isElseRow(r) || !inForce(r)) return;   // Else is applied after, when nothing matched
     const id = String(r.id || `row-${i + 1}`);
     const gs = groupsOf(def, r);
     if (!gs.length || (gs.length === 1 && gs[0].match !== 'any' && !(r.or || []).length)) { out.push({ id, inputs: r.inputs || [], outputs: r.outputs || [] }); return; }
@@ -650,7 +654,8 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const outs: string[] = (def?.outputs || []).map((o: any) => o.name);
   const policy = String(def?.hitPolicy || 'STANDARD').toUpperCase();
   const first = policy === 'FIRST' || policy === 'FIRST_MATCH' || policy === 'UNIQUE' || policy === 'ANY';
-  const rows: any[] = def?.rules || [];
+  // a line outside its days is not there for this run; what is said about a line counts it where it stands in the table
+  const table: any[] = def?.rules || [], rows = linesInForce(table);
   const elseRow = elseOf(rows);
   // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone);
   // in the Else row of a plain table (strict, see plainTable) it is null, as after an engine answer
@@ -660,7 +665,7 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
   const per = def?.perItem?.list ? String(def.perItem.list).replace(/(\[\])?$/, '[]') : '';
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];
-  const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${rows.indexOf(r) + 1}`);
+  const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${table.indexOf(r) + 1}`);
   const runLines = (where?: string[]) => {
     const got: any[] = [];
     for (const r of (policy !== 'EVALUATE_ALL' && !per && maybeLines(def, rows, input)) || rows) {

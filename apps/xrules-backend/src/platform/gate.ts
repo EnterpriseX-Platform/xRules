@@ -15,6 +15,8 @@ import { GO_LIVE_AREAS, maySeeAny } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { TEAMS, hasTeam, teamsFor } from './teams.js';
 import { contractOf, evaluate } from './scorecards.js';
+import { isOver } from '../services/effective.js';
+import { dayIn, zoneOf } from './decision-day.js';
 
 export type Line = { ok: boolean; name: string; detail?: string; value?: any };
 export type SuiteResult = { key: string; artifact: string; artifactType: 'topic' | 'scorecard' | 'api'; artifactName: string; team: string; suite: string; blocking: boolean; lines: Line[]; ok: boolean; ms: number; reused?: boolean; at: string };
@@ -220,12 +222,14 @@ const SUITES: Record<string, Suite[]> = {
     { suite: 'Rule line coverage', team: TEAMS.CP, blocking: true, run: async (a, x) => {
       const runs = await x.runs(a.id); const lines: Line[] = []; const min = x.cfg.coverageMin ?? 1;
       const rules = await prisma.rule.findMany({ where: { topicId: a.id, type: 'DECISION_TABLE' as any, status: { not: 'ARCHIVED' as any } }, orderBy: { name: 'asc' } });
-      let all = 0, hit = 0;
+      let all = 0, hit = 0; const today = rules[0] ? dayIn(await zoneOf(rules[0].projectId)).getTime() : 0;
       for (const r of rules) {
-        const n = ((r.definition as any)?.rules || []).length; if (!n) continue;
+        const table: any[] = (r.definition as any)?.rules || [];
         const seen = new Set<number>(); for (const c of runs) for (const t of c.trace || []) if (t.id === r.id) (t.lines || []).forEach((k: number) => seen.add(k));
+        // a line that is over needs no case any more; one that starts later does, with a decision date of its own
+        const need = table.map((_, i) => i + 1).filter(i => seen.has(i) || !isOver(table[i - 1], today)), n = need.length; if (!n) continue;
         all += n; hit += seen.size;
-        const miss = Array.from({ length: n }, (_, i) => i + 1).filter(i => !seen.has(i));
+        const miss = need.filter(i => !seen.has(i));
         lines.push({ ok: seen.size / n >= min, name: `${r.name}: ${seen.size} of ${n} lines hit by a case`, detail: miss.length ? `Never hit: line ${miss.slice(0, 12).join(', ')}${miss.length > 12 ? '…' : ''}` : undefined });
       }
       lines.unshift({ ok: !all || hit / all >= min, name: `Coverage ${all ? pct(hit / all) : '—'} of decision lines (${hit} of ${all}, target ${pct(min)})` });

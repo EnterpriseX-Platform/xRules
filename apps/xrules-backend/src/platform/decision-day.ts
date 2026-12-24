@@ -56,7 +56,7 @@ const approved = new Map<string, DaySettings | null>();
 async function settingsAt(rule: { topicId: string; projectId: string }): Promise<DaySettings | null> {
   const where = { id: rule.topicId, projectId: rule.projectId };
   const t = await prisma.topic.findFirst({ where, select: { settings: true, approvedVersion: true, updatedAt: true } }).catch(() => null); if (!t) return null;
-  const live = t.settings as DaySettings | null; if (!isServing() || !t.approvedVersion) return live;
+  const live: DaySettings | null = t.settings as any; if (!isServing() || !t.approvedVersion) return live;
   // without approval the live rows are what callers get, also when a copy is still there
   if (!(await (await import('../services/governance.service.js')).reviewRequired(rule.projectId))) return live;
   const key = `${rule.topicId}@${t.approvedVersion}@${+new Date(t.updatedAt)}`; let kept = approved.get(key);

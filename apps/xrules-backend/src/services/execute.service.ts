@@ -8,6 +8,7 @@ import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, isNoting, notedAs, noting } from './table-eval.js';
+import { linesInForce } from './effective.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
@@ -529,7 +530,7 @@ function isElseRow(r: any): boolean { return Array.isArray(r?.inputs) && r.input
 export function applyElseRow(rule: any, out: any): any {
   if (rule.type !== 'DECISION_TABLE') return out;
   const def = rule.definition as any;
-  const row = (def?.rules || []).find(isElseRow);
+  const row = linesInForce(def?.rules || []).find(isElseRow);
   const empty = out == null || (Array.isArray(out) && out.length === 0) || (typeof out === 'object' && !Array.isArray(out) && Object.values(out).every(v => v == null));
   if (!row || !empty) return out;
   const names: string[] = (def?.outputs || []).map((o: any) => o.name);
@@ -646,7 +647,7 @@ export function executeDmnLocally(rule: any, input: any, words?: { term: string;
   // a line that gets to a field the request does not hold is refused; "is blank" is a question a missing field answers
   const missing = def.inputs.map((c: any) => !/^(any|all):|\[/.test(String(c.name)) && at(String(c.name)) === undefined);
   const reads = (c: any) => !(c === null || c === undefined || /^(|-|any|!?null|not null)$/i.test(String(c).trim()));
-  if (missing.some(Boolean)) for (const r of def.rules || []) {
+  if (missing.some(Boolean)) for (const r of linesInForce(def.rules || [])) {
     const i = isElseRow(r) ? -1 : missing.findIndex((m: boolean, k: number) => m && reads(r?.inputs?.[k]));
     if (i >= 0 && withWords(words, () => rowMatches(def, { inputs: r.inputs.slice(0, i) }, input))) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
   }
