@@ -192,6 +192,7 @@ export async function emergencyFix(body: { projectId: string; ruleId: string; de
   const { audit } = await import('./governance.service.js');
   await audit(rule.projectId, user, 'emergency.fix', 'rule', rule.id, { environment: 'PROD', release: (after as any).name, releaseId: (after as any).id, revertTo: (before as any).id,
     previousRelease: prod?.releaseId || null, diff: { before: oldDef, after: body.definition ?? oldDef, description: body.description ?? null } });
+  void (await import('../platform/rule-events.js')).tellRule('rule.published', rule.id);
   return { before: { id: (before as any).id, name: (before as any).name }, after: { id: (after as any).id, name: (after as any).name }, environment: 'PROD', fixSession: s.id };
 }
 

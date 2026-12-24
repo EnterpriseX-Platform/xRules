@@ -7,6 +7,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from './_access.js';
 import { assertRight } from '../platform/teams.js';
 import { engineSteps } from './execute.service.js';
+import { dispatch } from './webhooks.service.js';
 import { assertViewItem, hiddenIn } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -21,6 +22,14 @@ const fmt = (j: any) => ({
   correlationId: j.correlationId,
   createdAt: j.createdAt.toISOString(),
 });
+
+/** Webhooks hear how a job ended, never what it read or wrote. */
+async function told(event: 'job.completed' | 'job.failed', job: { id: string; flowId: string | null; projectId: string }, state: string, statusCode: string) {
+  try {
+    const p = await prisma.project.findUnique({ where: { id: job.projectId }, select: { workspaceId: true } });
+    if (p?.workspaceId) dispatch(event, { jobId: job.id, flowId: job.flowId, state, statusCode }, { workspaceId: p.workspaceId });
+  } catch (e: any) { console.error('[webhook]', event, job.id, e?.message || e); }
+}
 
 // Async runner — fires off Integration Flow execution in the background.
 // Engine integration is stubbed; in production this would be a queue worker.
@@ -52,6 +61,7 @@ async function runAsync(jobId: string) {
         finishedAt: new Date(),
       },
     });
+    void told('job.completed', job, 'COMPLETED', 'JOB_SUCCESS');
   } catch (e: any) {
     const msg = e?.response?.data?.message || e?.message || 'Job failed';
     const code = msg.includes('timeout') ? 'JOB_TIMEOUT'
@@ -64,6 +74,7 @@ async function runAsync(jobId: string) {
         finishedAt: new Date(),
       },
     });
+    void told('job.failed', job, 'ERROR', code);
   }
 }
 

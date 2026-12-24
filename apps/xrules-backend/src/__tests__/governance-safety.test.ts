@@ -103,6 +103,17 @@ test('a rule that cannot be published keeps its request, its state and its versi
   assert.equal(state(), was); assert.equal(q.status, 'PENDING');
   await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('rule', 'draft').status, 'PUBLISHED');
 });
+test('webhooks hear that a rule went live when its approval is complete, not when it failed half way or was sent back', async () => {
+  const told = async () => { await new Promise(f => setTimeout(f, 60)); return db('webhookDelivery').map(d => d.event); }; const { warn } = console; console.warn = () => {};   // the address is refused, so nothing leaves the test
+  db('webhook').push({ id: 'w1', workspaceId: 'ws1', name: 'CRM', url: 'http://127.0.0.1:1/', events: ['rule.published'], ruleIds: ['draft'], active: true, secret: 's', ...at });
+  rule('draft', { status: 'DRAFT', topicId: 't1', reviewState: 'PENDING' }); green('draft'); await runForTarget('rule', 'draft'); const snapshot = (await gov.snapshotOf('rule', 'draft')).snapshot;
+  const make = any.ruleVersion.create, upsert = any.ruleVersion.upsert; const stop = () => { throw new Error('away'); }; any.ruleVersion.create = stop; any.ruleVersion.upsert = stop;
+  try {
+    try { await assert.rejects(gov.decide(ask('rule', 'draft', snapshot).id, 'APPROVED', undefined, P.pa)); } finally { any.ruleVersion.create = make; any.ruleVersion.upsert = upsert; }
+    assert.deepEqual(await told(), []); await gov.decide(get('reviewRequest', 'q1').id, 'REJECTED', 'no', P.pa); assert.deepEqual(await told(), []);
+    get('rule', 'draft').reviewState = 'PENDING'; await gov.decide(ask('rule', 'draft', snapshot).id, 'APPROVED', undefined, P.pa); assert.deepEqual(await told(), ['rule.published']);
+  } finally { console.warn = warn; }
+});
 test('two approvers at once: one decides, the other is told', async () => {
   rule('draft', { status: 'DRAFT', topicId: 't1', reviewState: 'PENDING' }); green('draft'); await runForTarget('rule', 'draft'); const q = ask('rule', 'draft', (await gov.snapshotOf('rule', 'draft')).snapshot);
   const out = await Promise.allSettled([gov.decide(q.id, 'APPROVED', undefined, P.pa), gov.decide(q.id, 'APPROVED', undefined, P.both)]);
