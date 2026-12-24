@@ -1016,6 +1016,7 @@ model WebhookDelivery {
   createdAt  DateTime  @default(now())
 
   @@index([webhookId, createdAt])
+  @@index([webhookId, status, nextAt])
   @@index([status, nextAt])
   @@index([createdAt])
   @@map("webhook_deliveries")

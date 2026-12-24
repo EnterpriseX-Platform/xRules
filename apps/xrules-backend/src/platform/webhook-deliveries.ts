@@ -20,6 +20,10 @@ const DAY = 86_400_000;
 /** The shortest time an organization can keep decisions (retention.ts), so no message is kept longer than the decision in it. */
 const KEEP_DAYS = 30;
 const KEEP_SENT_DAYS = 7;
+/** A receiver that is away for hours at one message per decision would fill the disk: at most so many of a webhook wait, and as many that
+ *  failed are kept. Of those that failed the newest KEEP_FAILED stay, so there is room for the next ones. */
+export const MOST = 10_000;
+export const KEEP_FAILED = 5000;
 
 export interface Hook { id: string; url: string; secret: string }
 const cipher = () => import('../services/connections.service.js');
@@ -90,6 +94,18 @@ export function after(t: Try, attempts: number, last = false) {
 const underWay = new Set<Promise<unknown>>();
 /** Counted until it is written down, so that a copy being shut down waits for it. */
 function sending<T>(p: Promise<T>): Promise<T> { underWay.add(p); const over = () => { underWay.delete(p); }; void p.then(over, over); return p; }
+const counted = new Map<string, { at: number; there: Promise<number>; more: number; told: boolean }>();
+/** Is there room for one more message of this webhook? Counted twice a minute, so that a try that failed does not cost a count of its own. */
+async function room(webhookId: string, status: string): Promise<boolean> {
+  const key = `${webhookId} ${status}`; let c = counted.get(key);
+  if (!c || Date.now() - c.at > 30_000) {
+    counted.set(key, c = { at: Date.now(), there: prisma.webhookDelivery.count({ where: { webhookId, status, test: false }, take: MOST }), more: 0, told: false });
+    c.there.catch(() => counted.delete(key));
+  }
+  if ((await c.there) + c.more < MOST) { c.more++; return true; }
+  if (!c.told) { c.told = true; console.warn(`[webhook] ${webhookId}: ${MOST} messages are ${status} already; more that do not arrive are not kept`); }
+  return false;
+}
 /** Sends an event to one webhook now and writes down how it went. Never throws. */
 export function deliver(hook: Hook, event: string, payload: any): Promise<void> {
   return sending((async () => {
@@ -98,6 +114,7 @@ export function deliver(hook: Hook, event: string, payload: any): Promise<void> 
     const t = await post(hook, event, id, body);
     const row = { id, webhookId: hook.id, event, test: false, createdAt: t.at, ...after(t, 1) };
     if (t.ok) return received(row);
+    if (!(await room(hook.id, row.status))) return;
     await prisma.webhookDelivery.create({ data: { ...row, body: (await cipher()).encrypt(body) } });
   })().catch(e => console.error('[webhook]', hook.id, event, 'not written down:', e?.message || e)));
 }
@@ -169,6 +186,11 @@ export async function clean(now = new Date()) {
   const before = (days: number) => ({ lt: new Date(+now - days * DAY) });
   await prisma.webhookDelivery.deleteMany({ where: { createdAt: before(KEEP_DAYS) } });
   await prisma.webhookDelivery.deleteMany({ where: { createdAt: before(KEEP_SENT_DAYS), status: 'SENT' } });
+  for (const { id } of await prisma.webhook.findMany({ where: { deliveries: { some: { status: 'FAILED' } } }, select: { id: true } })) {
+    const failed = { webhookId: id, status: 'FAILED', test: false };
+    const newest = await prisma.webhookDelivery.findMany({ where: failed, orderBy: { createdAt: 'desc' }, take: KEEP_FAILED, select: { createdAt: true } });
+    if (newest.length === KEEP_FAILED) await prisma.webhookDelivery.deleteMany({ where: { ...failed, createdAt: { lt: newest[KEEP_FAILED - 1].createdAt } } });
+  }
 }
 
 let stopping = false; let timers: NodeJS.Timeout[] = [];
