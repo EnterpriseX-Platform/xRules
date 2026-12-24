@@ -22,10 +22,11 @@ export function parseDateTime(text: string, now = new Date()): string | null {
   return toLocal(d);
 }
 
-export function DateTimeField({ id, value, onChange, placeholder = 'On approval', className = '', onBad }: { id?: string; value: string; onChange: (v: string) => void; /** told on every key whether the text is no date, so that a form does not save the one before it */ onBad?: (bad: boolean) => void; placeholder?: string; className?: string }) {
+export function DateTimeField({ id, value, onChange, placeholder = 'On approval', className = '', onBad }: { id?: string; value: string; onChange: (v: string) => void; /** told on every key whether the text is no date, so that a form does not save the one before it; a box that goes away is not wrong */ onBad?: (bad: boolean) => void; placeholder?: string; className?: string }) {
   const [text, setText] = useState(showDateTime(value));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(showDateTime(value)); }, [value]);
+  useEffect(() => () => onBad?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
   const commit = () => { const v = parseDateTime(text); if (v === null) { setBad(true); return; } setBad(false); onChange(v); setText(showDateTime(v)); };
   return (
     <div>

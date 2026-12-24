@@ -79,7 +79,7 @@ export default function UnitsPage() {
   const mk = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/releases`, { projectId, unit: pick, note, envKeys: envKeys.split(',').map(s => s.trim()).filter(Boolean), overridable: overr.split(',').map(s => s.trim()).filter(Boolean) }),
     onSuccess: (r: any) => { setMkOpen(false); setRelPick(r.id); setTab('Releases'); done(`${r.name} made · ${r.diff.length} changes · waiting for approval`); }, onError: fail });
   // put live
-  const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no'); const [liveNote, setLiveNote] = useState('');
+  const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [noAt, setNoAt] = useState(false); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no'); const [liveNote, setLiveNote] = useState('');
   const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at ? new Date(at).toISOString() : undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes', note: liveNote.trim() || undefined }),
     onSuccess: (r: any) => { setLiveOpen(null); done(`${r.release} → ${r.envName} is waiting for approval${r.check.warnings.length ? ` · ${r.check.warnings.join('; ')}` : ''}`); }, onError: fail });
   const [asking, setAsking] = useState<Ask | null>(null); const [why, setWhy] = useState('');
@@ -231,12 +231,12 @@ export default function UnitsPage() {
           </More>
         </div>
       </Modal>}
-      {liveOpen && <Modal title={`Put ${liveOpen.name} live`} onClose={() => setLiveOpen(null)} onSubmit={() => live.mutate()} submitLabel="Ask for approval" submitDisabled={!env} error={live.error ? (live.error as any).message : null}>
+      {liveOpen && <Modal title={`Put ${liveOpen.name} live`} onClose={() => setLiveOpen(null)} onSubmit={() => live.mutate()} submitLabel="Ask for approval" submitDisabled={!env || noAt} error={live.error ? (live.error as any).message : null}>
         <div className="space-y-3">
           <div>{label('Environment')}<Dropdown value={env} onChange={setEnv} options={envOpts} /></div>
           <Input id="unit-note" label="Note" value={liveNote} onChange={setLiveNote} />
           <More>
-          <div><label htmlFor="unit-at" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="unit-at" value={at} onChange={setAt} /></div>
+          <div><label htmlFor="unit-at" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="unit-at" value={at} onChange={setAt} onBad={setNoAt} /></div>
           <Input id="unit-share" label="Share of calls in percent (empty = all calls)" value={canary} onChange={(v: string) => setCanary(v.replace(/[^0-9]/g, ''))} />
           <div>{label('Roll back by itself on an alert in the first 30 minutes')}<Dropdown value={auto} onChange={setAuto} options={[{ value: 'no', label: 'No, alert only' }, { value: 'yes', label: 'Yes' }]} /></div>
           </More>
