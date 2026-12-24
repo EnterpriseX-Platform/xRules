@@ -4,3 +4,5 @@ export interface HookRules { ruleIds?: string[] }
 export const mayManageHook = (hook: HookRules, admin: boolean, mine: Set<string>): boolean => admin || (!!hook.ruleIds?.length && hook.ruleIds.every(id => mine.has(id)));
 /** The rules to send. Saved with none, a webhook hears the whole organization, so "chosen rules" with none chosen is null: not to be saved. */
 export const hookRuleIds = (all: boolean, picked: string[]): string[] | null => (all ? [] : picked.length ? picked : null);
+/** How a delivery went, as a word and its tone. */
+export const deliveryWord = (d: { status: string }): { word: string; tone: 'pass' | 'attn' | 'fail' } => (d.status === 'SENT' ? { word: 'Received', tone: 'pass' } : d.status === 'WAITING' ? { word: 'Will be tried again', tone: 'attn' } : { word: 'Not received', tone: 'fail' });

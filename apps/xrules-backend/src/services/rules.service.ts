@@ -403,6 +403,7 @@ export async function updateRule(
   }).catch((e: any) => { if (byLines && e?.code === 'P2025' && (opts.tries || 0) < 5) return null; throw e; });
   if (!updated) return updateRule(id, sent, user, { ...opts, tries: (opts.tries || 0) + 1 });
   await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData), ...(moves && { status: updateData.status, topicId: rule.topicId }) });
+  if (moves && updateData.status === 'ARCHIVED') void (await import('../platform/rule-events.js')).tellRule('rule.archived', id);
   // the lines were put into a table that may hold somebody else's change by now: whoever sent them is shown it
   const changedSince = madeFrom && +new Date(madeFrom) !== +new Date(rule.updatedAt) ? { changedSince: true } : {};
   // a step that uses a library item keeps only its difference from the library

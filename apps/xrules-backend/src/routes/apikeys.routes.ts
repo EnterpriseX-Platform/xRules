@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import * as apikeysService from '../services/apikeys.service.js';
+import { rotateApiKey } from '../services/apikey-life.js';
 import { authMiddleware } from '../middleware/auth.js';
 
 const router = Router();
@@ -21,6 +22,11 @@ router.post('/', authMiddleware, async (req: Request, res: Response, next: NextF
 
 router.put('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try { res.json({ success: true, data: await apikeysService.updateApiKey(req.params.id, req.body, req.user!, req.tenant?.id) }); } catch (err) { next(err); }
+});
+
+// a new key with the limits of this one, which goes on working for the days asked for
+router.post('/:id/rotate', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try { res.status(201).json({ success: true, data: await rotateApiKey(req.params.id, req.body ?? {}, req.user!, req.tenant?.id) }); } catch (err) { next(err); }
 });
 
 router.delete('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {

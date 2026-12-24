@@ -13,6 +13,7 @@ import { keyOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
 import { freshly } from './fresh.js';
 import type { Asked, GoesLive, Left } from './goes-live.js';
 import { runArtifact } from './runner.js';
+import { fitterOf, notInShape } from './body-contract.js';
 import { mayRunTests, rehearsing, sendsWhat } from './reach-out.js';
 import type { Body } from './live-use.js';
 import { enqueue, onLost, registerHandler, outbox } from './queue.js';
@@ -89,6 +90,10 @@ async function execute(c: any, userId?: string): Promise<{ status: number; body:
     if (!op) throw new NotFoundError('Operation');
     projectId = op.spec.projectId; flowId = op.flowId;
     input = { params: c.input?.params || {}, query: c.input?.query || {}, body: c.input?.body ?? c.input ?? {} };
+    // the body as a caller's would arrive
+    const fit = fitterOf(projectId, op.requestSchema, op.spec.components); const fitted = fit && await fit(input.body, input.params);
+    if (fitted && 'problems' in fitted) return { status: 400, body: notInShape(fitted.problems), ms: Date.now() - t0 };
+    if (fitted) input.body = fitted.body;
   }
   const r = await runArtifact(projectId, flowId, input, { draft: true, userId, record: { targetType: 'test', forceTrace: true } });
   if (r.error) return { status: 500, body: null, ms: r.ms, error: r.error };

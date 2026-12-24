@@ -226,6 +226,7 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
     }
   }
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId, { reviewId: id, requestedBy: r.submittedBy });
+  if (decision === 'APPROVED' && r.targetType === 'rule') void (await import('../platform/rule-events.js')).tellRule('rule.published', r.targetId);
   return { ...(await prisma.reviewRequest.findUnique({ where: { id } }))!, ...done };
 }
 

@@ -37,4 +37,15 @@ r.delete('/:id', authMiddleware, async (req, res, next) => {
   try { await svc.remove(req.params.id, req.user!); res.json({ success: true }); } catch (e) { next(e); }
 });
 
+// what was sent to it: who may change the webhook sees this, never the message itself
+r.get('/:id/deliveries', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await svc.deliveryLog(req.params.id, req.user!, req.query.before) }); } catch (e) { next(e); }
+});
+r.post('/:id/test', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await svc.test(req.params.id, req.user!) }); } catch (e) { next(e); }
+});
+r.post('/:id/deliveries/:deliveryId/retry', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await svc.resend(req.params.id, req.params.deliveryId, req.user!) }); } catch (e) { next(e); }
+});
+
 export default r;

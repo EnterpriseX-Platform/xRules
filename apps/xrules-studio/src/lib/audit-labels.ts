@@ -43,9 +43,10 @@ const LABEL: Record<string, string> = {
   // integration
   'api.create': 'Created API', 'api.update': 'Edited API', 'api.draft': 'Edited API draft', 'api.draft_discard': 'Discarded API draft', 'api.publish': 'Published API', 'api.delete': 'Deleted API', 'api_spec.restore': 'Restored API',
   'operation.create': 'Added API operation', 'operation.update': 'Edited API operation', 'operation.move': 'Moved API operation', 'operation.delete': 'Deleted API operation', 'api_key.delete': 'Deleted API key',
+  'api_key.create': 'Added API key', 'api_key.update': 'Edited API key', 'api_key.rotate': 'Replaced API key',
   'connection.create': 'Added connection', 'connection.update': 'Edited connection', 'connection.delete': 'Deleted connection', 'connection.reveal': 'Looked at the secret of a connection', 'trigger.run': 'Ran trigger',
   'alert.create': 'Added alert', 'alert.update': 'Edited alert', 'alert.delete': 'Deleted alert',
-  'webhook.create': 'Added webhook', 'webhook.update': 'Edited webhook', 'webhook.delete': 'Deleted webhook',
+  'webhook.create': 'Added webhook', 'webhook.update': 'Edited webhook', 'webhook.delete': 'Deleted webhook', 'webhook.test': 'Sent a test to a webhook', 'webhook.resend': 'Sent a webhook message again',
   'dataset.create': 'Added data set', 'dataset.update': 'Edited data set', 'dataset.delete': 'Deleted data set',
   // projects
   'project.create': 'Created project', 'project.update': 'Edited project', 'project.delete': 'Deleted project',
@@ -56,7 +57,7 @@ const LABEL: Record<string, string> = {
   'auth.act_as.start': 'Started acting as another user', 'auth.act_as.end': 'Returned from act-as', 'auth.sso.login': 'Signed in with single sign-on', 'auth.connector.login': 'Signed in from the portal', 'auth.connector.refused': 'Sign-in from the portal refused',
   'system.sso.update': 'Changed identity provider', 'system.connector.update': 'Changed sign-in connector', 'operator.add': 'Added operator', 'operator.invite': 'Invited operator', 'operator.remove': 'Removed operator',
   'tenant.create': 'Created organization', 'tenant.update': 'Edited organization', 'tenant.apps.update': 'Changed who sees which app', 'tenant.ai_models.update': 'Changed AI models', 'tenant.promotion_path.update': 'Changed promotion path',
-  'tenant.testing.update': 'Changed testing settings', 'tenant.approval_days': 'Changed when approvals are due', 'tenant.decisions_keep': 'Changed how long decisions are kept',
+  'tenant.testing.update': 'Changed testing settings', 'tenant.approval_days': 'Changed when approvals are due', 'tenant.api_key_days': 'Changed how long API keys may last', 'tenant.decisions_keep': 'Changed how long decisions are kept',
   'decisions.cleaned': 'Removed old decisions', 'decisions.delete': 'Deleted decisions', 'tenant.approval_on.kept_live': 'Approval turned on, live items kept',
   'tenant.safety.requireApproval': 'Turned approval on or off', 'tenant.safety.testingMode': 'Turned testing mode on or off', 'tenant.safety.allowActAs': 'Turned acting as another user on or off',
   'tenant.safety.actAsApprovalsCount': 'Changed whether approvals while acting count', 'tenant.safety.useTeams': 'Changed whether teams decide rights',

@@ -10,6 +10,8 @@ import { startWorkers, stopWorkers } from './platform/queue.js';
 import { stopCleaner } from './platform/retention.js';
 import { startTriggerScheduler } from './platform/triggers.js';
 import { PROGRAM_VERSION } from './utils/version.js';
+import { closePools } from './data/pool.js';
+import { settleDeliveries, stopDeliveries } from './platform/webhook-deliveries.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
 import './platform/dashboards.js';
@@ -93,6 +95,7 @@ function startBackground() {
   import('./platform/shadow.js').then(m => m.startCleaner()).catch(() => {});
   import('./platform/retention.js').then(m => m.startCleaner()).catch(() => {});
   import('./platform/kept-values.js').then(m => m.startCleaner()).catch(() => {});
+  import('./platform/webhook-deliveries.js').then(m => m.startDeliveries()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 let draining = false;
@@ -130,9 +133,9 @@ async function releaseLease() {
 app.set('draining', () => draining);
 process.once('SIGTERM', () => {
   draining = true;
-  stopWorkers(); stopCleaner(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
+  stopWorkers(); stopCleaner(); stopDeliveries(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
-  setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
+  setTimeout(() => { server.close(async () => { await settleDeliveries().catch(() => {}); await closePools(); process.exit(0); }); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });
 
 export default app;

@@ -12,6 +12,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { publicOrigin, isCuid } from '../utils/public-url.js';
 import { diff, flatten, forAjv, to31, type Change } from '../utils/jsonschema.js';
 import { apiAjv } from '../utils/ajv.js';
+import { BOTH_SAID, takesBoth } from '../utils/body-shape.js';
 import { invalidateArtifacts } from '../platform/runner.js';
 
 type OpDraft = { requestSchema?: any; responseSchema?: any; meta?: { publicPath?: string; summary?: string; rateLimitPerMin?: number | null; deprecated?: boolean; examples?: any; errors?: any; environment?: string | null; releaseId?: string | null } };
@@ -344,7 +345,7 @@ export async function openapi31(opts: { tenant: string; version: number; specIds
       paths[o.publicPath] = { ...(paths[o.publicPath] || {}), [o.method.toLowerCase()]: {
         tags: [s.name], operationId: o.id, summary: o.summary || `${o.method} ${o.publicPath}`, ...(o.deprecated || s.sunsetAt ? { deprecated: true } : {}),
         ...(params.length ? { parameters: params } : {}),
-        ...(o.method !== 'GET' ? { requestBody: { required: true, content: { 'application/json': { schema: req, ...(ex.request !== undefined ? { examples: { default: { value: ex.request } } } : {}) } } } } : {}),
+        ...(o.method !== 'GET' ? { requestBody: { required: true, ...(takesBoth(o.requestSchema) && { description: BOTH_SAID }), content: { 'application/json': { schema: req, ...(ex.request !== undefined ? { examples: { default: { value: ex.request } } } : {}) } } } } : {}),
         responses: {
           200: { description: 'The decision', content: { 'application/json': { schema: o.responseSchema ? to31(o.responseSchema) : { type: 'object' }, ...(ex.response !== undefined ? { examples: { default: { value: ex.response } } } : {}) } } },
           400: errResp('The request does not match the schema; details lists each field'), 401: errResp('Missing or invalid API key'), 404: errResp('Not found (or not this key’s tenant)'),

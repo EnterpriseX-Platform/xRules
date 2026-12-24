@@ -258,7 +258,15 @@ export const apiKeysApi = {
   // seen from a project: only the keys that may call that project ("_" pages are tenant-level)
   list: (workspaceSlug: string, projectId?: string) => api.get<any[]>(`/api-keys?workspace=${workspaceSlug}${projectId && !projectId.startsWith('_') ? `&project_id=${projectId}` : ''}`),
   create: (body: any) => api.post<any>('/api-keys', body),
+  rotate: (id: string, body: { overlapDays?: number; expiresInDays: number | null }) => api.post<any>(`/api-keys/${id}/rotate`, body),
   remove: (id: string) => api.del<void>(`/api-keys/${id}`),
+};
+
+export interface WebhookDelivery { id: string; event: string; test: boolean; status: 'SENT' | 'WAITING' | 'FAILED'; attempts: number; statusCode: number | null; error: string | null; ms: number | null; nextAt: string | null; lastAt: string | null; createdAt: string }
+export const webhookDeliveriesApi = {
+  list: (id: string, before?: string) => api.get<WebhookDelivery[]>(`/webhooks/${id}/deliveries${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+  test: (id: string) => api.post<WebhookDelivery>(`/webhooks/${id}/test`, {}),
+  retry: (id: string, delivery: string) => api.post<WebhookDelivery>(`/webhooks/${id}/deliveries/${delivery}/retry`, {}),
 };
 
 export const dashboardApi = {

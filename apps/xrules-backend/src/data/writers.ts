@@ -3,7 +3,8 @@
 // Connections stay read-only unless their config lists `writeTargets` (e.g. ["DEMO.DECISION_RESULTS"]).
 // Only those tables can be written, only with INSERT (or upsert on a key), and every value is a bind
 // parameter, so a write-back can never run other SQL.
-import { oracleConn, pgClient, type ResolvedConfig } from './connectors.js';
+import { oracleConn, type ResolvedConfig } from './connectors.js';
+import { withConnection } from './pool.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const COL = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -28,10 +29,7 @@ export async function writeRows(rc: ResolvedConfig, table: string, rows: Record<
   for (const k of opts.key || []) if (!cols.includes(k)) throw new Error(`Key column ${k} has no value`);
 
   if (rc.type === 'postgres') {
-    const c = pgClient(rc.cfg);
-    await c.connect();
-    try {
-      await c.query('BEGIN');
+    return withConnection(rc, async c => {
       const qc = cols.map(quote).join(', ');
       const upd = opts.key?.length
         ? ` ON CONFLICT (${opts.key.map(quote).join(', ')}) DO UPDATE SET ${cols.filter(x => !opts.key!.includes(x)).map(x => `${quote(x)} = EXCLUDED.${quote(x)}`).join(', ') || `${quote(opts.key[0])} = EXCLUDED.${quote(opts.key[0])}`}`
@@ -42,9 +40,8 @@ export async function writeRows(rc: ResolvedConfig, table: string, rows: Record<
         const values = chunk.map(r => `(${cols.map(col => { params.push(bindValue(r[col])); return `$${params.length}`; }).join(', ')})`).join(', ');
         await c.query(`INSERT INTO ${quote(table)} (${qc}) VALUES ${values}${upd}`, params);
       }
-      await c.query('COMMIT');
       return rows.length;
-    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { await c.end(); }
+    }, true);
   }
 
   if (rc.type === 'oracle') {

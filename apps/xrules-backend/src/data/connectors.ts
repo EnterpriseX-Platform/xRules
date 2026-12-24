@@ -11,6 +11,8 @@
 import pg from 'pg';
 import { ValidationError } from '../utils/errors.js';
 import { assertOutbound, safeFetch, SafeSocket } from '../utils/safe-fetch.js';
+import { pgTls, tlsOf, withoutTls, type TlsSettings } from '../utils/tls-settings.js';
+import { withConnection } from './pool.js';
 
 export type ConnType = 'oracle' | 'postgres' | 'mysql' | 'http' | 'redis' | 'kafka' | 's3';
 
@@ -92,13 +94,14 @@ export async function oracleConn(cfg: any) {
   return oracledb.getConnection({ user: cfg.user, password: cfg.password, connectString });
 }
 
-export function pgClient(cfg: any) {
-  const stream: any = () => new SafeSocket();
-  return new pg.Client(cfg.url ? { connectionString: cfg.url, stream } : {
-    stream, host: cfg.host, port: Number(cfg.port || 5432), user: cfg.user, password: cfg.password, database: cfg.database,
-    ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
-  });
+/** What the driver needs to connect, for one connection and for a pool of them. */
+export function pgOptions(cfg: any): pg.ClientConfig {
+  const stream: any = () => new SafeSocket(); const ssl = pgTls(cfg);
+  if (cfg.url) return ssl ? { connectionString: withoutTls(String(cfg.url)), stream, ssl } : { connectionString: cfg.url, stream };
+  return { stream, host: cfg.host, port: Number(cfg.port || 5432), user: cfg.user, password: cfg.password, database: cfg.database, ssl };
 }
+/** One connection of its own. When it is cut its next query says so; an error nobody listens to would end the process. */
+export const pgClient = (cfg: any) => { const c = new pg.Client(pgOptions(cfg)); c.on('error', () => {}); return c; };
 
 function normalizeRow(r: Row): Row {
   // Oracle returns UPPERCASE column names; keep them but also expose lowercase/camel-insensitive access via map step.
@@ -119,15 +122,11 @@ export async function query(rc: ResolvedConfig, sql: string, params: any[] | Rec
     } finally { await c.close(); }
   }
   if (rc.type === 'postgres') {
-    const c = pgClient(rc.cfg);
-    await c.connect();
-    try {
-      await c.query('BEGIN READ ONLY');
+    return withConnection(rc, async c => {
       if (timeoutMs) await c.query(`SET LOCAL statement_timeout = ${Math.max(1000, Math.floor(Number(timeoutMs)))}`);
       const r = await c.query(limit ? `SELECT * FROM (${safe}) q LIMIT ${Number(limit)}` : safe, Array.isArray(params) ? params : Object.values(params));
-      await c.query('ROLLBACK');
       return r.rows.map(normalizeRow);
-    } finally { await c.end(); }
+    });
   }
   throw new Error(`SQL source is not supported for ${rc.type} connections`);
 }
@@ -171,12 +170,13 @@ export async function queryPages(rc: ResolvedConfig, sql: string, params: any[] 
   throw new Error(`SQL source is not supported for ${rc.type} connections`);
 }
 
+const sameOrigin = (a: string, b: string) => { try { return new URL(a).origin === new URL(b).origin; } catch { return false; } };
 export async function httpGet(rc: ResolvedConfig, path: string, opts: { method?: string; body?: any; headers?: any; itemsPath?: string } = {}): Promise<any> {
   const base = String(rc.cfg.baseUrl || rc.cfg.url || '').replace(/\/$/, '');
   const url = /^https?:/i.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
   const headers: any = { Accept: 'application/json', ...(rc.cfg.headers || {}), ...(opts.headers || {}) };
   if (rc.cfg.token) headers.Authorization = `Bearer ${rc.cfg.token}`;
-  const res = await safeFetch(url, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(Number(rc.cfg.timeoutMs || 30000)) });
+  const res = await safeFetch(url, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(Number(rc.cfg.timeoutMs || 30000)) }, { tls: sameOrigin(url, base) ? tlsOf(rc.cfg) : undefined });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
   const ct = res.headers.get('content-type') || '';
   return ct.includes('json') ? res.json() : Buffer.from(await res.arrayBuffer());
@@ -187,7 +187,7 @@ export async function httpGet(rc: ResolvedConfig, path: string, opts: { method?:
  * cannot replace a header the connection sets. `shown` is what an error may name: that path, without its query string. No error holds
  * a value of the connection.
  */
-export function httpRequest(rc: ResolvedConfig, path: string, own: Record<string, any> = {}): { url: string; headers: Headers; shown: string } {
+export function httpRequest(rc: ResolvedConfig, path: string, own: Record<string, any> = {}): { url: string; headers: Headers; shown: string; tls?: TlsSettings } {
   const fault = (m: string) => Object.assign(new ValidationError(m), { callerText: 'a connection this step uses is not set up' });
   if (rc.type !== 'http') throw fault('Call API needs an HTTP connection');
   let base: URL; try { base = new URL(String(rc.cfg.baseUrl || rc.cfg.url || '')); } catch { throw fault('The connection of this step has no address'); }
@@ -204,7 +204,8 @@ export function httpRequest(rc: ResolvedConfig, path: string, own: Record<string
   if (base.username || base.password) { let pair = `${base.username}:${base.password}`; try { pair = decodeURIComponent(pair); } catch { /* as it is written */ } set('authorization', `Basic ${Buffer.from(pair).toString('base64')}`, 'connection'); }
   for (const [k, v] of Object.entries(rc.cfg.headers || {})) if (v != null) set(k, v, 'connection');
   if (rc.cfg.token) set('authorization', `Bearer ${rc.cfg.token}`, 'connection');
-  return { url: url.href, headers, shown: `/${below}` };
+  let certs: TlsSettings | undefined; try { certs = tlsOf(rc.cfg); } catch (e: any) { throw fault(e.message); }
+  return { url: url.href, headers, shown: `/${below}`, ...(certs && { tls: certs }) };
 }
 
 // ---------------------------------------------------------------- test + read-only verification

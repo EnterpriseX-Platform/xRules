@@ -3,6 +3,7 @@
 // so the OpenAPI document shows the real fields the topic reads and returns.
 import { publicOrigin } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
+import { keepChoice } from '../utils/body-shape.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit } from '../services/_access.js';
@@ -103,9 +104,10 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
     specId = existing.specId; opId = existing.id;
     const live = existing.spec.status === 'PUBLISHED';
     // a live API keeps its address and stays live; its schemas follow the topic's answers again
-    if (live) await prisma.apiOperation.update({ where: { id: opId }, data: { requestSchema: requestSchema as any, responseSchema: responseSchema as any } });
+    const request = keepChoice(requestSchema, existing.requestSchema);
+    if (live) await prisma.apiOperation.update({ where: { id: opId }, data: { requestSchema: request as any, responseSchema: responseSchema as any } });
     else {
-      await specs.updateOperation(opId, { requestSchema, responseSchema, summary: `Decide ${t.name}` }, user);
+      await specs.updateOperation(opId, { requestSchema: request, responseSchema, summary: `Decide ${t.name}` }, user);
       await prisma.flow.update({ where: { id: existing.flowId }, data: { graph: graph as any } });
     }
     // a changed name / address: in place while draft, a new version beside a live API
