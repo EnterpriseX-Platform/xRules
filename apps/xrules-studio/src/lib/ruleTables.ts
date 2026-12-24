@@ -130,7 +130,7 @@ export function tableProblems(t: RuleTable, label: (word: string) => string = w 
 /** The words a table reads. */
 export const tableWords = (t: RuleTable): string[] => (t.kind === 'split' ? [t.key] : t.kind === 'points' ? (t.attrs || []).map(a => a.word) : t.kind === 'lookup' ? t.inputs || [] : [t.row, t.col]).filter(Boolean);
 
-export const rid = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+export const rid = () => newKey('t');
 
 const N = (t: string) => { const x = t.replace(/[,\s]/g, ''); return /^-?(\d+\.?\d*|\.\d+)$/.test(x) ? Number(x) : NaN; };
 /** A typed cell read back: "any", "12 to 13", "12 to under 13", "over 5,200 to 8,800", "under 96", "≤ 11", "at least 683",
@@ -275,7 +275,8 @@ function tidy(t: LookupTable): LookupTable {
 /** Points table bins as bands too. */
 export function tidyBins<B extends { when: Cond }>(bins: B[]): B[] { const cs = bands(bins.map(b => b.when)); return bins.map((b, i) => ({ ...b, when: cs[i] })); }
 
-// ---- Paste or import from Excel ----
+// ---- Paste or import { newKey } from './newKey';
+import from Excel ----
 const isHeader = (row: any[]) => row.some(c => typeof c === 'string' && /[A-Za-z]/.test(c) && parseCond(c)?.in && !/^(otherwise|any)$/i.test(c.trim()));
 /** Rows read from Excel (first row naming the columns, or not) into a table of the same kind. `word` turns a column
  *  title or characteristic name into its data word. */

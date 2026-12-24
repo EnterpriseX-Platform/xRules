@@ -3,7 +3,7 @@
 // The landing is the demo: a working rule playground on made-up data.
 // Static: no data calls. No screenshots or images: every visual is drawn here from fake data.
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 // Owner fills this in.
 const DEMO_MAILTO = 'mailto:[YOUR CONTACT]?subject=xRules%20demo';
@@ -112,6 +112,7 @@ const INDEX: [string, string[]][] = [
 
 const P = { fontSize: 17, lineHeight: '28px', color: '#4A4F5C', margin: '24px 0 0', maxWidth: 420 } as const;
 
+const FONTS = 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap';
 export function Welcome() {
   const [t, setTable] = useState<Row[]>(() => copyT(BASE));
   const [sel, setSel] = useState(7);
@@ -199,10 +200,11 @@ export function Welcome() {
   const liveGrid = { gridTemplateColumns: 'minmax(0,1fr) 120px 160px' };
   const sans = { fontFamily: "'Inter Tight',system-ui,sans-serif" };
 
+  // the page's own fonts come after it: where their address cannot be reached the page would wait for them and answer no click
+  useEffect(() => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = FONTS; document.head.appendChild(l); return () => l.remove(); }, []);
+
   return (
     <div className="xrl">
-      {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" />
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
 
       <div className="dark" style={{ paddingBottom: 120 }}>

@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { putLines } from '../../../../xrules-backend/src/services/line-save';
 import { lineSave } from './lineSave';
-import { lineChanges, lineFindings, type Line, type TableDef } from './tableDef';
+import { lineChanges, lineFindings, newId, setCell, withIds, type Line, type TableDef } from './tableDef';
+import { linesFromSheet } from './tableSheet';
 
 const say = (d: TableDef) => lineFindings(d, x => x, (_, n) => String(n));
 const table = (hitPolicy: string, rows: any[][]): TableDef => ({ hitPolicy, inputs: rows[0].map((_, i) => ({ name: `c${i}` })), outputs: [{ name: 'out' }], rules: rows.map((inputs, i) => ({ id: `r${i}`, inputs, outputs: [i] })) });
@@ -66,4 +67,14 @@ test('what lines alone cannot say is sent whole, and lines made from another tab
   // somebody else's change to another line stays
   const theirs = { ...d, rules: r.map((x, i) => (i === 9 ? { ...x, outputs: ['theirs'] } : x)) }; const both = putLines(theirs, s); assert.deepEqual([both.rules[3].outputs, both.rules[9].outputs], [['new'], ['theirs']]);
   for (const bad of [{}, { from: {}, rest: [] }, { ...s, put: [{ line: { inputs: [] } }] }]) assert.throws(() => putLines(d, bad), /does not say which lines/);
+});
+
+test('lines imported together each have an id of their own, so an edit of one sends one', () => {
+  assert.equal(new Set(Array.from({ length: 50_000 }, () => newId())).size, 50_000);
+  const sheet = [['c0', 'out'], ...Array.from({ length: 20_000 }, (_, i) => [`B${i}`, i])];
+  const d = linesFromSheet({ hitPolicy: 'FIRST', inputs: [{ name: 'c0' }], outputs: [{ name: 'out', type: 'number' }], rules: [] }, sheet, 'add', { label: x => x, terms: [] }).def!;
+  const save = lineSave(d, setCell(d, 7, 'outputs', 0, 777))!; assert.equal(save.put.length, 1); assert.deepEqual(save.put[0].line.outputs, [777]);
+  // a table saved with ids that repeat: the first line keeps its id, the others get their own
+  const twice = withIds({ inputs: [], rules: [{ id: 'a', inputs: ['1'] }, { id: 'a', inputs: ['2'] }, { id: 'b' }] }); const ids = twice.rules!.map(r => r.id);
+  assert.equal(ids[0], 'a'); assert.equal(ids[2], 'b'); assert.equal(new Set(ids).size, 3); assert.deepEqual(twice.rules![1].inputs, ['2']); assert.equal(withIds(twice), twice);
 });

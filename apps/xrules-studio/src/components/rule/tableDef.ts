@@ -1,5 +1,6 @@
 // What each edit of a decision table saves. Every function takes the definition as it is and gives it back with that one
 // change, so what the open view does not show (run for each, reasons, notes, "or" groups) is never dropped.
+import { newKey } from '../../lib/newKey';
 import { isDateArg, kindOf } from './cellText';
 import { parseCellExpression, formatCellExpression } from './operators';
 import { tableChecks, type Finding } from './tableChecks';
@@ -13,7 +14,7 @@ export type TableDef = { hitPolicy?: string; inputs?: any[]; outputs?: any[]; ru
 export type Side = 'inputs' | 'outputs';
 export const PAGE = 100;
 
-export const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+export const newId = () => newKey('r');
 export const colName = (c: any): string => String(c?.name || c?.id || '');
 const EMPTY: Record<Side, any> = { inputs: '-', outputs: null };
 const isElse = (cell: any) => parseCellExpression(cell).operator === 'ELSE';
@@ -166,8 +167,12 @@ export function keepFound(rules: Line[], now: number[], held: Set<string>): numb
   const at = new Set(now); now.forEach(i => { if (rules[i]?.id) held.add(rules[i].id!); });
   return rules.map((_, i) => i).filter(i => at.has(i) || (!!rules[i].id && held.has(rules[i].id!)));
 }
-/** Every line with an id of its own; lines saved long ago may have none. */
-export const withIds = (def: TableDef): TableDef => ((def.rules || []).every(r => r.id) ? def : { ...def, rules: (def.rules || []).map(r => (r.id ? r : { ...r, id: newId() })) });
+/** Every line with an id of its own; lines saved long ago may have none, and lines imported together may share one. */
+export function withIds(def: TableDef): TableDef {
+  const seen = new Set<string>(); let all = true;
+  const rules = (def.rules || []).map(r => { if (r.id && !seen.has(r.id)) { seen.add(r.id); return r; } all = false; return { ...r, id: newId() }; });
+  return all ? def : { ...def, rules };
+}
 /** Undo of an import: lines added are taken out again, lines replaced come back as they were. */
 export function undoImport(now: TableDef, before: TableDef, after: TableDef, mode: 'replace' | 'add'): TableDef {
   if (mode === 'replace') return { ...now, inputs: before.inputs, outputs: before.outputs, rules: before.rules };

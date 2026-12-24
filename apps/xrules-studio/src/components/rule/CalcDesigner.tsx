@@ -2,6 +2,7 @@
 // Calculations in business words: each line is "result = expression", built from vocabulary terms and a few
 // functions. Results become terms other rules can use. Beside each line stands what it comes to: for a rule of a product
 // with the values of the open case, for any other with values typed in the panel.
+import { newKey } from '@/lib/newKey';
 import { Locked, useReadOnly } from './ReadOnly';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -31,7 +32,7 @@ import { MenuButton, type Entry } from './MenuButton';
 import { useOpenCase } from './useOpenCase';
 import { ValuesFrom } from './ValuesFrom';
 
-const lid = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+const lid = () => newKey('l');
 const FUNCS: { name: string; insert: string; label: string; help?: string }[] = [
   { name: 'SUM', insert: 'SUM(', label: 'Sum' }, { name: 'AVERAGE', insert: 'AVERAGE(', label: 'Average' }, { name: 'COUNT', insert: 'COUNT(', label: 'Count' },
   { name: 'MIN', insert: 'MIN(', label: 'Lowest' }, { name: 'MAX', insert: 'MAX(', label: 'Highest' }, { name: 'OR', insert: 'OR(', label: 'Any of' }, { name: 'AND', insert: 'AND(', label: 'All of' },
