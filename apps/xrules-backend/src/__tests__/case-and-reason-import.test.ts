@@ -16,6 +16,7 @@ const stub = (model: string, fns: Record<string, any>) => Object.assign((prisma 
 before(() => {
   const project = { id: 'p1', slug: 'p1', workspaceId: 'w1', settings: {} }; const member = { id: 'm1', userId: 'u1', workspaceId: 'w1', role: 'OWNER' };
   stub('project', { findMany: async () => [project], findUnique: async () => project, findFirst: async () => project });
+  stub('projectFreeze', { findUnique: async () => null });
   stub('workspaceMember', { findUnique: async () => member, findFirst: async () => member, findMany: async () => [member] });
   stub('workspace', { findUnique: async () => ({ id: 'w1', slug: 'w', settings: {} }), findFirst: async () => ({ id: 'w1', slug: 'w', settings: {} }) });
   stub('user', { findUnique: async () => ({ id: 'u1', isSystemAdmin: false }), findFirst: async () => ({ id: 'u1', isSystemAdmin: false }) });
