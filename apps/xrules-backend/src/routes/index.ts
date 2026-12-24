@@ -49,6 +49,7 @@ import { adaptiveRoutes, adaptivePublic } from './adaptive.routes.js';
 import journeyRoutes from './journey.routes.js';
 import { studio as gateStudioRoutes, pub as gatePublicRoutes } from './gate.routes.js';
 import limitsRoutes from './limits.routes.js';
+import segmentsRoutes from './segments.routes.js';
 const router = Router();
 
 // Auth
@@ -79,6 +80,7 @@ router.use('/projects', projectsRoutes);
 router.use('/migrate', migrateRoutes);
 router.use('/shadow', shadowRoutes);
 router.use('/platform/explore/decisions', decisionCopiesRoutes);
+router.use('/platform/segments', segmentsRoutes);
 router.use('/rules', rulesRoutes);
 router.use('/rules', testcasesRoutes);
 router.use('/flows', flowsRoutes);

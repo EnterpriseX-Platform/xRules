@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
@@ -21,6 +22,8 @@ import { mayRunTests } from './reach-out.js';
 import { chosenDay } from './decision-day.js';
 import { inForce } from './limits-run.js';
 import { reviewOf, reviewSetting } from './review-load.js';
+import { named as namedOf, seenFigures, still } from './segments.js';
+import { segmentsStep, withNames } from './segment-match.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -172,7 +175,7 @@ async function fileBytes(id: string, projectId?: string) { const f = await prism
  *  time that is read here is the time that the clean-up of old decisions holds (retention.ts, readBy). */
 const utc = (n: number) => `($${n}::timestamptz AT TIME ZONE 'UTC')`;
 /** every row of a streamed source in pages, from row `skip` on; returns how many rows it has */
-async function streamSource(projectId: string, src: any, page: number, onPage: (rows: any[], base: number) => Promise<boolean>): Promise<number> {
+export async function streamSource(projectId: string, src: any, page: number, onPage: (rows: any[], base: number) => Promise<boolean>): Promise<number> {
   if (src.kind === 'file') {
     const f = await fileBytes(String(src.fileId ?? ''), projectId);
     if (f.format === 'parquet') {
@@ -263,7 +266,7 @@ async function engineCall(key: string, body: () => Promise<string>, p: string, e
 
 // ------------------------------------------------------------------------------------------- create
 export interface CreateSim { topicId: string; dataset?: string; source?: Source; a?: Ref; b?: Ref; versions?: Ref[]; keep?: string[]; outputs?: string[]; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null; rateField?: string | null; /** loss given default */ lgd?: number | null;
-  segments?: { field: string; bands?: number[] }[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean; /** the day every row is decided for, whatever the row or the product names */ decisionDate?: string | null }
+  segments?: { field: string; bands?: number[] }[]; /** ids of segments of the project, at most 4 */ named?: string[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean; /** the day every row is decided for, whatever the row or the product names */ decisionDate?: string | null }
 
 const sim0line = (d: CreateSim) => d.lineField || null;
 const sim0risk = (d: CreateSim) => d.riskField || null;
@@ -289,6 +292,8 @@ export async function create(data: CreateSim, user: AuthUser) {
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
   const lgd = lossShare(data.lgd); const day = chosenDay(data.decisionDate);
+  if ((data.named?.length || 0) > 4) throw new ValidationError('Choose at most 4 segments');
+  const named = await namedOf(t.projectId, data.named);
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let src: any; let rows = 0; let sample: any[] = []; let mask: string[] = [];
   const limit = data.limit && data.limit > 0 ? Math.floor(data.limit) : Infinity;
@@ -322,7 +327,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   const chunkSize = Math.max(5_000, Math.min(Number(data.chunkSize || 50_000), 500_000));
   const chunks = Math.ceil(rows / chunkSize);
   // fields named in the run are filled from the first rows (bands for numbers)
-  let segments = (data.segments || []).filter(s => s?.field).slice(0, 8);
+  let segments = (data.segments || []).filter(s => s?.field).slice(0, 8 - named.length);
   if (segments.some(s => !s.bands)) {
     const f = new Map(fieldsOf(sample).map(x => [x.field, x]));
     segments = segments.map(s => (s.bands || s.field.startsWith('out.') ? s : { field: s.field, ...(f.get(s.field)?.numeric && { bands: f.get(s.field)!.bands }) }));
@@ -331,7 +336,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
-    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }), ...(limits.length && { limits }), review: await reviewSetting(t.id),
+    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(named.length && { named }), ...(day && { decisionDate: day }), ...(limits.length && { limits }), review: await reviewSetting(t.id),
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
@@ -345,7 +350,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     // a candidate's live settings fill the rules as that candidate has them
     const ps = await Promise.all(V.map((v: any) => (v.recorded ? recordedPlan(t, limits) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day, limits)) : buildPlan(t, v.overrides, sample, v.plan, day, limits))));
     if (ps.every(p => p.plan)) {
-      const plans = ps.map(p => p.plan);
+      const plans = named.length ? ps.map(p => ({ ...p.plan, steps: [...p.plan.steps, segmentsStep(named)] })) : ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
       if (r.status === 200) sim.engine = { versions: plans }; else sim.engineWhy = !r.status ? NO_ENGINE : `the rules engine did not take this product: ${r.j?.error || r.status}`;
     } else sim.engineWhy = ps.find(p => p.why)?.why;
@@ -398,7 +403,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, limits: sim.limits || [], decisionDate: sim.decisionDate, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, limits: sim.limits || [], decisionDate: sim.decisionDate, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, named: sim.named || [], mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -529,7 +534,7 @@ async function finishIfDone(runId: string) {
   const s = summarise(g, !!sim.riskField, !!sim.rateField, sim.lgd ?? 1);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
   const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v, ...(sim.review && { review: reviewOf(v.outcomes, g.n, sim.review) }) })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
-    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
+    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), segments: withNames(s.segments, sim.named || []), notPerformed: [...left], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
     speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
@@ -590,7 +595,7 @@ function view(r: any) {
   const since = Number(sim.resumedAt || 0);
   const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
   return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField ?? null, lgd: sim.lgd ?? null, decisionDate: sim.decisionDate ?? null,
-    segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
+    segments: (sim.segments || []).map((s: any) => s.field), named: (sim.named || []).map((s: any) => ({ id: s.id, name: s.name })), chunks: sim.chunks, chunkSize: sim.chunkSize,
     total: r.total, processed: r.status === 'COMPLETED' && r.summary?.rows != null ? r.summary.rows : Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
     path: sim.engine ? 'engine' : 'api', pathWhy: sim.engineWhy || null, schedule: sim.schedule || null, source: { kind: src.kind || 'dataset', name: src.datasetName || src.dataset || null, ...(src.kind === 'file' ? { fileId: src.fileId } : src.kind === 'sql' ? { connection: src.connection, sql: src.sql } : { dataset: src.dataset }) },
     summary: r.summary || null, createdBy: r.createdBy, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt };
@@ -611,7 +616,10 @@ export async function list(projectId: string, user: AuthUser, topicId?: string) 
 }
 const sw0 = (s: any) => (Array.isArray(s?.swaps) ? s.swaps[0] : s?.swaps) || {};
 const headline = (s: any) => ({ aRate: s.A?.approvalRate, bRate: s.B?.approvalRate, rates: (s.versions || [s.A, s.B]).map((v: any) => v?.approvalRate ?? null), ad: sw0(s).approvedToDeclined, da: sw0(s).declinedToApproved, rowsPerSecond: s.speed?.rowsPerSecond });
-export async function get(id: string, user: AuthUser) { return view(await runFor(id, user)); }
+export async function get(id: string, user: AuthUser) {
+  const r = await runFor(id, user), sim = (r.source as any)?.sim || {};
+  return { ...view(r), summary: await seenFigures({ topicId: r.targetId, named: sim.named, mask: sim.mask, summary: r.summary || null }, user) };
+}
 export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: number) {
   await assertViewRows(await runFor(id, user), user);
   const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
@@ -672,7 +680,10 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
 // A large dataset made from a small one (or a product's test cases): rows drawn at random from the seed rows, numbers
 // moved by up to ±spread, some words taken from another seed row; personal fields become "Synthetic <n>".
 // The rows are made and stored by the server, so the seed rows never leave the environment they are in.
-export async function scaleDataset(data: { projectId: string; name: string; rows: number; fromDataset?: string; fromTopic?: string; spread?: number; seed?: number }, user: AuthUser) {
+/** What is written about the rows together with them (`on`), asked before anybody can read them (`still`, which throws when they may not be kept) and taken back when they go (`off`): decision-sets.ts, scaleSet */
+export interface Marks { on: Mark; still: () => Promise<void>; off: Mark }
+type Mark = (tx: Prisma.TransactionClient, datasetId: string, snapshotId: string) => Promise<void>;
+export async function scaleDataset(data: { projectId: string; name: string; rows: number; fromDataset?: string; fromTopic?: string; spread?: number; seed?: number }, user: AuthUser, marks?: Marks) {
   const p = await assertEdit(data.projectId, user, 'data');
   const n = Math.floor(Number(data.rows)); if (!(n > 0 && n <= 50_000_000)) throw new ValidationError('Rows must be between 1 and 50,000,000');
   if (!data.name?.trim()) throw new ValidationError('Name the dataset');
@@ -689,13 +700,26 @@ export async function scaleDataset(data: { projectId: string; name: string; rows
   seeds = seeds.filter(s => s && typeof s === 'object');
   if (!seeds.length) throw new ValidationError('There are no rows to start from');
   const slug = data.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-  const ds = (await prisma.dataset.findFirst({ where: { projectId: p.id, slug } })) || await prisma.dataset.create({ data: { projectId: p.id, slug, name: data.name.trim(), format: 'snapshot', keyFields: [] } });
-  // only the seed rows are kept; every row is made from them when it is read (same index, same row)
-  const snap = await prisma.datasetSnapshot.create({ data: { datasetId: ds.id, status: 'VALIDATED', rowCount: n,
-    qualityReport: { synthetic: true, virtual: true, from: data.fromDataset || `topic:${data.fromTopic}`, rows: n, spread: data.spread ?? 0.15, seed: data.seed ?? 42, by: who(user), seeds } as any } });
-  const { activate } = await import('../data/datasets-runtime.js');
-  await activate(ds.id, snap.id);
-  return { dataset: ds.slug, snapshotId: snap.id, rows: n, seeds: seeds.length };
+  const had = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } });
+  const ds = had || await prisma.dataset.create({ data: { projectId: p.id, slug, name: data.name.trim(), format: 'snapshot', keyFields: [] } });
+  let made: string | undefined;
+  try {
+    // only the seed rows are kept; every row is made from them when it is read (same index, same row)
+    const snap = await prisma.$transaction(async tx => {
+      const s = await tx.datasetSnapshot.create({ data: { datasetId: ds.id, status: 'VALIDATED', rowCount: n,
+        qualityReport: { synthetic: true, virtual: true, from: data.fromDataset || `topic:${data.fromTopic}`, rows: n, spread: data.spread ?? 0.15, seed: data.seed ?? 42, by: who(user), seeds } as any } });
+      await marks?.on(tx, ds.id, s.id); return s;
+    }, { timeout: 60_000, maxWait: 10_000 });
+    made = snap.id; await marks?.still();
+    await (await import('../data/datasets-runtime.js')).activate(ds.id, snap.id);
+    return { dataset: ds.slug, snapshotId: snap.id, rows: n, seeds: seeds.length };
+  } catch (e) {
+    // none is left by half: a data set made here goes, one that was there keeps the rows it had
+    const snapshotId = made;
+    if (!had) await prisma.dataset.deleteMany({ where: { id: ds.id } }).catch(() => {});
+    else if (snapshotId) await prisma.$transaction(async tx => { await marks?.off(tx, ds.id, snapshotId); await tx.datasetSnapshot.deleteMany({ where: { id: snapshotId } }); }).catch(() => {});
+    throw e;
+  }
 }
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -851,6 +875,6 @@ registerHandler('sim.rerun', async (p: any) => {
   const user: any = { userId: owner?.id || '__system__', email: sch.by || 'schedule', tenantId: '*', roles: ['OWNER'] };
   const source = src.kind === 'file' ? { kind: 'file', fileId: src.fileId } : src.kind === 'sql' ? { kind: 'sql', connection: src.connection, sql: src.sql } : src.kind === 'traffic' ? { kind: 'traffic', days: src.days } : { kind: 'dataset', dataset: src.dataset };
   const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, lgd: sim.lgd, approve: sim.approve, decisionDate: sim.decisionDate,
-    segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, sim.rateField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
+    segments: (sim.segments || []).map((s: any) => ({ field: s.field })), named: await still(run.projectId, (sim.named || []).map((s: any) => s.id)), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, sim.rateField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
   await bookNext(run.id, p.at, { last: made.id, error: null });
 });
