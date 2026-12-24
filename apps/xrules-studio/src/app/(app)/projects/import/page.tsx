@@ -8,9 +8,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Btn, Notice, Tag, Table, Td, Input, Panel, DropZone, fileToBase64, pct } from '@/components/pipeline/ui';
-import { api } from '@/lib/api';
+import { api, downloadFile } from '@/lib/api';
 import { Empty, TabRow } from '@/components/ui/frame';
 import { MoreOptions } from '@/components/pipeline/MoreOptions';
+import { SignOff, type Signed } from './SignOff';
 import { TablesFound, type TableRead, type Told } from './TablesFound';
 
 type Row = { source: string; kind: string; target: string; status: 'mapped' | 'partial' | 'unmapped' | 'not run'; note?: string };
@@ -18,7 +19,7 @@ type Preview = { importer: { key: string; name: string }; name: string; summary:
 type Imported = { projectId: string; topics: { topicId: string; name: string; rules: number }[]; summary: any };
 type ByRule = { ruleId: string | null; name: string; kind: 'rule' | 'flow' | null; cases: number; checks: number; pass: number; failed: number; lines: { line: number; differences: number }[] };
 type ByReason = { code: string; both: number; onlyOld: number; onlyNew: number; rule: string | null };
-type Done = { projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null }[] };
+type Done = { projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null; signoff?: Signed | null; canSign?: boolean }[] };
 // what a comparison made before these were counted does not have is optional
 type Compare = { left?: number; kept?: boolean; byRule?: ByRule[]; byReason?: ByReason[]; skipped?: { what: string; cases: number; times: number }[]; cases: number; casesAllPass: number; checks: number; pass: number; ms: number; byField: Record<string, { pass: number; total: number }>; groups: Record<string, { cases: number; allPass: number; checks: number; pass: number }>; rows: { name: string; checks: number; pass: number; error?: string | null; diffs: { field: string; got: any; want: any }[] }[] };
 
@@ -168,10 +169,12 @@ function Results({ done, first }: { done: Done; first: string | null }) {
         return (
           <Panel key={t.id} title={t.name} actions={<span className="flex gap-4 text-[14px]">
             <Link href={`/p/${done.projectId}/topics/${t.id}`} className="text-[#0f62fe] hover:underline">Open product</Link>
+            {t.migration && <button type="button" onClick={() => downloadFile(`/migrate/topics/${t.id}/report.xlsx`, `${t.name} conversion.xlsx`).catch((e: any) => setErr(e?.message || 'Could not make the report'))} className="text-[#0f62fe] hover:underline">Download report</button>}
             <button type="button" onClick={async () => { const x = await fetchDmn(t.id); if (x) download(`${t.name}.dmn`, x); else setErr('Could not export DMN'); }} className="text-[#0f62fe] hover:underline">Export DMN</button>
           </span>}>
             <div className="space-y-4">
               {t.migration && <div className="text-[14px] text-[#525252]">From {t.migration.file || t.migration.importerName} · {t.migration.summary?.mapped} mapped · {t.migration.summary?.partial} partial · {t.migration.summary?.unmapped} unmapped</div>}
+              {t.migration && <SignOff topicId={t.id} last={t.signoff} can={t.canSign} />}
               <DropZone accept=".xlsx,.csv,.json" onFile={async f => { if (/\.(xlsx|csv)$/i.test(f.name)) { run.mutate({ topicId: t.id, keep, base64: await fileToBase64(f), fileName: f.name }); return; } try { const cases = JSON.parse(await readText(f)); run.mutate({ topicId: t.id, keep, cases: Array.isArray(cases) ? cases : cases.cases || [] }); } catch { setErr(`${f.name} is not a JSON list of cases`); } }}
                 label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases' : 'Run the old test cases: drop an Excel or CSV file whose answers stand under "Expected …", or a JSON list (name, input, expected)'} />
               <label className="h-10 flex items-center gap-2 text-[14px] cursor-pointer"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} />Keep as test cases</label>

@@ -51,3 +51,16 @@ test('old cases are kept only when that is ticked; another file goes into the sa
 test('a project that cannot be read says so', async t => {
   await open(t, async () => { throw new Error('Project not found'); }); await until(() => /Project not found/.test(page()), 'the reason');
 });
+test('an import is signed off for its results; what is returned says what has to change', async t => {
+  let signoff: any = null; const project = async () => { const d: any = await imported(); d.topics[1].signoff = signoff; d.topics[1].canSign = true; return d; };
+  const sent = await open(t, project); await until(() => /Not signed off/.test(page()), 'no sign-off yet'); assert.ok(button('Download report')); await press('Sign off');
+  const box = () => document.querySelector('[role=dialog]') as HTMLElement; const pick = async (says: string) => { await act(async () => { (box().querySelector('button[aria-label^="Decision"]') as HTMLElement).click(); }); await act(async () => { (Array.from(box().querySelectorAll('button')).find(b => b.textContent === says && !b.getAttribute('aria-label')) as HTMLElement).click(); }); };
+  const submit = () => Array.from(box().querySelectorAll('button')).find(b => b.textContent === 'Sign off') as HTMLButtonElement; assert.equal(submit().disabled, true, 'nothing is chosen for the person');
+  await pick('Returned'); assert.equal(submit().disabled, true, 'a reason is asked'); const note = box().querySelector('textarea')!; await act(async () => { Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'The limit differs'); note.dispatchEvent(new w.Event('input', { bubbles: true })); });
+  assert.equal(submit().disabled, false); signoff = { decision: 'returned', note: 'The limit differs', by: 'b@x', at: '2026-01-02T00:00:00Z', current: true }; await act(async () => { submit().click(); }); await until(() => /Returned/.test(page()) && !box(), 'the sign-off is shown');
+  assert.deepEqual(sent.at(-1), ['/migrate/topics/t9/signoff', { decision: 'returned', note: 'The limit differs' }]); assert.match(page(), /b@x/);
+});
+test('a sign-off for other results says so, and who may not sign off has no button', async t => {
+  await open(t, async () => { const d: any = await imported(); d.topics[1].signoff = { decision: 'accepted', note: null, by: 'b@x', at: '2026-01-02T00:00:00Z', current: false }; return d; });
+  await until(() => /The results changed since the sign-off/.test(page()), 'the sign-off is old'); assert.equal(button('Sign off'), undefined);
+});

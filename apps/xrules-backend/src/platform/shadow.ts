@@ -455,8 +455,8 @@ export async function workbook(topicId: string, q: { days?: any }, user: AuthUse
 }
 const SAID: Record<string, string> = { ours: 'XRules', theirs: 'Old system', agreed: 'Accepted' };
 /** The sheet of the differences, for this workbook and for the conversion report (migrate/report.ts). */
-export async function differencesSheet(wb: any, topicId: string, from = new Date(0)) {
+export async function differencesSheet(wb: any, topicId: string, from = new Date(0), name = 'Differences') {
   const list = await prisma.shadowAnswer.findMany({ where: { topicId, same: false, at: { gte: from } }, orderBy: { at: 'desc' }, take: 50_000, select: { key: true, at: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true } });
-  sheet(wb, 'Differences', ['Request', 'Decided at', 'Result', 'Old system', 'XRules', 'Who is right', 'Note', 'Said by'],
+  sheet(wb, name, ['Request', 'Decided at', 'Result', 'Old system', 'XRules', 'Who is right', 'Note', 'Said by'],
     list.flatMap(x => (x.error ? [{ field: 'No decision', theirs: '', ours: x.error }] : (x.diffs as any[])).map(d => [x.key, x.at, d.field, d.theirs, d.ours, SAID[x.verdict || ''], x.note, x.verdictBy])));
 }
