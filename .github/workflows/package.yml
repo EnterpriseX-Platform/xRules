@@ -1,0 +1,182 @@
+# What people install: install.sh with docker-compose.production.yml, the Helm chart, the Kubernetes manifests, and the step that
+# makes the tables (apps/xrules-backend/src/install). The unit tests read these files; here the real programs do.
+name: Packaged install
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'install.sh'
+      - 'docker-compose*.yml'
+      - '.env.example'
+      - 'deploy/docker/**'
+      - 'deploy/helm/**'
+      - 'k8s/**'
+      - 'apps/xrules-backend/prisma/**'
+      - 'apps/xrules-backend/src/install/**'
+      - 'apps/xrules-backend/src/config/**'
+      - '.github/workflows/package.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: Scripts, Compose, Helm, Kustomize
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell scripts
+        run: |
+          bash -n install.sh; bash -n k8s/create-secret.sh
+          shellcheck --severity=warning install.sh k8s/create-secret.sh
+      - name: Compose refuses to start without secrets, and takes made ones
+        run: |
+          if docker compose -f docker-compose.production.yml config --quiet; then echo "started without secrets"; exit 1; fi
+          JWT_SECRET=a CONNECTION_ENC_KEY=b POSTGRES_PASSWORD=c docker compose -f docker-compose.production.yml --profile identity config --quiet
+          docker compose config --quiet
+      - name: Helm
+        run: |
+          chart=deploy/helm/xrules
+          helm lint "$chart"
+          show() { helm template demo "$chart" "$@" | python3 -c 'import sys, yaml; print(sorted((d["kind"], d["metadata"]["name"]) for d in yaml.safe_load_all(sys.stdin) if d))'; }
+          show
+          show --set ingress.enabled=true --set ingress.tls.enabled=true --set identity.enabled=true --set global.imageRegistry=registry.example.com
+          show --set postgres.enabled=false --set postgres.externalUrl=postgresql://u:p@db:5432/x --set ml.enabled=false
+          show --set existingSecret=mine
+          refuses() { if helm template demo "$chart" "$@" > /dev/null 2> why; then echo "went on: $*"; exit 1; fi; tail -1 why; }
+          refuses --set identity.enabled=true
+          refuses --set postgres.enabled=false
+          refuses --is-upgrade
+      - name: Kustomize
+        run: |
+          for o in development staging production; do kubectl kustomize "k8s/overlays/$o" > out.yaml; if grep -n "kind: Secret$" out.yaml; then exit 1; fi; done
+          mkdir -p k8s/overlays/ci
+          printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nnamespace: ci\nresources: [../../base]\ncomponents: [../../components/identity]\n' > k8s/overlays/ci/kustomization.yaml
+          kubectl kustomize k8s/overlays/ci | grep -c "xrules-identity-secrets"
+
+  database:
+    name: Tables of an installation
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: xrules
+          POSTGRES_PASSWORD: xrules_secret
+          POSTGRES_DB: xrulesdb
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      PGPASSWORD: xrules_secret
+      SERVER: postgresql://xrules:xrules_secret@localhost:5432
+    defaults:
+      run:
+        working-directory: apps/xrules-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install
+        working-directory: .
+        run: npm install
+      - name: Build
+        run: npx prisma generate && npm run build
+      - name: The steps of this job
+        run: |
+          cat > "$RUNNER_TEMP/steps.sh" <<'STEPS'
+          set -euo pipefail
+          fresh() { psql -q -h localhost -U xrules -d xrulesdb -c "CREATE DATABASE $1"; export DATABASE_URL="$SERVER/$1"; }
+          ask() { psql -h localhost -U xrules -d "${DATABASE_URL##*/}" -tAc "$1"; }
+          database() { node dist/install/database.js "$@"; }
+          ends_with() { local want="$1" got=0; shift; "$@" || got=$?; [ "$got" = "$want" ] || { echo "ended with $got, not $want"; exit 1; }; }
+          same() { npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code; }
+          STEPS
+      - name: A new database, two copies at once, and once more
+        run: |
+          . "$RUNNER_TEMP/steps.sh"; fresh new_one
+          database migrate & first=$!; database migrate; wait "$first"
+          same; database migrate; database baseline
+          [ "$(ask 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "$(ls -d prisma/migrations/*/ | wc -l)" ]
+      - name: A new installation with a published secret is not made
+        run: |
+          . "$RUNNER_TEMP/steps.sh"; fresh refused
+          NODE_ENV=production JWT_SECRET=xrules-shared-secret-key-change-in-production-min32 CONNECTION_ENC_KEY= ends_with 4 database migrate
+          [ "$(ask "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = 0 ]
+      - name: A database made with "db push" by this version
+        run: |
+          . "$RUNNER_TEMP/steps.sh"; fresh pushed
+          npx prisma db push --skip-generate
+          ends_with 3 database migrate
+          database baseline --check; ends_with 3 database migrate
+          database baseline; database migrate; same; npx prisma migrate status
+          [ "$(ask "SELECT count(*) FROM pg_indexes WHERE indexname IN ('workspace_members_userId_one_org', 'projects_one_integration_per_tenant')")" = 2 ]
+          [ "$(ask "SELECT count(*) FROM pg_namespace WHERE nspname = 'xrules_baseline_check'")" = 0 ]
+      - name: A database of an earlier version
+        run: |
+          . "$RUNNER_TEMP/steps.sh"; fresh earlier
+          for m in prisma/migrations/*/; do
+            case "$(basename "$m")" in 2026122[2-9]*) break ;; esac
+            psql -q -h localhost -U xrules -d earlier -v ON_ERROR_STOP=1 --single-transaction -f "$m/migration.sql"
+          done
+          database baseline; ask 'SELECT count(*) FROM _prisma_migrations'; database migrate; same; npx prisma migrate status
+      - name: A database that is no version is left alone
+        run: |
+          . "$RUNNER_TEMP/steps.sh"; fresh changed
+          npx prisma db push --skip-generate; ask 'ALTER TABLE rules ADD COLUMN "mine" text'
+          ends_with 1 database baseline; [ -z "$(ask "SELECT to_regclass('public._prisma_migrations')")" ]
+
+  install:
+    name: install.sh, twice
+    runs-on: ubuntu-latest
+    needs: [files, database]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: ADMIN_EMAIL=first@example.com ./install.sh
+      - name: Sign in with the made password
+        run: |
+          sign_in() {
+            sed -n 's/^ADMIN_PASSWORD=//p' .env | python3 -c 'import json, sys; print(json.dumps({"email": "first@example.com", "password": sys.stdin.read().strip()}))' \
+              | curl -fsS -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --data-binary @- http://localhost:4000/auth/login
+          }
+          for i in 1 2 3 4 5; do if sign_in; then exit 0; fi; sleep 3; done; exit 1
+      - name: The Studio answers, the model service too, and only this machine can reach the ports
+        run: |
+          curl -fsS -o /dev/null http://localhost:3000/login
+          docker compose -f docker-compose.production.yml exec -T backend wget -qO /dev/null http://ml:4600/health
+          if docker ps --format '{{.Ports}}' | grep -E '0\.0\.0\.0|\[::\]'; then exit 1; fi
+          [ "$(stat -c %a .env)" = 600 ]
+      - name: The same again is an upgrade - settings and data stay, with a copy of the database
+        run: |
+          before="$(sha256sum .env)"; ./install.sh; [ "$before" = "$(sha256sum .env)" ]
+          [ -s backups/*.dump ] && [ "$(stat -c %a backups/*.dump)" = 600 ]
+          docker compose -f docker-compose.production.yml exec -T postgres psql -U xrules -d xrulesdb -tAc "SELECT count(*) FROM users WHERE email = 'first@example.com'" | grep -x 1
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.production.yml logs --tail 80
+
+  # deploy/docker/{backend,studio,engine}.Dockerfile are built in ci.yml
+  images:
+    name: Images of the model service and identity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identity starts far enough to ask for its settings
+        run: |
+          docker build -q -f deploy/docker/identity.Dockerfile -t xrules/identity:ci .
+          docker run --rm xrules/identity:ci > out 2>&1 || true; grep "IDP_ISSUER is not set" out
+      - name: Model service
+        run: docker build -q -f deploy/docker/ml.Dockerfile -t xrules/ml:ci .
