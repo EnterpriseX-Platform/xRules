@@ -78,13 +78,14 @@ export function CaseDetail({ projectId, topicId, c, label, decisions }: { projec
         : <div className="text-[14px] text-[#161616]">{c.lastStatus === 'PASS' ? 'Every value matches' : 'Not run yet'}</div>}
       {notes.length > 0 && <ul className="m-0 p-0 list-none text-[13px] text-[#6f6f6f]">{notes.map((k, i) => <li key={i} className="py-0.5 break-words">{k.message}</li>)}</ul>}
       <StepList projectId={projectId} trace={trace} label={label} decisions={decisions} caseId={c.id} about={failed.map(k => k.path).filter(Boolean)} />
+      {c.inputHidden && <div className="text-[14px] text-[#525252]">Recorded decision: you may not see its data</div>}
       <div>
         {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><SetRows projectId={projectId} decisions={decisions} caseId={c.id} trace={trace} label={label} rows={matched.map(k => [k.path || k.message, k.path ? k.got : 'matches'])} /></Fold>}
         {inputs.length > 0 && <Fold title={`${inputs.length} input${inputs.length === 1 ? '' : 's'}`}><ValueRows label={label} rows={inputs.map(k => [k, readPath(c.input, k)])} /></Fold>}
         {/* before a case has run it still says what it expects */}
         {!failed.length && !matched.length && (c.expectations || []).some((e: any) => e?.path) && <Fold title="what it expects"><ValueRows label={label} rows={(c.expectations || []).filter((e: any) => e?.path).map((e: any) => [String(e.path).replace(/^\$\.?/, ''), e.value])} /></Fold>}
       </div>
-      <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className={`inline-block text-[14px] ${linkCls}`}>Open full explanation</Link>
+      {!c.inputHidden && <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className={`inline-block text-[14px] ${linkCls}`}>Open full explanation</Link>}
     </div>
   );
 }

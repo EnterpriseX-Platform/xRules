@@ -27,6 +27,8 @@ export function checksOf(c: any): { failed: Checked[]; matched: Checked[]; notes
   (r.checks || []).forEach((k: any, i: number) => {
     // a run that stopped has one message and no values: it must not be read as the first expected value
     const e = c.lastStatus === 'ERROR' ? null : exps[i];
+    // a case of a recorded decision keeps which value it was, not what came out (server: decision-cases.ts, bareCheck)
+    if ((r.recorded || c.inputHidden) && !k?.step && k?.message && !/ /.test(k.message)) { (k.ok ? matched : failed).push({ path: strip(k.message), expected: e?.value, message: '' }); return; }
     const x: Checked = e?.path && strip(e.path) ? { path: strip(e.path), expected: e.value, got: readPath(r.output, e.path), message: String(k?.message || '') } : { path: '', message: String(k?.message || ''), ...(k?.step && { ruleId: String(k.step) }) };
     (!k?.ok ? failed : !x.path && x.message ? notes : matched).push(x);
   });

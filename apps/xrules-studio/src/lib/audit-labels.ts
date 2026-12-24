@@ -13,6 +13,7 @@ const LABEL: Record<string, string> = {
   'flow.challenger': 'Changed the challenger of a flow', 'flow.success': 'Flow ran',
   'case.create': 'Created case', 'case.update': 'Edited case', 'suite.create': 'Created test suite', 'suite.update': 'Edited test suite', 'suite.remove': 'Removed test suite',
   'case.import': 'Imported cases', 'case.remove': 'Removed case', 'case.restore': 'Restored case',
+  'case.from_decisions': 'Saved decisions as cases', 'case.clean': 'Removed cases of old decisions',
   'library.move': 'Made shared rule', 'library.use': 'Used shared rule in a product', 'library.take': 'Took newer version of shared rule', 'library.link': 'Changed how a shared rule is followed',
   'library.line': 'Changed a line of a shared rule', 'library.rename': 'Renamed shared rule',
   // data and settings
@@ -48,6 +49,7 @@ const LABEL: Record<string, string> = {
   'alert.create': 'Added alert', 'alert.update': 'Edited alert', 'alert.delete': 'Deleted alert',
   'webhook.create': 'Added webhook', 'webhook.update': 'Edited webhook', 'webhook.delete': 'Deleted webhook', 'webhook.test': 'Sent a test to a webhook', 'webhook.resend': 'Sent a webhook message again',
   'dataset.create': 'Added data set', 'dataset.update': 'Edited data set', 'dataset.delete': 'Deleted data set',
+  'dataset.from_decisions': 'Saved decisions as a data set', 'dataset.clean': 'Removed old decisions from a data set',
   // projects
   'project.create': 'Created project', 'project.update': 'Edited project', 'project.delete': 'Deleted project',
   'project.member.add': 'Gave a role in the project', 'project.member.update': 'Changed a role in the project', 'project.member.remove': 'Took away a role in the project',
