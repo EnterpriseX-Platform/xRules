@@ -426,7 +426,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
               <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'Change this flow with AI' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
                 onKeyDown={e => { if (e.key === 'Enter' && aiText.trim()) buildAi.mutate(); }} aria-label="Change this flow with AI" />
               {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}
-              {aiOff && <NoAiModel className="px-3 shrink-0" />}
+              {aiOff && <NoAiModel className="px-3 min-w-0 truncate" />}
             </div>
           )}
         </div>

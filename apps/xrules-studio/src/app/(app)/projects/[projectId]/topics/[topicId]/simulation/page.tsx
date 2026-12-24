@@ -258,6 +258,7 @@ function Outputs({ projectId, topic, mayEdit, run }: { projectId: string; topic:
       </div>
       {msg && <div className="mt-3 text-[14px]">{msg}</div>}
       {(attach.error || sched.error) && <div className="mt-3"><Notice kind="error">{String(((attach.error || sched.error) as any).message)}</Notice></div>}
+      {mayEdit && run.schedule?.error && <div className="mt-3"><Notice kind="error">The last scheduled run did not start: {String(run.schedule.error)}</Notice></div>}
       {run.summary && <div className="mt-3 text-[13px] text-[#525252]">{(run.summary.versions || []).map((v: any) => `${v.label}: approval ${pc(v.approvalRate)}`).join(' · ')}</div>}
     </Panel>
   );

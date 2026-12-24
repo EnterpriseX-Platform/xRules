@@ -15,7 +15,7 @@ import type { Asked, GoesLive, Left } from './goes-live.js';
 import { runArtifact } from './runner.js';
 import { mayRunTests, rehearsing, sendsWhat } from './reach-out.js';
 import type { Body } from './live-use.js';
-import { enqueue, registerHandler, outbox } from './queue.js';
+import { enqueue, onLost, registerHandler, outbox } from './queue.js';
 
 export interface Expectation { kind: 'status' | 'equals' | 'has_finding' | 'no_finding' | 'max_ms'; path?: string; value?: any; code?: string; severity?: string }
 
@@ -563,15 +563,22 @@ export async function runSuite(suiteId: string, user: AuthUser | null) {
   if (user) await assertProjectAccess(suite.projectId, user);
   const run = await prisma.testRun.create({ data: { testSuiteId: suiteId, status: 'RUNNING', startedAt: new Date() } });
   const own = await prisma.project.findMany({ where: { workspace: { projects: { some: { id: suite.projectId } } } }, select: { id: true } });
-  const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
-  const on = new Map<string, [RanOn | undefined, Waiting]>(); for (const c of cases) { const [type, id] = testedBy(c), k = `${type}|${id}`; if (!on.has(k)) on.set(k, [await ranOn(type, id), await waitsFor(type, id, c.projectId)]); }
-  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId, ...on.get(testedBy(c).join('|'))!));
+  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
+  const on = new Map<string, [RanOn | undefined, Waiting | undefined]>(); for (const c of cases) { const [type, id] = testedBy(c), k = `${type}|${id}`; if (!on.has(k)) on.set(k, [await ranOn(type, id).catch(() => undefined), await waitsFor(type, id, c.projectId).catch(() => undefined)]); }   // each case then asks again and says what is wrong
+  const results: any[] = []; for (const c of cases) results.push(await runSaved(c, user?.userId, ...on.get(testedBy(c).join('|'))!).catch((e: any) => ({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: String(e?.message || e) }] })));
   const passed = results.filter(r => r.pass).length;
   return prisma.testRun.update({ where: { id: run.id }, data: { status: passed === results.length ? 'SUCCESS' : 'FAILED', passed, failed: results.length - passed, totalRows: results.length, finishedAt: new Date(), coverage: { results } as any } });
 }
 
 // nightly: all suites; failures go to the outbox as webhook alerts if NIGHTLY_ALERT_URL is set
-registerHandler('tests.nightly', async () => {
+/** Runs that a stopped server left open. One that still goes on writes its own end over this. */
+const endRuns = () => prisma.testRun.updateMany({ where: { status: 'RUNNING' }, data: { status: 'FAILED', finishedAt: new Date() } });
+onLost('tests.nightly', async (_p, message) => {
+  await endRuns();
+  if (process.env.NIGHTLY_ALERT_URL) await outbox('webhook', process.env.NIGHTLY_ALERT_URL, { event: 'tests.nightly.failed', error: message });
+});
+registerHandler('tests.nightly', async (_p, job) => {
+  if (job.attempts > 1) await endRuns();
   for (const s of await prisma.testSuite.findMany({ where: { deletedAt: null } })) {
     const r = await runSuite(s.id, null);
     if (r.failed && process.env.NIGHTLY_ALERT_URL) await outbox('webhook', process.env.NIGHTLY_ALERT_URL, { event: 'tests.nightly.failed', suite: s.name, failed: r.failed, total: r.totalRows });

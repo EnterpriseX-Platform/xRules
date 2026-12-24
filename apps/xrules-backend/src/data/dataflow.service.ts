@@ -41,7 +41,7 @@ function orderedPipeline(g: Graph): { steps: Node[]; notify: Node[] } {
   return { steps, notify };
 }
 
-export interface RunOptions { preview?: boolean; limit?: number; trigger?: string; userId?: string }
+export interface RunOptions { preview?: boolean; limit?: number; trigger?: string; userId?: string; /** the job of the queue that runs it */ queued?: string }
 
 export async function runDataFlow(flowId: string, opts: RunOptions = {}) {
   const flow = await prisma.flow.findUnique({ where: { id: flowId } });
@@ -51,7 +51,7 @@ export async function runDataFlow(flowId: string, opts: RunOptions = {}) {
   const { steps, notify } = orderedPipeline(graph);
   const trace: any[] = [];
   const job = opts.preview ? null : await prisma.job.create({
-    data: { projectId: flow.projectId, flowId: flow.id, flowVersion: flow.version, state: 'RUNNING', startedAt: new Date(), input: { trigger: opts.trigger || 'manual' } },
+    data: { projectId: flow.projectId, flowId: flow.id, flowVersion: flow.version, state: 'RUNNING', startedAt: new Date(), correlationId: opts.queued, input: { trigger: opts.trigger || 'manual' } },
   });
   let rows: any[] = []; let rejected: any[] = []; let report: any = {};
   let writeStep: Node | undefined;

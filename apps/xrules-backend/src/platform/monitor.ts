@@ -180,8 +180,8 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
     return { value: ks.length ? rule.threshold : 0, message: ks.map(k => `${k.name} expires ${k.expiresAt!.toISOString().slice(0, 10)}`).join(', ') || 'none' };
   }
   if (rule.metric === 'nightly_tests_failed') {
-    // the last run of each suite: one that passes does not hide another that failed
-    const runs = await prisma.testRun.findMany({ where: { testSuite: { projectId: { in: ids } } }, orderBy: { createdAt: 'desc' }, distinct: ['testSuiteId'], include: { testSuite: { select: { name: true } } } });
+    // the last finished run of each suite: one that passes does not hide another that failed
+    const runs = await prisma.testRun.findMany({ where: { status: { in: ['SUCCESS', 'FAILED'] }, testSuite: { projectId: { in: ids } } }, orderBy: { createdAt: 'desc' }, distinct: ['testSuiteId'], include: { testSuite: { select: { name: true } } } });
     const bad = runs.filter(r => r.status === 'FAILED');
     return { value: bad.length ? 1 : 0, message: bad.length ? bad.map(r => `${r.testSuite.name}: ${r.passed}/${r.totalRows} passed`).join(', ').slice(0, 500) : runs.length ? 'last runs passed' : 'never run' };
   }

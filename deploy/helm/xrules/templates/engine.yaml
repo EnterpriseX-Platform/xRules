@@ -38,5 +38,5 @@ spec:
             - { name: GRPC_PORT, value: "50060" }
           resources: {{- toYaml .Values.engine.resources | nindent 12 }}
           readinessProbe:
-            httpGet: { path: /health, port: 50051 }
+            httpGet: { path: /api/v1/health, port: 50051 }
             initialDelaySeconds: 5

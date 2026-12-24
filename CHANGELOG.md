@@ -21,6 +21,13 @@ Answers that looked right and were not. **Before upgrading**, run the test cases
 - Sending something for approval without saying what is a plain error (400)
 - `/metrics` answers inside the cluster only: read it at the Service or the pod, not through the public address
 - Failed background jobs are removed after 90 days; the newest failure of each queue stays
+- **A run, a simulation or a training whose work was given up** says Failed with the reason, and a failed bulk run can go on. Until now it said Running for ever. A job whose server stops each time is given up after its attempts
+- **A long job is worked on once.** One that took more than 10 minutes was started a second time beside the first. Retries wait and scheduled simulations start at their time also where the database is not in UTC
+- **A scheduled simulation** goes on the next day or week after a time that could not start; the page says why and Monitor gets a note. A schedule that already stopped has to be turned off and on once
+- **Nightly suites** all run, also after a case whose operation or flow was removed: that case fails with its reason. Removed cases are not run any more
+- A data sync that a restart cut off is shown as failed, and the address of a trigger is told when it is given up
+- A call to `/hooks/{name}` or `/metrics` while the database is away answers 500; it ended the API process before. `/ready` does not show the text of the database any more
+- The Helm chart and the engine image ask the engine for its health at the address it has
 - A script in a language that does not run here is refused when it is saved, imported or published
 - `^` in a formula is a power; it was a bitwise operation. A minus before it needs brackets: `(-a) ^ 2`
 - DMN import tells when the hit policies UNIQUE and OUTPUT ORDER change their meaning, and export writes a power as DMN does

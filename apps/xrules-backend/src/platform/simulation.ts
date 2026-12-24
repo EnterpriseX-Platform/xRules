@@ -16,7 +16,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { enqueue, registerHandler, heartbeat } from './queue.js';
+import { enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLost } from './queue.js';
 import { mayRunTests } from './reach-out.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
@@ -536,20 +536,29 @@ async function simTick() {
   const room = Number(process.env.XRULES_SIM_PARALLEL || 4) - simBusy; if (room <= 0) return;
   const jobs = await prisma.$queryRawUnsafe<any[]>(`
     UPDATE queue_jobs SET status = 'RUNNING', "lockedAt" = now(), "lockedBy" = $1, attempts = attempts + 1
-    WHERE id IN (SELECT id FROM queue_jobs WHERE queue = 'sim.chunk' AND ((status = 'READY' AND "runAt" <= now()) OR (status = 'RUNNING' AND "lockedAt" < now() - interval '3 minutes')) ORDER BY "runAt", "createdAt" LIMIT $2 FOR UPDATE SKIP LOCKED)
+    WHERE id IN (SELECT id FROM queue_jobs WHERE queue = 'sim.chunk' AND ((status = 'READY' AND "runAt" <= (now() AT TIME ZONE 'UTC')) OR (status = 'RUNNING' AND attempts < "maxAttempts" AND "lockedAt" < now() - interval '3 minutes')) ORDER BY "runAt", "createdAt" LIMIT $2 FOR UPDATE SKIP LOCKED)
     RETURNING id, payload, attempts, "maxAttempts"`, SIM_ME, room);
   for (const j of jobs) {
-    simBusy++;
+    simBusy++; const rest = keepAlive(j.id);
     (async () => {
       try { await runChunk(j.payload.runId, j.payload.chunk, j.id); await prisma.queueJob.update({ where: { id: j.id }, data: { status: 'DONE', doneAt: new Date(), lockedAt: null } }); }
       catch (e: any) {
-        const last = j.attempts >= j.maxAttempts;
-        await prisma.queueJob.update({ where: { id: j.id }, data: { status: last ? 'FAILED' : 'READY', lastError: String(e?.message || e).slice(0, 2000), lockedAt: null, runAt: new Date(Date.now() + 10_000 * j.attempts) } }).catch(() => {});
-        if (last) await prisma.bulkRun.updateMany({ where: { id: j.payload.runId, status: 'RUNNING' }, data: { status: 'FAILED', finishedAt: new Date(), summary: { error: `Chunk ${j.payload.chunk + 1}: ${String(e?.message || e).slice(0, 500)}` } as any } }).catch(() => {});
-      } finally { simBusy--; }
+        const message = String(e?.message || e);
+        try {
+          if (j.attempts >= j.maxAttempts) await giveUp({ id: j.id, queue: 'sim.chunk', payload: j.payload }, message);
+          else await prisma.queueJob.update({ where: { id: j.id }, data: { status: 'READY', lastError: message.slice(0, 2000), lockedAt: null, runAt: new Date(Date.now() + 10_000 * j.attempts) } });
+        } catch (x: any) { console.error('[simulation]', j.id, x?.message || x); }
+      } finally { rest(); simBusy--; }
     })();
   }
 }
+onLost('sim.chunk', async (p, message) => {
+  const ended = await prisma.bulkRun.updateMany({ where: { id: p.runId, status: { in: ['QUEUED', 'RUNNING'] } }, data: { status: 'FAILED', finishedAt: new Date(), summary: { error: `${p.chunk < 0 ? '' : `Chunk ${p.chunk + 1}: `}${message.slice(0, 500)}` } as any } });
+  if (!ended.count) return;
+  const run = await prisma.bulkRun.findUnique({ where: { id: p.runId } });
+  // a run that a schedule started: nobody is waiting at the screen
+  if (run && await prisma.bulkRun.findFirst({ where: { projectId: run.projectId, targetType: KIND, source: { path: ['sim', 'schedule', 'last'], equals: run.id } }, select: { id: true } })) await tell(run, `Scheduled simulation failed: ${run.name}`, message.slice(0, 500));
+});
 // a run whose chunks are all done but that is still running (two last chunks counted at the same moment) is finished here
 async function sweep() {
   const runs: any[] = await prisma.$queryRawUnsafe(`SELECT r.id FROM bulk_runs r WHERE r."targetType" = 'simulation' AND r.status = 'RUNNING'
@@ -800,16 +809,33 @@ export async function schedule(id: string, data: { every: 'day' | 'week' | 'off'
   if (every) await enqueue('sim.rerun', { runId: id, at: next!.toISOString() }, { runAt: next!, dedupeKey: `sim:rerun:${id}:${next!.toISOString()}`, maxAttempts: 2 });
   return { every, next };
 }
+/** Books the next time of a schedule; null when it was turned off or moved since. The job comes first: if the run cannot be written after it, this time is tried again. */
+async function bookNext(runId: string, at: string, more: { last?: string; error?: string | null } = {}) {
+  const run = await prisma.bulkRun.findUnique({ where: { id: runId } }); const src: any = run?.source; const sch = src?.sim?.schedule;
+  if (!run || !sch || sch.next !== at) return null;
+  const next = new Date(Date.now() + (sch.every === 'day' ? 864e5 : 7 * 864e5));
+  await enqueue('sim.rerun', { runId, at: next.toISOString() }, { runAt: next, dedupeKey: `sim:rerun:${runId}:${next.toISOString()}`, maxAttempts: 2 });
+  await prisma.bulkRun.update({ where: { id: runId }, data: { source: { ...src, sim: { ...src.sim, schedule: { ...sch, ...more, next: next.toISOString() } } } as any } });
+  return run;
+}
+/** A note in the inbox of the organization, for whoever may view the product. */
+async function tell(run: { id: string; projectId: string; targetId: string }, title: string, body: string) {
+  const p = await prisma.project.findUnique({ where: { id: run.projectId }, select: { workspaceId: true } });
+  if (p) await prisma.monitorNotification.create({ data: { workspaceId: p.workspaceId, title, body, href: `/p/${run.projectId}/simulations/${run.id}?topic=${run.targetId}` } });
+}
+onLost('sim.rerun', async (p, message) => {
+  const run = await bookNext(p.runId, p.at, { error: message.slice(0, 500) });
+  if (run) await tell(run, `Scheduled simulation did not start: ${run.name}`, message.slice(0, 500));
+});
 registerHandler('sim.rerun', async (p: any) => {
   const run = await prisma.bulkRun.findUnique({ where: { id: p.runId } }); if (!run) return;
   const src: any = run.source; const sim = src.sim || {}; const sch = sim.schedule;
   if (!sch || sch.next !== p.at) return;   // turned off or moved since
+  if (!(await prisma.topic.findFirst({ where: { id: run.targetId, deletedAt: null }, select: { id: true } }))) { await bookNext(run.id, p.at); return; }   // the product was removed: nothing to run, and nobody to tell
   const owner = await prisma.user.findFirst({ where: { email: sch.by } });
   const user: any = { userId: owner?.id || '__system__', email: sch.by || 'schedule', tenantId: '*', roles: ['OWNER'] };
   const source = src.kind === 'file' ? { kind: 'file', fileId: src.fileId } : src.kind === 'sql' ? { kind: 'sql', connection: src.connection, sql: src.sql } : src.kind === 'traffic' ? { kind: 'traffic', days: src.days } : { kind: 'dataset', dataset: src.dataset };
   const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, approve: sim.approve,
     segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
-  const next = new Date(Date.now() + (sch.every === 'day' ? 864e5 : 7 * 864e5));
-  await prisma.bulkRun.update({ where: { id: run.id }, data: { source: { ...src, sim: { ...sim, schedule: { ...sch, next: next.toISOString(), last: made.id } } } as any } });
-  await enqueue('sim.rerun', { runId: run.id, at: next.toISOString() }, { runAt: next, dedupeKey: `sim:rerun:${run.id}:${next.toISOString()}`, maxAttempts: 2 });
+  await bookNext(run.id, p.at, { last: made.id, error: null });
 });

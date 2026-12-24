@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { cronMatches } from '../data/cron.js';
 import { runDataFlow } from '../data/dataflow.service.js';
-import { enqueue, registerHandler, outbox } from './queue.js';
+import { enqueue, onLost, registerHandler, outbox, STOPPED } from './queue.js';
 import { runArtifact } from './runner.js';
 
 export function triggerConfig(flow: any): { type: string; cron?: string; events?: string[]; enabled?: boolean; secret?: string } {
@@ -13,10 +13,10 @@ export function triggerConfig(flow: any): { type: string; cron?: string; events?
   return { ...(flow.schedule || {}), ...(start?.data || {}) };
 }
 
-export async function runTrigger(flowId: string, reason: string, payload: any = {}) {
+export async function runTrigger(flowId: string, reason: string, payload: any = {}, queued?: string) {
   const flow = await prisma.flow.findUnique({ where: { id: flowId } });
   if (!flow) throw new Error('Flow not found');
-  if (flow.kind === 'DATA') return runDataFlow(flowId, { trigger: reason });
+  if (flow.kind === 'DATA') return runDataFlow(flowId, { trigger: reason, queued });
   const r = await runArtifact(flow.projectId, flow.id, { trigger: { reason, at: new Date().toISOString() }, body: payload }, { record: { targetType: 'trigger' } });
   await prisma.flow.update({ where: { id: flowId }, data: { lastRunAt: new Date() } });
   if (r.error) {
@@ -27,7 +27,14 @@ export async function runTrigger(flowId: string, reason: string, payload: any = 
   return r;
 }
 
-registerHandler('trigger.run', async (p) => { await runTrigger(p.flowId, p.reason, p.payload); });
+/** A sync that a stopped server left open. */
+const endSync = (queued: string) => prisma.job.updateMany({ where: { correlationId: queued, state: 'RUNNING' }, data: { state: 'ERROR', statusCode: 'JOB_ERROR', error: STOPPED, finishedAt: new Date() } });
+registerHandler('trigger.run', async (p, job) => { if (job.attempts > 1) await endSync(job.id); await runTrigger(p.flowId, p.reason, p.payload, job.id); });
+onLost('trigger.run', async (p, message, job) => {
+  await endSync(job.id); if (message !== STOPPED) return;   // a run that ended with an error was told by runTrigger
+  const flow = await prisma.flow.findUnique({ where: { id: p.flowId } }); const url = flow && (triggerConfig(flow) as any).notifyUrl;
+  if (url) await outbox('webhook', url, { event: 'trigger.failed', flow: flow.slug, error: message });
+});
 
 let leader = false;
 /** One scheduler per cluster: Postgres advisory lock; other replicas stay idle and take over if it dies. */

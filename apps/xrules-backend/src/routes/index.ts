@@ -101,17 +101,19 @@ router.use('/experiments', experimentsRoutes);
 router.use('/adaptive', adaptiveRoutes);
 router.get('/ready', async (_req, res) => {
   try { const { prisma } = await import('../config/database.js'); await prisma.$queryRawUnsafe('SELECT 1'); res.json({ ready: true }); }
-  catch (e: any) { res.status(503).json({ ready: false, error: e.message }); }
+  catch (e: any) { console.error('[ready]', e?.message || e); res.status(503).json({ ready: false }); }
 });
 // For monitoring inside the cluster, which calls the pod itself. What comes through an ingress carries the headers a proxy adds: to the outside this address does not exist.
-router.get('/metrics', async (req, res) => {
+router.get('/metrics', async (req, res, next) => {
   if (req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']) { res.status(404).json({ error: 'not found' }); return; }
-  const { metricsText } = await import('../platform/monitor.js'); res.type('text/plain').send(await metricsText());
+  try { const { metricsText } = await import('../platform/monitor.js'); res.type('text/plain').send(await metricsText()); } catch (e) { next(e); }
 });
-router.post('/hooks/:slug', async (req, res) => {
-  const { webhook } = await import('../platform/triggers.js');
-  const r = await webhook(req.params.slug, req.headers['x-hook-token'] as string | undefined, req.body);
-  res.status(r.status).json(r.status === 202 ? { accepted: true, jobId: (r as any).jobId } : { error: r.status === 404 ? 'not found' : 'invalid token' });
+router.post('/hooks/:slug', async (req, res, next) => {
+  try {
+    const { webhook } = await import('../platform/triggers.js');
+    const r = await webhook(req.params.slug, req.headers['x-hook-token'] as string | undefined, req.body);
+    res.status(r.status).json(r.status === 202 ? { accepted: true, jobId: (r as any).jobId } : { error: r.status === 404 ? 'not found' : 'invalid token' });
+  } catch (e) { next(e); }
 });
 router.use('/releases', releasesRoutes);
 router.use('/environments', environmentsRoutes);

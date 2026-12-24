@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { enqueue, registerHandler } from './queue.js';
+import { enqueue, onLost, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
 import { UnknownReferenceError } from './call-chain.js';
 import { inMode, servedRule, StepFailedError } from './served.js';
@@ -239,6 +239,10 @@ async function summarize(runId: string) {
 }
 
 registerHandler('bulk.run', async (p, job) => processRun(p.runId, job));
+onLost('bulk.run', async (p, message) => {
+  const run = await prisma.bulkRun.findUnique({ where: { id: p.runId } }); if (!run || !['QUEUED', 'RUNNING'].includes(run.status)) return;
+  await prisma.bulkRun.updateMany({ where: { id: run.id, status: run.status }, data: { status: 'FAILED', finishedAt: new Date(), summary: { ...((run.summary as any) || {}), error: message.slice(0, 500) } as any } });
+});
 
 // ---------------------------------------------------------------- control + results
 /** What a run ran: a product, a rule or a flow (an API operation is run by its flow). */
@@ -280,7 +284,8 @@ async function steer(id: string, action: RunAction, user: AuthUser): Promise<unk
   if ((action === 'resume' || action === 'retry_errors') && (run.source as any)?.writeBack) await assertEdit(run.projectId, user, 'integration');
   if (action === 'pause' && run.status === 'RUNNING') return prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'cancel' && !['COMPLETED', 'CANCELLED'].includes(run.status)) return prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
-  if (action === 'resume' && run.status === 'PAUSED') { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING' } }); return enqueue('bulk.run', { runId: id }); }
+  // a product batch starts at its first row each time, so it is not tried again by itself (as when it was created)
+  if (action === 'resume' && ['PAUSED', 'FAILED'].includes(run.status)) { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } }); return enqueue('bulk.run', { runId: id }, (run.source as any)?.batch ? { maxAttempts: 1 } : {}); }
   if (action === 'retry_errors') {
     await prisma.bulkRunRow.updateMany({ where: { runId: id, status: 'ERROR' }, data: { status: 'PENDING', error: null } });
     await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } });

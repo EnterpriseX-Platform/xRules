@@ -55,6 +55,7 @@ export default function BulkRunPage() {
       {stopping && <Modal title="Cancel this run" danger onClose={() => setStopping(false)} onSubmit={() => { setStopping(false); act.mutate('cancel'); }} submitLabel="Cancel the run">
         <p className="m-0">A cancelled run cannot go on. The {r.processed.toLocaleString()} rows done so far stay.</p>
       </Modal>}
+      {r.status === 'FAILED' && r.summary?.error && <div className="mb-4"><Notice kind="error">{r.summary.error}</Notice></div>}
       <Panel className="mb-4">
         {goes && <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex-1 min-w-[160px]"><div className="h-2 bg-[#e0e0e0]"><div className="h-2 bg-[#0f62fe]" style={{ width: `${pct(r.processed, r.total)}%` }} /></div></div>

@@ -14,3 +14,7 @@ test('a run that writes to a table goes on only with the integration right; it c
   const run = (status: string, may: boolean) => bulkActs({ status, errored: 1, source: { writeBack: { table: 't' } } }, 'EDITOR', may);
   assert.deepEqual([run('PAUSED', false), run('PAUSED', true), run('COMPLETED', false), run('COMPLETED', true), run('RUNNING', false)], [['cancel'], ['resume', 'cancel'], [], ['retry_errors'], ['pause', 'cancel']]);
 });
+test('a run that failed can go on', () => {
+  assert.deepEqual(bulkActs({ status: 'FAILED' }, 'EDITOR', false), ['resume']);
+  assert.deepEqual(bulkActs({ status: 'FAILED', source: { writeBack: { table: 't' } } }, 'EDITOR', false), []);
+});

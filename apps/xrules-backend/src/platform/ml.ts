@@ -13,7 +13,7 @@ import { assertEditItem, assertProjectAccess, assertView } from '../services/_ac
 import { assertViewItem } from '../services/view.js';
 import { assertEditAny } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { registerHandler, enqueue } from './queue.js';
+import { registerHandler, enqueue, onLost } from './queue.js';
 import { writeSnapshot, activate } from '../data/datasets-runtime.js';
 import { resolveRef } from './scope.js';
 import { askFor, endRequest, usesRequests } from './version-requests.js';
@@ -161,6 +161,7 @@ registerHandler('ml.train', async ({ versionId }: { versionId: string }) => {
     await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: String(e?.message || e).slice(0, 2000) } });
   }
 });
+onLost('ml.train', async (p, message) => { await prisma.modelVersion.updateMany({ where: { id: p.versionId, status: 'TRAINING' }, data: { status: 'FAILED', error: message.slice(0, 2000) } }); });
 
 /** The headline metric a gate checks, per task. */
 const HEADLINE: Record<string, string> = { classification: 'f1', regression: 'r2', clustering: 'silhouette' };
