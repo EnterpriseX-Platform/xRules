@@ -91,6 +91,7 @@ function startBackground() {
   import('./platform/events.js').then(m => m.startEventConsumers()).catch(() => {});
   import('./platform/shadow.js').then(m => m.startCleaner()).catch(() => {});
   import('./platform/retention.js').then(m => m.startCleaner()).catch(() => {});
+  import('./platform/kept-values.js').then(m => m.startCleaner()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 let draining = false;

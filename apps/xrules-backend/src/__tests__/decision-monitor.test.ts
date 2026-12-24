@@ -7,7 +7,7 @@ import { db, person, reset, setTeams } from './fakes.js';
 import { prisma } from '../config/database.js';
 import * as monitor from '../platform/decision-monitor.js';
 import { evaluateAll } from '../platform/monitor.js';
-import { emptyRollup } from '../platform/drift.js';
+import { badField, emptyRollup } from '../platform/drift.js';
 import platformRoutes from '../routes/platform.routes.js';
 
 const HOUR = 3_600_000; const hourAgo = (h: number) => new Date(Math.floor((Date.now() - h * HOUR) / HOUR) * HOUR);
@@ -109,6 +109,16 @@ test('a backtest of 200 rows or more sets the bands, carries the expected bad ra
   ran('kept', {}, { output: { outputs: { s: 650 } } }); db('decisionOutcome').push({ id: 'o1', topicId: T, executionId: 'kept', scoreBin: '2' }, { id: 'o2', topicId: T, executionId: 'gone', scoreBin: '1' });
   await monitor.rebuild(T, 30, true); assert.deepEqual(db('decisionOutcome').map(o => o.scoreBin), ['8', null]);
   assert.equal((await monitor.takeExpected(T, 'backtest', ann)).recounting, false, 'the same backtest changes nothing');
+});
+test('rows of the past that say who turned bad give the expected bad rate of each band', async () => {
+  backtest(300); db('bulkRunRow').forEach((r, i) => { r.input.bad_flag = i < 60 && i % 2 ? 1 : 0; });
+  await monitor.takeExpected(T, 'backtest', ann); assert.notEqual(profile().expectedBad.from, 'bad_flag', 'typed rates are carried over, not replaced');
+  profile().expectedBad = null; await monitor.takeExpected(T, 'backtest', ann); const e = profile().expectedBad; assert.equal(e.from, 'bad_flag'); assert.deepEqual([e.byBand[0], e.byBand[1], e.byBand[2], e.byBand[9]], [0.5, 0.5, 0, 0]);
+  db('bulkRunRow').forEach(r => { r.input.bad_flag = 0; }); await monitor.takeExpected(T, 'backtest', ann); assert.equal(profile().expectedBad.byBand[0], 0, 'a later backtest replaces what an earlier one gave');
+});
+test('the field that says who turned bad is found by its name and its values', () => {
+  assert.equal(badField([{ score: 1, bad_flag: 0 }, { score: 0, bad_flag: 1 }]), 'bad_flag'); assert.equal(badField([{ 'customer.isBad': 'yes' }, { 'customer.isBad': 'no' }]), 'customer.isBad');
+  assert.equal(badField([{ bad_debt: 1200 }, { bad_debt: 0 }]), null); assert.equal(badField([{ score: 0 }]), null);
 });
 test('a small backtest leaves the bands as they are', async () => {
   backtest(50); const r = await monitor.takeExpected(T, 'backtest', ann); assert.deepEqual([r.n, r.recounting], [50, false]); assert.deepEqual(profile().cuts.__score.edges, [500, 600]); assert.equal(profile().expected.n, 50); assert.equal(db('queueJob').length, 0);

@@ -117,6 +117,18 @@ export const isBad = (outcome: any, bad?: any) => {
 /** An outcome word that is known: true for bad, false for good, null for any other word. */
 export const outcomeWord = (outcome: any): boolean | null => (isBad(outcome) ? true : /^(good|paid([ -](off|up|in full))?|repaid|performing|current|no[nt]?[ -]?default(ed)?|0|false|no)$/i.test(String(outcome ?? '').trim()) ? false : null);
 
+/** The field that says who turned bad in rows of the past: by its name (as the Studio picks it, components/simulation/run-fields.ts), and every value is a known word. */
+export function badField(rows: Record<string, any>[]): string | null {
+  const values = new Map<string, any[]>(); for (const r of rows) for (const [k, v] of Object.entries(r)) if (v !== null && v !== undefined && v !== '') (values.get(k) || values.set(k, []).get(k)!).push(v);
+  const known = [...values].filter(([, vs]) => vs.every(v => outcomeWord(v) !== null)).map(([k]) => k); const like = (re: RegExp) => known.find(k => re.test(k.split('.').pop()!.replace(/([a-z\d])([A-Z])/g, '$1_$2')));
+  return like(/^bad_?flag$/i) || like(/(^|[_ ])(bad|default(ed)?|delinquent)([_ ]|$)/i) || null;
+}
+/** The share that turned bad in each band, of the bands with enough rows to say it. */
+export function badRates(rows: { score: any; bad: any }[], cut: Cut, least = 20): Record<string, number> {
+  const n: Bins = {}, bad: Bins = {}; for (const r of rows) { const w = outcomeWord(r.bad); if (w === null) continue; const b = binOf(cut, r.score); n[b] = (n[b] || 0) + 1; if (w) bad[b] = (bad[b] || 0) + 1; }
+  return Object.fromEntries(Object.keys(n).filter(b => b !== MISSING && b !== OTHER && n[b] >= least).map(b => [b, Math.round(((bad[b] || 0) / n[b]) * 10000) / 10000]));
+}
+
 /** One line of a list of outcomes: the decision it names and what happened, or why it cannot be read. */
 export interface OutcomeLine { row: number; key: string; outcome: string; bad: boolean; date?: string; why?: string }
 /** The text of a cell of a workbook (migrate/excel.ts). */

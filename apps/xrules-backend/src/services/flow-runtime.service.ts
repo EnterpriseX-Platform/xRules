@@ -25,7 +25,8 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
-import { isFresh, memoryOf } from '../platform/fresh.js';
+import { isFresh } from '../platform/fresh.js';
+import { keepValue, keptValue } from '../platform/kept-values.js';
 import { bought, tallied, type Tally } from '../platform/outside-calls.js';
 
 // Decision-flow data nodes (Data Layer):
@@ -239,8 +240,6 @@ function renderObject(o: any, ctx: Record<string, any>): any {
   }
   return o;
 }
-
-const FLOW_CACHE = new Map<string, { at: number; ttl: number; v: any }>();
 
 /** The address and headers of a Call API step that goes over a connection of the project. What the flow puts into the path stays one piece of it. */
 async function overConnection(project: string, data: any, ctx: Record<string, any>) {
@@ -651,17 +650,16 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
       }
 
       case 'cache': {
-        // keep a value for a while under a key (this server), or read it back
+        // keep a value for a while under a key, or read it back (every copy of the server reads the same ones: platform/kept-values.ts)
         // a Studio run of the draft, or a simulation, never leaves a value the API would read
-        const key = `${rehearsing() ? 'simulation' : isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`; const kept = memoryOf(FLOW_CACHE);
+        const key = `${rehearsing() ? 'simulation' : isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
         if (data.mode === 'set') {
-          kept.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
-          if (kept.size > 5000) kept.delete(kept.keys().next().value as string);
+          await keepValue(key, opts.projectId || '', readPath(ctx, String(data.from || 'decision')), Number(data.ttlSeconds) || 300);
           stepOut = { stored: true };
         } else {
-          const c = kept.get(key); const fresh = c && Date.now() - c.at < c.ttl;
-          ctx[data.outputAs || 'cached'] = fresh ? c!.v : null; pickedHandle = fresh ? 'hit' : 'miss'; stepOut = { found: !!fresh };
-          if (fresh) opts.__calls?.hits.add(cur.id);
+          const kept = await keptValue(key);
+          ctx[data.outputAs || 'cached'] = kept ? kept.v : null; pickedHandle = kept ? 'hit' : 'miss'; stepOut = { found: !!kept };
+          if (kept) opts.__calls?.hits.add(cur.id);
         }
         break;
       }

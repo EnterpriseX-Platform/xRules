@@ -13,7 +13,7 @@ import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
-  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
+  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, badField, badRates, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
 } from './drift.js';
 
 export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
@@ -345,13 +345,17 @@ export async function takeExpected(topicId: string, source: 'tests' | 'backtest'
       }
     };
     const seen: Record<string, any[]> = {}; let n = 0; const add = (f: string, v: any) => (seen[f] ||= []).push(v);
-    await each(x => { if (x.status === 'ERROR') return; n++; const flat = flatten(inputOf(x.input)); for (const f of prof.keyFields) add(f, flat[f]); if (prof.scoreField) add('__score', scoreOf(prof.scoreField, x.input, x.output)); });
+    const past: { score: any; row: Record<string, any> }[] = [];
+    await each(x => { if (x.status === 'ERROR') return; n++; const flat = flatten(inputOf(x.input)); for (const f of prof.keyFields) add(f, flat[f]); if (prof.scoreField) { const score = scoreOf(prof.scoreField, x.input, x.output); add('__score', score); past.push({ score, row: flat }); } });
     if (n >= ENOUGH) {
       const cuts = { ...prof.cuts }; const moved = Object.keys(seen).filter(f => { const c = cutFrom(seen[f]); if (!c || (c.kind === 'num' && !c.edges.length) || JSON.stringify(c) === JSON.stringify(cuts[f])) return false; cuts[f] = c; return true; });
       if (moved.length) {
         const old = prof.cuts.__score, rates = p.expectedBad?.byBand; bands = moved.includes('__score');
         set = { cuts, ...(bands && old && rates && { expectedBad: { ...p.expectedBad, byBand: carryRates(seen.__score, old, cuts.__score, rates) } }) }; prof.cuts = cuts;
       }
+      // rows of the past that say who turned bad give the expected rates themselves, unless somebody typed them
+      const flag = badField(past.map(x => x.row)); const typed = Object.keys(p.expectedBad?.byBand || {}).length > 0 && !p.expectedBad?.from;
+      if (flag && prof.cuts.__score && !typed) set.expectedBad = { ...p.expectedBad, byBand: badRates(past.map(x => ({ score: x.score, bad: x.row[flag] })), prof.cuts.__score), from: flag };
     }
     await each(x => addDecision(r, prof, x.input, x.output, x.status === 'ERROR'));
   } else {

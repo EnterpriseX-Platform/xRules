@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
 import { httpRequest } from '../data/connectors.js';
+import { clean } from '../platform/kept-values.js';
 import { traffic } from '../platform/monitor.js';
 import { counting, forgetCurrencies, leftOut, noCalls, priceOf } from '../platform/outside-calls.js';
 import { rehearse } from '../platform/reach-out.js';
@@ -84,6 +85,25 @@ test('a result found kept is avoided and reused', async () => {
     'in>look', 'look:hit>out', 'look:miss>bureau', 'bureau>keep', 'keep>out');
   assert.deepEqual(figures(await count(g, { id: 'reuse-1' })), [1, 0, 0, 10, 0]);
   const again = await count(g, { id: 'reuse-1' }); assert.deepEqual(figures(again), [0, 1, 1, 0, 10]); assert.deepEqual(again.out.got, { score: 700 }); assert.equal(got.length, 1);
+});
+test('what a call keeps is read by every copy of the server, stored encrypted, until its time is over', async () => {
+  const g = graph({ in: IN, look: { type: 'cache', data: { key: 'bureau-{{input.id}}', outputAs: 'got' } }, bureau: ask(10), keep: { type: 'cache', data: { mode: 'set', key: 'bureau-{{input.id}}', from: 'got', ttlSeconds: 60 } }, out: OUT },
+    'in>look', 'look:hit>out', 'look:miss>bureau', 'bureau>keep', 'keep>out');
+  await count(g, { id: 'shared-1' }); const [row] = db('keptValue'); assert.equal(db('keptValue').length, 1); assert.doesNotMatch(JSON.stringify(row), /700|shared-1/);
+  assert.ok(Math.abs(+row.expiresAt - Date.now() - 60_000) < 5_000);
+  const calls = got.length; assert.deepEqual((await count(g, { id: 'shared-1' })).out.got, { score: 700 }); assert.equal(got.length, calls);
+  row.expiresAt = new Date(Date.now() - 1); await count(g, { id: 'shared-1' }); assert.equal(got.length, calls + 1, 'asked again');
+  assert.equal(db('keptValue').length, 1); db('keptValue')[0].expiresAt = new Date(Date.now() - 1); await clean(); assert.equal(db('keptValue').length, 0);
+  await rehearse(new Set(), () => count(g, { id: 'shared-2' })); assert.equal(db('keptValue').length, 0, 'a simulation leaves nothing');
+});
+test('a store that cannot be reached does not fail the decision', async () => {
+  const table = prisma.keptValue; const down = async () => { throw new Error('connection lost'); }; Object.defineProperty(prisma, 'keptValue', { value: { upsert: down, findUnique: down }, configurable: true });
+  const said = console.error; console.error = () => {};
+  try {
+    const g = graph({ in: IN, look: { type: 'cache', data: { key: 'k-{{input.id}}', outputAs: 'got' } }, bureau: ask(10), keep: { type: 'cache', data: { mode: 'set', key: 'k-{{input.id}}', from: 'got' } }, out: OUT },
+      'in>look', 'look:hit>out', 'look:miss>bureau', 'bureau>keep', 'keep>out');
+    assert.deepEqual(figures(await count(g, { id: 'down-1' })), [1, 0, 0, 10, 0]); assert.deepEqual(figures(await count(g, { id: 'down-1' })), [0, 1, 1, 0, 10]);
+  } finally { console.error = said; Object.defineProperty(prisma, 'keptValue', { value: table, configurable: true }); }
 });
 test('a run that failed, or refused the request, saved nothing', async () => {
   const failed = await count(graph({ in: IN, a: ask(3, '/down'), b: ask(5), out: OUT }, 'in>a', 'a>b', 'b>out')); assert.match(failed.error!, /answered 500/); assert.deepEqual(figures(failed), [1, 0, 0, 3, 0]);

@@ -1693,3 +1693,17 @@ model ShadowAnswer {
   @@index([topicId, same, at])
   @@map("shadow_answers")
 }
+
+/// A value the Cache step of a flow keeps for a while (platform/kept-values.ts).
+model KeptValue {
+  // SHA-256 of who keeps it, the project and the key
+  id        String   @id
+  projectId String
+  // JSON, encrypted
+  value     String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("kept_values")
+}

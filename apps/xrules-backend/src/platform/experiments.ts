@@ -154,6 +154,7 @@ function metrics(rows: { outcome: any; line: any }[], approve: string) {
 /** Run champion and challenger side by side on the topic's cases ("cases") or on n synthetic cases made from them. A simulation: nothing is sent. */
 export async function backtest(id: string, data: { source?: 'cases' | 'synthetic'; n?: number; seed?: string }, user: AuthUser) {
   const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
+  if (data.source && !['cases', 'synthetic'].includes(data.source)) throw new ValidationError('A backtest runs on the test cases (cases) or on made-up ones (synthetic)');
   const st = settingsOf(e);
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: e.topicId }, orderBy: { createdAt: 'asc' } });
   const base = cases.map((c: any) => ({ name: c.name, input: c.input as any }));
