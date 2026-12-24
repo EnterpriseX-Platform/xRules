@@ -350,6 +350,33 @@ fn scalar(v: &V) -> Value {
     }
 }
 
+/// One row more for a value of a segment.
+fn count(
+    seg: &mut HashMap<String, HashMap<String, SegCell>>,
+    field: &str,
+    value: &str,
+    sides: &[Decided],
+) {
+    let c = seg
+        .entry(field.to_string())
+        .or_default()
+        .entry(value.to_string())
+        .or_insert_with(|| SegCell {
+            n: 0.0,
+            ap: vec![0.0; sides.len()],
+            line: vec![0.0; sides.len()],
+            el: vec![0.0; sides.len()],
+        });
+    c.n += 1.0;
+    for (v, x) in sides.iter().enumerate() {
+        if x.approved {
+            c.ap[v] += 1.0;
+            c.line[v] += x.line.unwrap_or(0.0);
+            c.el[v] += x.line.unwrap_or(0.0) * x.risk.unwrap_or(0.0);
+        }
+    }
+}
+
 /// Decide each row with every version and add them up; with spec.columns, also keep the row's columns.
 pub fn aggregate(
     plans: &[&Plan],
@@ -375,6 +402,7 @@ pub fn aggregate(
             }
         }
     }
+    let named = plans.first().and_then(|p| p.segments.as_ref());
     let t0 = std::time::Instant::now();
     for (idx, input) in rows {
         let mut sides: Vec<Decided> = Vec::with_capacity(k);
@@ -513,25 +541,10 @@ pub fn aggregate(
                 Some(f) => first.o.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U),
                 None => get_path(&input, field),
             };
-            let c = g
-                .seg
-                .entry(field.clone())
-                .or_default()
-                .entry(band_of(&val, bands))
-                .or_insert_with(|| SegCell {
-                    n: 0.0,
-                    ap: vec![0.0; k],
-                    line: vec![0.0; k],
-                    el: vec![0.0; k],
-                });
-            c.n += 1.0;
-            for (v, x) in sides.iter().enumerate() {
-                if x.approved {
-                    c.ap[v] += 1.0;
-                    c.line[v] += x.line.unwrap_or(0.0);
-                    c.el[v] += x.line.unwrap_or(0.0) * x.risk.unwrap_or(0.0);
-                }
-            }
+            count(&mut g.seg, field, &band_of(&val, bands), &sides);
+        }
+        for (key, place) in named.map_or(vec![], |s| s.places(&input)) {
+            count(&mut g.seg, key, place, &sides);
         }
         if let Some(c) = &spec.columns {
             let mut i = 0;
@@ -856,6 +869,39 @@ mod tests {
             let x = out["v"][0][k].as_f64().unwrap();
             assert!((x - want).abs() < 1e-6, "{k}: {x}");
         }
+    }
+
+    /// the same rows and figures as in simulation.test.ts of the API
+    #[test]
+    fn a_named_segment_counts_its_rows_and_the_others() {
+        let plan = json!({ "recorded": true, "steps": [{ "kind": "segments", "name": "Segments", "list": [
+            { "key": "segment:s1", "name": "Large", "rules": [{ "field": "amount", "op": "gte", "value": 1000 }] },
+            { "key": "segment:s2", "name": "None", "rules": [{ "field": "amount", "op": "empty" }] }
+        ] }] });
+        let plan = Plan::load(&plan).unwrap();
+        let spec = json!({ "approve": ["Approve"], "lineField": "line", "riskField": "pd" });
+        let rows = json!([
+            { "amount": 5000, "__recorded": { "outcome": "Approve", "line": 100, "pd": 0.1 } },
+            { "amount": "1000", "__recorded": { "outcome": "Decline", "line": 900 } },
+            { "amount": 10, "__recorded": { "outcome": "Approve", "line": 50, "pd": 0.2 } }
+        ]);
+        let rows = rows.as_array().unwrap();
+        let mut it = rows.iter().map(js::from_json).enumerate();
+        let (g, _, _) = aggregate(&[&plan], &Spec::load(&spec), &mut it).unwrap();
+        let mut all = Agg::new(1);
+        merge(&mut all, &g);
+        merge(&mut all, &g);
+        let out = to_json(&all);
+        assert_eq!(
+            out["seg"]["segment:s1"],
+            json!({
+                "Large": { "n": 4.0, "ap": [2.0], "line": [200.0], "el": [20.0] },
+                "All others": { "n": 2.0, "ap": [2.0], "line": [100.0], "el": [20.0] }
+            })
+        );
+        let none = &out["seg"]["segment:s2"];
+        assert_eq!(none["All others"]["n"], json!(6.0));
+        assert_eq!(none["None"], Value::Null);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use super::expr::{self, Flavor, Scope, E};
 use super::js::{self, Obj, V};
 use super::limits::{Broke, Limits};
+use super::segments::Segments;
 use super::table::{self, Span, Table};
 use regex::Regex;
 use serde_json::Value;
@@ -173,6 +174,8 @@ pub struct Plan {
     pub spans: Vec<Span>,
     /// what every answer must keep, looked at after the last step
     pub limits: Option<Limits>,
+    /// the segments the rows of the run are counted by, the same in every version
+    pub segments: Option<Segments>,
     pub cat: Catalogue,
     pub types: HashMap<String, String>,
     /// the day every row is decided for, whatever the row or the topic names
@@ -229,10 +232,16 @@ impl Plan {
         let mut steps = vec![];
         let mut spans = vec![];
         let mut limits = None;
+        let mut segments = None;
         for st in arr(p.get("steps")) {
             // a step of a kind of its own, so that an engine from before the limits refuses the plan
             if st.get("kind").and_then(|k| k.as_str()) == Some("limits") {
                 limits = Some(Limits::load(&st)?);
+                continue;
+            }
+            // the same for the named segments: an engine from before them would leave their figures out
+            if st.get("kind").and_then(|k| k.as_str()) == Some("segments") {
+                segments = Some(Segments::load(&st)?);
                 continue;
             }
             // a plan with dates has them around a step of a kind of its own: an engine from before them refuses it
@@ -374,6 +383,7 @@ impl Plan {
             steps,
             spans,
             limits,
+            segments,
             cat: Catalogue {
                 list,
                 by_code,
