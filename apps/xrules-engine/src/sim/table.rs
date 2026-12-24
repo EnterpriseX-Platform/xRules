@@ -113,6 +113,14 @@ pub fn day_of(v: &V) -> Option<f64> {
     let (y, m, day) = js::parts(d);
     (format!("{:04}{:02}{:02}", y, m + 1, day) == ymd).then_some(d)
 }
+/// The first and the last day something holds, both included, in UTC milliseconds; None = no such day
+pub type Span = (Option<f64>, Option<f64>);
+/// effective.ts `inForce`
+pub fn in_force(span: &Span, today: f64) -> bool {
+    let early = span.0.is_some_and(|d| today < d);
+    let over = span.1.is_some_and(|d| today >= d + js::DAY);
+    !early && !over
+}
 /// table-eval `cellDay`: the day written in a condition; a date with a time stays text
 fn cell_day(s: &str) -> Option<f64> {
     let t = unq(s);

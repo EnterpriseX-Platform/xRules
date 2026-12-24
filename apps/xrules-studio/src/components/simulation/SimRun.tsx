@@ -138,7 +138,7 @@ export function RunsTable({ runs, projectId, href, showTopic, loading }: { runs:
 /** the first rows of the run decided again by the API's own evaluator, compared word by word with the engine */
 function RowCheck({ r }: { r: any }) {
   const src = r.source?.kind === 'file' ? { kind: 'file', fileId: r.source.fileId } : r.source?.kind === 'sql' ? { kind: 'sql', connection: r.source.connection, sql: r.source.sql } : { kind: 'dataset', dataset: r.source?.dataset || r.dataset?.slug };
-  const run = useMutation({ mutationFn: async () => Promise.all([r.a, r.b].map(v => api.post<any>('/platform/sim-runs/check', { topicId: r.topicId, ref: v.ref, source: src, rows: 200 }))) });
+  const run = useMutation({ mutationFn: async () => Promise.all([r.a, r.b].map(v => api.post<any>('/platform/sim-runs/check', { topicId: r.topicId, ref: v.ref, source: src, rows: 200, decisionDate: r.decisionDate }))) });
   return (
     <Panel title="Row by row check" actions={<Btn kind="ghost" onClick={() => run.mutate()} disabled={run.isPending}>{run.data ? 'Check again' : 'Check 200 rows'}</Btn>}>
       {run.isPending && <div className="text-[14px] text-[#525252]">Deciding 200 rows with the API and with the engine</div>}

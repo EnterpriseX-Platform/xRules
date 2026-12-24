@@ -9,6 +9,7 @@ import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { memoryOf } from './fresh.js';
+import { dayFor } from './decision-day.js';
 import { recordUnder } from './decision-record.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
@@ -23,7 +24,8 @@ export const topicSettings = (t: any) => {
   const outcomes: OutcomeRow[] | null = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : null;
   const nrOutcome = s.noReason?.outcome || 'Approve';
   const row = outcomes?.find(o => String(o.name).toLowerCase() === String(nrOutcome).toLowerCase());
-  return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null, reasonText: s.outputs?.reasonText || null } as Record<'result' | 'decision' | 'reasons' | 'reasonText', string | null>,
+  // in it only when it is set: the marks of a result (ran-on.ts) are made of what is in here
+  return { decisionDate: s.decisionDate || null, ...(s.decisionDateField ? { decisionDateField: String(s.decisionDateField) } : {}), outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null, reasonText: s.outputs?.reasonText || null } as Record<'result' | 'decision' | 'reasons' | 'reasonText', string | null>,
     outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome, code: (s.noReason?.code as string) || null } };
 };
 const sameWord = (a: any, b: any) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -61,7 +63,7 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
 /** What a check puts in the place of a rule, whatever its type: the values it gives, or the error it ends with. */
 export type StandIn = { gives?: Record<string, any>; fails?: string };
 export const standIn = (s: StandIn) => ({ __standIn: s });
-type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan };
+type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan; /** The day of a simulation: it counts for every case, whatever the case or the product names. */ day?: string | null };
 
 /** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
 async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
@@ -81,12 +83,12 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!row) throw new NotFoundError('Product');
   if (opts.run) await assertReach(row.projectId, opts.run, 'Product');
-  const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
+  const { onDay } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts, opts.cacheMs);
   // a caller gets the approved steps and settings, the Studio the ones being worked on
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
-  // a case's own decision date wins over the topic's
-  const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || opts.asOf, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
+  const day = await dayFor(t.projectId, input, set, opts);
+  const res: any = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
   if (opts.serve && plan && opts.scorecards !== false && !rehearsing() && recordUnder() !== null) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
@@ -104,7 +106,7 @@ function assertDecided(trace: any[], topicId: string, release: any) {
 export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!row) throw new NotFoundError('Product');
-  const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
+  const { onDay } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts);
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   const preps = new Map<string, Promise<PreparedSteps>>();
@@ -116,8 +118,8 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
     topic: t, set, release: release ? { id: release.id, name: release.name } : null,
     async decide(input: any, { asOf, ...o }: { lines?: boolean; asOf?: Date; run?: Run } = {}): Promise<{ output: any; trace: any[] }> {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-      const prep = await prepFor(product);
-      const res = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || asOf, () => execSteps(prep, input, set, o)));
+      const [prep, day] = await Promise.all([prepFor(product), dayFor(t.projectId, input, set, { day: opts.day, asOf })]);
+      const res = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => execSteps(prep, input, set, o)));
       if (plan) assertDecided(res.trace, t.id, release);
       return res;
     },

@@ -21,15 +21,13 @@ export const isNoting = () => !!NOTED.getStore();
 export const notedAs = (notes: Set<string>) => [...notes].map(what => ({ line: 0, word: '', message: `${what} is not among the lists and data, so its condition never matches` }));
 function notHeld(what: string) { if (!CTX) return; if (CTX.strict) throw new NotHeldError(what); NOTED.getStore()?.add(what); }
 
-// The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
-const AS_OF = new AsyncLocalStorage<{ asOf: Date | null }>();
-export function withDecisionDate<T>(d: any, fn: () => T): T { return AS_OF.run({ asOf: d ? toDate(d) : null }, fn); }
-/** Inside a run that already has a decision date: keep it. Else the case's own date, else the topic's. */
-export async function withTopicDate<T>(input: any, topicDate: () => Promise<any>, fn: () => Promise<T>): Promise<T> {
-  if (AS_OF.getStore()) return fn();
-  const d = decisionDateIn(input) || (await topicDate());
-  return AS_OF.run({ asOf: d ? toDate(d) : null }, fn);
-}
+// The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date (platform/decision-day.ts).
+/** by: who names the day. One that is forced (a simulation) or that the case names holds for everything the run reaches. */
+export type RunDay = { asOf: Date | null; by?: 'forced' | 'case' | 'product' | 'today' };
+const AS_OF = new AsyncLocalStorage<RunDay>();
+export const runDay = (): RunDay | undefined => AS_OF.getStore();
+export const onDay = <T>(day: RunDay, fn: () => T): T => AS_OF.run(day, fn);
+export function withDecisionDate<T>(d: any, fn: () => T): T { return onDay({ asOf: d ? toDate(d) : null }, fn); }
 /** A decision date carried by the data (a "decision date" / "decisionDate" field), if any. */
 export function decisionDateIn(input: any): any {
   if (!input || typeof input !== 'object') return null;
@@ -155,7 +153,7 @@ export function toDate(v: any): Date | null {
   return null;
 }
 /** The day a value names, null when it is no day of the calendar (99999999 is an amount). */
-function dayOf(v: any): number | null {
+export function dayOf(v: any): number | null {
   const d = toDate(v); if (!d || v instanceof Date) return d ? d.getTime() : null;
   const s = String(v).trim();
   const ymd = s.includes('/') ? s.split('/').reverse().map(x => x.padStart(2, '0')).join('') : s.replace(/-/g, '').slice(0, 8);

@@ -12,6 +12,7 @@ import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from '
 import { assertProductNotLive } from './live-use.js';
 import { mayRunTests, rehearse } from './reach-out.js';
 import type { Run } from './scope.js';
+import { onRuleDay, withDateField } from './decision-day.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -150,7 +151,8 @@ export async function update(id: string, data: { name?: string; description?: st
   // another product name can belong to another team: the person needs the right for the old name and for the new one
   const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
   if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
-  const settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  let settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  if (data.settings && 'decisionDateField' in data.settings) settings = await withDateField(t.projectId, settings, data.settings.decisionDateField);
   // the goal and the description are not part of what is approved
   if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) await assertNotWaiting({ topicIds: [id] });
   await keepLive(t.projectId, id); const kept = keptOf(await prisma.topic.findUnique({ where: { id } }));
@@ -162,7 +164,7 @@ export async function update(id: string, data: { name?: string; description?: st
   // without the copy callers get, and without the last try on a data set: get() gives its rows to those who may view it
   const { approved: _a, approvedVersion: _v, lastSimulation: _l, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(address ? { settings: address } : settings !== undefined && { settings }) } });
   if (address) invalidateGateway();
-  const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
+  const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'decisionDateField', 'outputs', 'noReason', 'outcomes'])];
   if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });
   return out;
 }
@@ -303,7 +305,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
       const a = await (async () => { const { executeRule } = await import('../services/execute.service.js'); return ((await rehearse(left, () => executeRule(rule!.id, row, {}, { userId: '__system__', email: 'simulation@xrules', tenantId: '*', roles: ['OWNER'] } as any, { rule, by: run }))) as any).output; })().catch(e => { errors++; firstError ||= String(e?.response?.data?.error?.message || e?.response?.data?.error || e?.message || e); return { error: e.message }; });
       dOut.push(a);
       if (pub) {
-        const b = await rehearse(left, () => runRuleDef(rule, pub.definition, row, run)).catch(e => ({ error: e.message }));
+        const b = await rehearse(left, () => onRuleDay(rule, row, () => runRuleDef(rule, pub.definition, row, run))).catch(e => ({ error: e.message }));
         lOut.push(b);
         if (JSON.stringify(a) !== JSON.stringify(b) && changed.length < 50) changed.push({ name: nameOf(row), input: row, live: b, draft: a });
       }

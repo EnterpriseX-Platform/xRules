@@ -140,7 +140,9 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
   // a rule that is called by itself reads the settings and the day of the product it belongs to
   const at = [...new Set(bodies.map(b => b.topicId).filter((x): x is string => !!x && !products.some(p => p.topic.id === x)))];
   const topics = new Map<string, any>([...products.map(p => p.topic), ...(at.length ? await prisma.topic.findMany({ where: { id: { in: at } }, select: { id: true, product: true, settings: true } }) : [])].map(t => [t.id, t]));
-  const own = (b: Body) => (b.topicId && topics.get(b.topicId)) || null; const dayOf = (t: any) => t?.settings?.decisionDate || null;
+  const own = (b: Body) => (b.topicId && topics.get(b.topicId)) || null;
+  // the field the day is read from is in the marks only when a product names one: results from before there was one keep their marks
+  const dayOf = (t: any) => { const { decisionDate, decisionDateField } = t?.settings || {}; return decisionDateField ? [decisionDate || null, decisionDateField] : decisionDate || null; };
   const rows = once((p: string) => catalogue(p)), kept = once((c: Content) => once((p: string) => catalogue(p, c))); const listsOf = (p: string, c?: Content | null) => (c ? kept(c)(p) : rows(p)), parts = once(textsOf);
   const asks = bodies.some(b => parts(b).reads) || [...topics.values()].some(dayOf);
   // a script, a flow or a result called "product" may hand another product on than the request names: a rule that is called may then read any column
@@ -189,10 +191,10 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
     const out: Marks = {}; for (const k of missing) out[`missing:${k}`] = 'none';
     for (const b of bodies) { const day = b.kind === 'rule' && (kind === 'flow' || (kind === 'rule' && steps.has(b) && !dated)) ? dayOf(own(b)) : null; const by = await others(b); out[keyOf(b)] = hash(JSON.stringify([known(b).whole, await readBy(b, first, named), day, ...(by.length ? [by] : [])])); }
     for (const { topic, items } of products) {
-      const { decisionDate, noReason, ...set } = topicSettings(topic); const placed = new Set<string>();
+      const { decisionDate: _d, decisionDateField: _f, noReason, ...set } = topicSettings(topic); const placed = new Set<string>();
       const order = (Array.isArray(topic.stages) ? topic.stages : []).map((s: any) => ((s?.items || []) as any[]).map(String).filter(i => items.includes(i) && !placed.has(i) && placed.add(i))).filter((s: string[]) => s.length);
       const code = noReason.code ? (await listsOf(topic.projectId, of?.reads?.product(topic.id))).reasons.find(x => x.code === noReason.code) : null;
-      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : decisionDate]);
+      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : dayOf(topic)]);
     }
     return out;
   };

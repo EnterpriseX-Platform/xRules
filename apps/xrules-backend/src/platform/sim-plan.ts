@@ -10,6 +10,7 @@ import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 import { asApproved } from './product-live.js';
+import { dayIn, zoneOf } from './decision-day.js';
 
 const CALC_NAMES = [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank'];
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
@@ -28,10 +29,13 @@ function labelsToPaths(text: string, words: { term: string; path: string }[]): s
   }).join('');
 }
 
+/** A step with the first and the last day it runs, as days since 1970; null = no such day. */
+const dated = (step: any, valid: [number | null, number | null] = [null, null]) => ({ kind: 'dated', name: step.name, valid, step });
+
 export interface PlanResult { plan?: any; why?: string }
 
-/** One version of a topic as an engine plan. `sample` rows give the words a formula may name (with dots or spaces). */
-export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan): Promise<PlanResult> {
+/** One version of a topic as an engine plan. day: the day every row is decided for. `sample` rows give the words a formula may name (with dots or spaces). */
+export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan, day?: string | null): Promise<PlanResult> {
   if (plan?.product) t = asApproved(t, plan.product);                          // what callers get: the approved name, steps and settings
   const set = topicSettings(t);
   const product = t.product || null;
@@ -125,10 +129,11 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
     }
     return { why: `${r.name} is a ${String(r.type).toLowerCase().replace(/_/g, ' ')} rule` };
   }
-  const n = new Date();
+  // an engine that does not know this way to find the day must refuse the plan: it passes over a key it does not know, never a kind of step
+  if (day || set.decisionDateField) steps.splice(0, 1, dated(steps[0] ?? { kind: 'calc', name: 'Decision date', lines: [] }));
   return { plan: {
-    product, steps, types, today: Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()),
+    product, steps, types, today: dayIn(await zoneOf(t.projectId)).getTime(), ...(day && { day }),
     catalogue: Array.from(prep.base as any[]).map((x: any) => ({ code: x.code, text: x.text ?? null, outcome: x.outcome, result: x.result ?? null, priority: x.priority })),
-    topic: { decisionDate: set.decisionDate, noReason: set.noReason, outcomes: set.outcomes, outputs: set.outputs },
+    topic: { decisionDate: set.decisionDate, ...(set.decisionDateField && { decisionDateField: set.decisionDateField }), noReason: set.noReason, outcomes: set.outcomes, outputs: set.outputs },
   } };
 }

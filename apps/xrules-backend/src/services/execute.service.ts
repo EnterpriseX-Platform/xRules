@@ -7,7 +7,7 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
@@ -16,6 +16,7 @@ import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chai
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing } from '../platform/reach-out.js';
 import { memoryOf } from '../platform/fresh.js';
+import { onRuleDay } from '../platform/decision-day.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
@@ -360,7 +361,7 @@ export async function runRuleAs(ref: string, input: any, context: any, user: Aut
  *  (then the caller keeps its own record: no lookup, no execution row, no webhook), and who the run is for. */
 export interface Handed { rule?: any; definition?: any; words?: string[]; filled?: boolean; by?: Run }
 
-/** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
+/** Runs a rule with the decision date of its product (or the case's own) unless a run already set one. */
 export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser, handed: Handed = {}) {
   if (!ruleId || !input) {
     throw new ValidationError('Rule ID and input are required');
@@ -369,10 +370,7 @@ export async function executeRule(ruleId: string, input: any, context: any, user
   if (!rule) {
     throw new NotFoundError('Rule');
   }
-  return withTopicDate(input, async () => {
-    const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId, projectId: rule.projectId }, select: { settings: true } }).catch(() => null) : null;
-    return (t?.settings as any)?.decisionDate || null;
-  }, async () => {
+  return onRuleDay(rule, input, async () => {
     // a rule tried by itself says which groups and words nobody holds; inside a product its step does
     if (handed.rule || isServing() || isNoting()) return executeRuleIn(rule, input, callerContext(context), user, handed);
     const notes = new Set<string>(); const res: any = await noting(notes, () => executeRuleIn(rule, input, callerContext(context), user, handed));

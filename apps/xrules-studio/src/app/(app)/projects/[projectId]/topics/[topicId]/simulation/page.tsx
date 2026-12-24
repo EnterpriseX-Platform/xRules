@@ -54,7 +54,7 @@ export default function SimulationPage() {
   // 2 data
   const [srcKind, setSrcKind] = useState<'dataset' | 'file' | 'sql' | 'traffic'>('dataset');
   const [ds, setDs] = useState(''); const [fileId, setFileId] = useState(''); const [conn, setConn] = useState(''); const [sql, setSql] = useState(''); const [days, setDays] = useState('7');
-  const [limit, setLimit] = useState('');
+  const [limit, setLimit] = useState(''); const [day, setDay] = useState('');
   // 3 measures
   const [approve, setApprove] = useState(''); const [line, setLine] = useState(''); const [risk, setRisk] = useState(''); const [rate, setRate] = useState(''); const [lgd, setLgd] = useState('75');
   const makes = useTopicMakes(topicId); const measured = useMemo(() => measureFields(makes.made), [topic]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -70,7 +70,7 @@ export default function SimulationPage() {
   const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, JSON.stringify(source)], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: step >= 2 && dataReady });
   // a run that did not start leaves the person at the measures, with the reason and the button to try again
   const start = useMutation({ meta: { silent: true }, onError: () => setStep(2), mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null, rateField: rate.trim() || null, lgd: lossGiven(lgd),
-    segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined }),
+    segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined, decisionDate: day.trim() || undefined }),
     onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); try { sessionStorage.setItem(`sim-kpis-${r.id}`, JSON.stringify({ kpis, custom })); } catch { /* private window */ } router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
   const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${runId}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', runId] }) });
   const vOpts = (o?.versions || []).map((v: any) => ({ value: v.ref, label: v.label, hint: v.hint }));
@@ -118,7 +118,8 @@ export default function SimulationPage() {
         {srcKind === 'sql' && <><div><label htmlFor="sim-conn" className={lbl}>Connection</label><Dropdown id="sim-conn" value={conn} onChange={setConn} options={(o?.connections || []).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }))} placeholder={o && !o.connections?.length ? 'No connection yet' : 'Choose a connection'} /></div>
           <TextArea id="sim-sql" label="Query (read only)" rows={5} value={sql} onChange={setSql} /></>}
         {srcKind === 'traffic' && <div><label htmlFor="sim-days" className={lbl}>Days back</label><Dropdown id="sim-days" value={days} onChange={setDays} options={['1', '7', '14', '30', '90'].map(x => ({ value: x, label: `Last ${x} day${x === '1' ? '' : 's'}` }))} /></div>}
-        <MoreOptions open={!!limit.trim()}><Input id="sim-limit" label="Sample size" placeholder="All rows" value={limit} onChange={setLimit} mono /></MoreOptions>
+        <MoreOptions open={!!limit.trim() || !!day.trim()}><Input id="sim-limit" label="Sample size" placeholder="All rows" value={limit} onChange={setLimit} mono />
+          <Input id="sim-day" label="Decision date" placeholder="Of each row" value={day} onChange={setDay} /></MoreOptions>
       </Question>}
 
       {step === 2 && <Question title="Measures">
@@ -148,7 +149,7 @@ export default function SimulationPage() {
       {step === 3 && <section><h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Run</h2>
         {!run ? <div className="text-[14px] text-[#525252]">{start.isPending ? 'Starting the run' : 'Waiting for the run'}</div> : <>
           <div className="text-[16px] text-[#161616]">{STATUS[run.status] || run.status} · {progressText(run)}</div>
-          <div className="text-[13px] text-[#525252] mt-1">{dev && <>{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · </>}{(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
+          <div className="text-[13px] text-[#525252] mt-1">{dev && <>{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · </>}{(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}{run.decisionDate ? ` · decision date ${run.decisionDate}` : ''}</div>
           {act.error && <div className="mt-3"><Notice kind="error">{String((act.error as any).message)}</Notice></div>}
           {run.status === 'FAILED' && run.summary?.error && <div className="mt-3"><Notice kind="error">{String(run.summary.error)}</Notice></div>}
         </>}
@@ -204,7 +205,7 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
   return (
     <div className="space-y-4">
       <Panel title="Results" actions={<div className="w-[320px]"><Dropdown id="sim-dash" value={choice} onChange={choose} options={options} /></div>}>
-        <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
+        <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}{run.decisionDate ? ` · decision date ${run.decisionDate}` : ''}</div>
       </Panel>
       <Impact run={run} />
       {base && <div><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}

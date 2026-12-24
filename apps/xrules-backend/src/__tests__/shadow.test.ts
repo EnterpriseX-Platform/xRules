@@ -198,6 +198,11 @@ test('personal data under a Thai heading is hidden too', async () => {
   for (const k of ['มือถือ', 'อีเมล์', 'หนังสือเดินทาง', 'เลขบัญชี', 'เลขผู้เสียภาษี', 'เลขประจำตัวประชาชน', 'นามสกุล']) assert.equal(isPersonalKey(k), true, k); for (const k of ['รายได้', 'วงเงิน', 'อายุ', 'จังหวัด', 'score']) assert.equal(isPersonalKey(k), false, k);
 });
 
+test('with a time zone set, the day it was is the one of the organization', () => {
+  const day = (at: string, zone: string) => (onItsDay({ input: {}, expected: {}, at }, zone).input as any)._decisionDate;
+  assert.deepEqual(['2025-03-01T18:00:00Z', '2025-03-01'].map(x => day(x, 'Asia/Bangkok')), ['2025-03-02', '2025-03-01']); assert.deepEqual(['2025-03-01T03:00:00Z', '2025-03-01'].map(x => day(x, 'America/New_York')), ['2025-02-28', '2025-03-01']);
+});
+
 test('a case that says when it was decided is decided on the day it was here', () => {
   const zone = process.env.TZ; process.env.TZ = 'Asia/Bangkok'; const day = (at: string, input: any = {}) => (onItsDay({ input, expected: {}, at }).input as any)._decisionDate;
   try { assert.deepEqual(['2025-03-01T18:00:00Z', '2025-03-01T09:00:00Z', '2025-03-01', '2025-03-01T23:30:00', 'soon'].map(x => day(x)), ['2025-03-02', '2025-03-01', '2025-03-01', '2025-03-01', undefined]); assert.equal(day('2025-03-01T18:00:00Z', { _decisionDate: '2024-01-01' }), '2024-01-01'); }

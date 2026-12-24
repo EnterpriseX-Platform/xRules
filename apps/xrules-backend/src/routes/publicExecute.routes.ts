@@ -11,6 +11,7 @@ import { runFlow } from '../services/flow-runtime.service.js';
 import { callsFrom, newRequestId } from '../platform/runner.js';
 import { keepRow, productIn, sampledTrace, underRecord } from '../platform/decision-record.js';
 import { enterCall } from '../platform/call-chain.js';
+import { onFlowDay, onRuleDay } from '../platform/decision-day.js';
 import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
 import { asRowError, atVersion, callerLineage, callerText, inMode, NotPublishedError, servedRule } from '../platform/served.js';
@@ -52,7 +53,7 @@ const ruleCall = (rule: any, input: any, apiKey: any, req: Request, call?: strin
 // Single-row solve (extracted to share with bulk).
 async function solveOne(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, call?: string) {
   const startTime = Date.now();
-  try { return await solveRow(rule, input, context, headers, apiKey, req, startTime, call); } catch (e: any) {
+  try { return await onRuleDay(rule, input, () => solveRow(rule, input, context, headers, apiKey, req, startTime, call)); } catch (e: any) {
     // a call without an answer is recorded too
     const error = String(e?.response?.data?.message || e?.message || e); const duration = Date.now() - startTime;
     const failed = headers.audit ? await keepRow({ ...ruleCall(rule, input, apiKey, req, call), status: 'FAILED', error, duration }) : null;
@@ -188,7 +189,7 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
       environment: process.env.XRULES_ENV || null, apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] });
     // the key was checked against the flow: its steps run for the server, from the flow's own project
     const { solve, callFlow } = callsFrom({ projectId: flow.projectId }, trace);
-    const output = await underRecord(id, () => enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow })))).catch(async (e: any) => {
+    const output = await underRecord(id, () => enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => onFlowDay(input, () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))))).catch(async (e: any) => {
       const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...productIn(trace), ...callerLineage(String(e?.message || e), callerText(e)) };
       const kept = await keep({ status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace, traceFull: true, ...(Object.keys(lineage).length && { lineage }) });
       if (kept) res.setHeader('X-Execution-Id', kept);

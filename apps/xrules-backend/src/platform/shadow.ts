@@ -13,6 +13,7 @@ import { casesIn, sameValue } from './migrate/index.js';
 import { getPath, isPersonalKey } from './sim-agg.js';
 import { uncommented } from './live-use.js';
 import { pathsOf } from '../services/expr.js';
+import { dayIn, startOf, zoneOf, type Zone } from './decision-day.js';
 
 export type Pair = { theirs: string; ours: string; tolerance?: number; values?: Record<string, string> };
 export type Diff = { field: string; theirs: any; ours: any };
@@ -78,18 +79,18 @@ async function runOf(topicId: string) { const r = await prisma.shadowRun.findUni
 
 // ---- answering the same requests
 const pairsOf = (r: any): Pair[] => (Array.isArray(r.pairs) ? r.pairs : []);
-/** Rules count in days: the day here on which the old system decided, as "today" is in any other decision. */
-export const dayOf = (at: Date) => new Date(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()));
+/** Rules count in days: the day in the organization on which the old system decided, as "today" is in any other decision. */
+export const dayOf = (at: Date, zone?: Zone) => dayIn(zone, at);
 /** A time as it was sent; a day alone is that day here. */
-export const timeOf = (v: any) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim()) ? `${String(v).trim()}T00:00:00` : v);
+export const timeOf = (v: any, zone?: Zone) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim()) ? startOf(String(v).trim(), zone) : new Date(v));
 /** The approved content, read once for a list of requests. asOf: the day the old system decided, so a line valid from a later
  *  date does not answer for it. */
 async function answering(topicId: string, projectId: string, userId?: string) {
   const { compileTopic } = await import('./topic-run.js'); const { rehearse } = await import('./reach-out.js'); const { underRecord } = await import('./decision-record.js'); const { callerText } = await import('./served.js');
-  const c = await compileTopic(topicId, { serve: true }); const run = { projectId, ...(userId && { userId }) } as any;
+  const c = await compileTopic(topicId, { serve: true }); const zone = await zoneOf(projectId); const run = { projectId, ...(userId && { userId }) } as any;
   return async (input: any, at: Date): Promise<{ ours: any; error: string | null; ms: number }> => {
     const t0 = Date.now();
-    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf: dayOf(at), run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0 }; }
+    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf: dayOf(at, zone), run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0 }; }
     catch (e: any) { if (['NOT_PUBLISHED', 'NOT_FOUND'].includes(e?.code)) throw e; return { ours: null, error: callerText(e), ms: Date.now() - t0 }; }
   };
 }
@@ -111,9 +112,9 @@ export function startCleaner() { if (timer) return; const go = () => { clean().c
 export async function record(topicId: string, body: any, by: { userId?: string } = {}) {
   const t = await topicOf(topicId); const r = await runOf(t.id); if (r.endedAt) throw new AppError('SHADOW_ENDED', 'Running beside the old system has ended for this product', 409);
   const items: Item[] = Array.isArray(body?.items) ? body.items : [body]; if (!items.length || items.length > MAX_ITEMS) throw new ValidationError(`Send 1 to ${MAX_ITEMS} requests at a time`);
-  const soon = Date.now() + 86_400_000; const seen = new Set<string>();
+  const soon = Date.now() + 86_400_000; const seen = new Set<string>(); const zone = await zoneOf(t.projectId);
   const rows = items.map((x, i) => {
-    const at = x?.at ? timeOf(x.at) : new Date(); const n = items.length > 1 ? `Request ${i + 1}: ` : '';
+    const at = x?.at ? timeOf(x.at, zone) : new Date(); const n = items.length > 1 ? `Request ${i + 1}: ` : '';
     if (!isPlain(x?.input)) throw new ValidationError(`${n}"input" is missing: the data the old system decided on`); if (!isPlain(x?.answer) || !Object.keys(x.answer).length) throw new ValidationError(`${n}"answer" is missing: what the old system answered`);
     if (isNaN(at.getTime()) || at.getTime() > soon) throw new ValidationError(`${n}"at" is not a time in the past`);
     const key = x.key === undefined || x.key === null || x.key === '' ? null : String(x.key).slice(0, 200); if (key && seen.has(key)) throw new ValidationError(`${n}the key ${key} stands there twice`); if (key) seen.add(key);
@@ -369,8 +370,8 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
   const xs = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, id: { in: (body.ids || []).slice(0, 200).map(String) } } }); if (!xs.length) throw new ValidationError('Choose the requests');
   const reads = await readsIn(t.id, t.projectId, [...new Set(xs.flatMap(x => pathsOf(x.input)))]); const kept = new Set<string>();
   // a case is run on any later day: it carries the day of the decision, unless the request or the product names one
-  const { decisionDateIn } = await import('../services/table-eval.js'); const fixed = ((await prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }))?.settings as any)?.decisionDate;
-  const inputOf = (x: typeof xs[number]) => ({ ...hide(x.input, reads, kept), ...(!fixed && !decisionDateIn(x.input) && { _decisionDate: dayOf(x.at).toISOString().slice(0, 10) }) });
+  const { decisionDateIn } = await import('../services/table-eval.js'); const zone = await zoneOf(t.projectId); const own = (await prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }))?.settings as any; const fixed = own?.decisionDate || own?.decisionDateField;
+  const inputOf = (x: typeof xs[number]) => ({ ...hide(x.input, reads, kept), ...(!fixed && !decisionDateIn(x.input) && { _decisionDate: dayOf(x.at, zone).toISOString().slice(0, 10) }) });
   // where both gave the same, or a person said so, our own answer is what is expected; else the old one in our words
   const expected = (x: typeof xs[number]) => Object.fromEntries(Object.entries(leaves(x.theirs)).flatMap(([field, old]) => {
     const p = pairsOf(r).find(y => y.theirs === field); const [name, ours] = find(x.ours ?? {}, p?.ours || field); if (r.ignore.includes(field)) return [];
