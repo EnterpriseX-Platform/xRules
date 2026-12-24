@@ -202,7 +202,7 @@ export async function bulkTerms(data: { projectId: string; terms: { term: string
   const names = new Set<string>(); for (const t of list) { if (names.has(t.term)) throw new ValidationError(`"${t.term}" is used twice`); names.add(t.term); }
   if (list.length > 2000) throw new ValidationError('At most 2,000 terms at once');
   // a frozen project takes new words, as one by one: a sheet of test cases brings the words of its columns along
-  if (list.length && await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, OR: [{ term: { in: list.map(t => t.term) } }, { path: { in: list.map(t => t.path) }, deletedAt: null }] }, select: { id: true } })) await assertNotFrozen(p.id, user);
+  if (list.length && await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, deletedAt: null, OR: [{ term: { in: list.map(t => t.term) } }, { path: { in: list.map(t => t.path) } }] }, select: { id: true } })) await assertNotFrozen(p.id, user);
   await keepLive(p.id);
   const done = await prisma.$transaction(list.map(t => prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: t.term } }, create: { projectId: p.id, ...t }, update: { ...t, deletedAt: null } })));
   await log(p.id, user, 'word.import', p.id, { count: done.length, words: list.slice(0, 50).map(t => t.term) });

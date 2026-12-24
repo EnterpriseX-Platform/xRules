@@ -119,6 +119,7 @@ old_settings() {
   [ -f .env ] || err "There is a database here (volume $VOLUME) but no .env: without its CONNECTION_ENC_KEY and password the data cannot be used.
 Put the .env of this installation back. If the volume holds nothing you need, remove it: docker volume rm $VOLUME"
   chmod 600 .env
+  [ -n "${XRULES_TZ:-$(env_get XRULES_TZ)}" ] || warn "XRULES_TZ is not in .env: times are shown in UTC. Earlier versions showed them in Asia/Bangkok. Which one to set: $DOCS, \"Time zones\""
   [ -n "$(env_get CONNECTION_ENC_KEY)" ] || err "CONNECTION_ENC_KEY is missing in .env. Put the value back that this installation was made with; with a new one its stored passwords cannot be read."
   env_fill JWT_SECRET "$(random 32)"
   if [ -z "$(env_get JWT_REFRESH_SECRET)" ]; then
