@@ -69,13 +69,15 @@ async function openItems(items: Changed[], rows: Map<Changed, any>, user: AuthUs
   };
 }
 
+/** What changes another side of the item: a draft of a flow for its published copy, the order of the steps for the settings of a product. */
+const otherSide = (x: Changed): string[] => (x.kind === 'flow' ? (x.live ? ['flow.update'] : ['flow.publish']) : x.kind === 'product' && x.aspect ? (x.aspect === 'steps' ? ['product.update'] : ['product.steps', 'product.assign']) : []);
 /** Is this entry a change of this part? */
 function changes(a: any, x: Changed, row: any, ids: string[]): boolean {
   const t = TABLES[x.kind], d: any = a.details || {}, list = (v: any): any[] => (Array.isArray(v) ? v : []);
   if (x.kind === 'reasons') return String(a.action).startsWith('reason.') && d.projectId === x.projectId;
   if (!t || !t.acts.length) return false;
   if (ids.includes(a.resourceId)) {
-    if (!t.acts.includes(a.action)) return false;
+    if (!t.acts.includes(a.action) || otherSide(x).includes(a.action)) return false;
     const fields = [...list(d.fields), ...list(d.changed)]; if (/^(rule|flow)\.update$/.test(a.action) && fields.length && fields.every(f => ASIDE.has(String(f)))) return false;
     // a setting has a value for each product: the one of another product is no reason
     const products = list(d.changes).map(c => c?.product).filter(Boolean); return !(x.kind === 'setting' && products.length && x.products?.length && x.products.every(p => p) && !x.products.some(p => products.includes(p)));
@@ -127,7 +129,7 @@ export async function whyFails(id: string, user: AuthUser): Promise<{ cause: Why
   const shown = cause.items.slice(0, SHOWN), rows = await rowsOf(shown), open = await openItems(shown, rows, user), seen = shown.filter(open);
   const who = await whoChanged(c, seen, rows, was.parts?.from ?? was.at, now.at, user);
   const items = shown.map((x): Item => {
-    const { projectId: _project, id, products: _products, ...said } = x; if (!open(x)) { const { names: _names, ...bare } = said; return { ...bare, hidden: true }; }
+    const { projectId: _project, id, products: _products, live: _live, ...said } = x; if (!open(x)) { const { names: _names, ...bare } = said; return { ...bare, hidden: true }; }
     const row = rows.get(x), change = who.get(x), starts = x.kind === 'limit' && !change && row?.live?.startsAt; const between = starts && +new Date(starts) >= +new Date(was.at) && +new Date(starts) <= +new Date(now.at);
     const name = row ? TABLES[x.kind]!.name(row) : ['setting', 'word', 'reason', 'missing'].includes(x.kind) ? id : null;
     return { ...said, ...(id && { name }), ...(between && { startsAt: String(starts) }), ...(change && { change }) };

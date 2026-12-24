@@ -125,7 +125,7 @@ test('test cases of a target are shown and run for people of its organization', 
   for (const [type, id] of [['topic', 'tx'], ['topic', 'nothing'], ['project', 'x1'], ['operation', 'ox'], ['api_spec', 'sx'], ['rule', 'rx'], ['decision_flow', 'flx'], ['flow', 'flx']]) {
     await assert.rejects(S.runForTarget(type, id, 'u1'), gone); await assert.rejects(S.listForTarget(type, id, me), gone); await assert.rejects(S.saveSheet({ targetType: type, targetId: id, rows: [] }, me), gone);
   }
-  await assert.rejects(S.runCase('cx', me), gone); await assert.rejects(S.runCase('old', me), gone); assert.ok(!db.auditLog?.length); assert.ok(db.testCase.every(c => !c.lastResult));
+  await assert.rejects(S.runCase('cx', me), gone); await assert.rejects(S.runCase('old', me), gone); const { whyFails } = await import('../platform/case-changes.js'); await assert.rejects(whyFails('cx', me), gone); await assert.rejects(whyFails('old', me), gone); assert.ok(!db.auditLog?.length); assert.ok(db.testCase.every(c => !c.lastResult));
   const r = await S.runForTarget('topic', 't1', 'u1'); assert.deepEqual([r.total, r.passed, r.results[0].name, r.results[0].output.limit], [1, 1, 'c1', 777]); assert.equal(db.auditLog.length, 1);
   assert.equal((await S.runCase('c1', me)).pass, true); assert.deepEqual((await S.listForTarget('topic', 't1', me)).map(c => c.id), ['c1']);
   assert.equal((await S.saveSheet({ targetType: 'topic', targetId: 't1', rows: [{ id: 'c1', name: 'renamed', expectations: [{ kind: 'equals', path: 'limit', value: 777 }] }] }, me)).cases[0].name, 'renamed');

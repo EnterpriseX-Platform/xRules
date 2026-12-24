@@ -9,9 +9,9 @@ export type LastPass = { at: string; input: string; expectations: any[]; parts?:
 /** The last result, which failed. exact: it is a wrong value, and not an error or an answer that took too long. */
 export type NowFails = { input: string; expectations: any[]; parts?: Kept; app?: string | null; exact: boolean };
 export type How = 'changed' | 'new' | 'gone';
-/** aspect: of a product, its steps, its settings or its day. products: of a setting, whose value it is ("" = every product). names: of expected values, their paths.
+/** aspect: of a product, its steps, its settings or its day. products: of a setting, whose value it is ("" = every product). live: of a flow, its published copy, which a call runs. names: of expected values, their paths.
  *  other: a mark differs and none of the parts says why. */
-export type Changed = { kind: Exclude<PartKind, 'names'> | 'input' | 'expected' | 'program' | 'other'; how: How; projectId?: string; id?: string; aspect?: string; products?: string[]; names?: string[]; from?: string; to?: string };
+export type Changed = { kind: Exclude<PartKind, 'names'> | 'input' | 'expected' | 'program' | 'other'; how: How; projectId?: string; id?: string; aspect?: string; products?: string[]; live?: true; names?: string[]; from?: string; to?: string };
 export type Cause = { since: string; certain: boolean; items: Changed[] };
 
 const LOGIC = new Set<string>(['rule', 'flow', 'product']), READ = new Set<string>(['setting', 'word', 'list', 'reason', 'reasons', 'model', 'dataset']);
@@ -37,6 +37,7 @@ function compared(was: Parts, now: Parts): { parts: Part[]; renamed: Set<string>
     const own = kind === 'product' || kind === 'missing' ? aspect : undefined, at = JSON.stringify([kind, projectId, id, own ?? null]); let x = by.get(at);
     if (!x) by.set(at, x = { kind, how: 'changed', projectId, id, ...(own && { aspect: own }), sides: new Set() });
     x.sides.add(side); if (kind === 'setting' && side !== 'same') x.products = [...(x.products || []), aspect ?? ''];
+    if (kind === 'flow' && aspect === 'live' && side !== 'same') x.live = true;
     if (kind === 'day' && side === 'changed') { x.from = dayOf(was[key]); x.to = dayOf(now[key]); }
   }
   return { parts: [...by.values()], renamed };

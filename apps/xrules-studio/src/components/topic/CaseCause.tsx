@@ -24,7 +24,7 @@ export function CauseView({ cause, label }: { cause: Cause; label?: Label }) {
 
 /** Nothing for a case that passes, never passed, or holds a decision this person may not read. */
 export function CaseCause({ c, label }: { c: any; label?: Label }) {
-  const fails = (c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR') && !c.inputHidden;
+  const fails = (c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR') && !c.inputHidden && !!c.projectId;
   const { data } = useQuery({ queryKey: ['case-cause', c.id, c.lastResult?.at], queryFn: () => api.get<{ cause: Cause | null }>(`/platform/tests/${c.id}/cause`), enabled: fails });
   return fails && data?.cause ? <CauseView cause={data.cause} label={label} /> : null;
 }
