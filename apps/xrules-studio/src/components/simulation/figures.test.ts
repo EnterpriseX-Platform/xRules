@@ -23,6 +23,11 @@ test('only what the run measured has a row; a figure that is not known is a dash
   const gone = { ...draft, revenue: null, profit: null, noRate: 4 }; assert.deepEqual(cells(run({}, [live, gone]), 'Profit'), ['60,558', '—', '']); assert.deepEqual(cells(run({}, [live, gone]), 'Approved, not counted in revenue'), ['0', '4', '+4']);
   assert.deepEqual(impactOf({ summary: null }).head, []);
 });
+test('broken limits: a row for each limit of the run, and the decisions a limit changed only when there are any', () => {
+  const summary = { limits: [{ id: 'l1', name: 'Highest line' }, { id: 'l2', name: 'Age' }], versions: [{ ...live, limits: { l1: 3 }, turned: 0 }, { ...draft, limits: { l1: 1 }, turned: 2 }] };
+  assert.deepEqual(cells(run({ summary }), 'Broke limit "Highest line"'), ['3', '1', '−2']); assert.deepEqual(cells(run({ summary }), 'Broke limit "Age"'), ['0', '0', '0']); assert.deepEqual(cells(run({ summary }), 'Changed by a limit'), ['0', '2', '+2']);
+  assert.equal(cells(run(), 'Changed by a limit'), undefined);
+});
 test('loss given default is typed in percent', () => {
   assert.deepEqual(['75', ' 0.5 ', '0', '100', ''].map(lossGiven), [0.75, 0.005, 0, 1, null]); assert.deepEqual(['-1', '101', 'most'].map(lossGiven), [undefined, undefined, undefined]);
 });

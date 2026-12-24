@@ -37,6 +37,8 @@ export function requestAreas(r: RequestLike, item?: RequestItem | null): { area:
   if (t === 'model' || t === 'model_change' || t === 'model_version' || t === 'adaptive_snapshot' || t === 'scorecard_version') return [{ area: 'models', at: base }];
   if (t === 'api_spec') return [{ area: 'integration', at: base }];
   if (t === 'release' || t === 'rollback' || t === 'release_promote') return [{ area: 'release', at: base }];
+  // every product a limit reaches: some teams may only decide one of them
+  if (t === 'limit') { const of: any[] = Array.isArray(s.products) && s.products.length ? s.products : [null]; return of.map(p => ({ area: 'products' as Area, at: { ...base, product: p?.product ?? null, topicId: p?.id } })); }
   if (t === 'param_change') {
     const of = Array.from(new Set(((s.changes || []) as any[]).map(c => String(c?.product || '')).filter(Boolean)));
     return (of.length ? of : [null]).map(p => ({ area: 'live_params' as Area, at: { ...base, product: p } }));

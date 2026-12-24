@@ -21,6 +21,7 @@ const LABEL: Record<string, string> = {
   'reason.create': 'Added reason', 'reason.update': 'Edited reason', 'reason.remove': 'Removed reason', 'reason.import': 'Imported reasons',
   'setting.create': 'Added product setting', 'setting.update': 'Edited product setting', 'setting.remove': 'Removed product setting', 'setting.restore': 'Restored product setting',
   'live_param.request': 'Requested live setting change', 'live_param.apply': 'Live setting change applied', 'live_param.tunable': 'Changed which settings are live settings',
+  'limit.create': 'Added limit', 'limit.update': 'Edited limit', 'limit.discard': 'Took back a change of a limit', 'limit.remove': 'Removed limit', 'limit.live': 'Put limit live', 'limit.end': 'Ended limit',
   // models
   'model.create': 'Created model', 'model.import': 'Imported model', 'model.train': 'Trained model', 'model.update': 'Edited model', 'model.gate': 'Changed limits of a model', 'model.input_map': 'Changed inputs of a model',
   'model.snapshot': 'Took model snapshot', 'model.signoff': 'Signed off model version', 'model.publish': 'Put model version live', 'model.reject': 'Rejected model version', 'model.delete': 'Deleted model',

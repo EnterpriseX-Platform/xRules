@@ -121,7 +121,7 @@ export async function dataHealth(projectIdOrSlug: string, user: AuthUser) {
 export async function alertsSeen(hubId: string, projectIds: string[], user: AuthUser) {
   const topics = await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: projectIds } }, select: { id: true, projectId: true, name: true, product: true }, orderBy: { name: 'asc' } });
   const hub = (await projectsSeen([hubId], user, ['integration'])).length > 0; const may = hub ? () => true : await mayFollow(topics, user);
-  const seen = topics.filter(t => may(t.id)).map(t => ({ id: t.id, name: t.name, product: t.product })); const about = { target: { in: seen.map(t => t.id) } };
+  const seen = topics.filter(t => may(t.id)).map(t => ({ id: t.id, projectId: t.projectId, name: t.name, product: t.product })); const about = { target: { in: seen.map(t => t.id) } };
   return { topics: seen, where: { projectId: hubId, OR: hub ? [{ NOT: { metric: { startsWith: 'decision_' } } }, about] : [about] } };
 }
 

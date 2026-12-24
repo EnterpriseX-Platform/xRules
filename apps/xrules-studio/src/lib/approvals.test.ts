@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/approvals.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageOf, casesOf, alsoTaken, approvedWords, approveLabel, dueOf, isVersion, versionRows, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, withdrawnWords, contractRows } from './approvals';
+import { ageOf, casesOf, alsoTaken, approvedWords, approveLabel, dueOf, isVersion, versionRows, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, withdrawnWords, contractRows, limitEvidence } from './approvals';
 import { mayDo, type Act, type Area, type Perms, type Where } from './perms';
 
 const can = (rights: Record<string, string[]>) => { const p: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false, teams: [{ id: 't', name: 'T', products: [], projects: [], rights }] }; return (a: Area, x: Act = 'edit', at: Where = {}) => mayDo(p, a, x, at); };
@@ -96,6 +96,19 @@ test('a scorecard version shows what it gives and its segments when they change'
   const c = (score: string, seg?: any[]) => ({ outputs: { score, band: 'grade' }, segments: seg || [] });
   assert.deepEqual(contractRows({ targetType: 'scorecard_version', snapshot: { contract: c('points2', [{ label: 'New', when: 'a > 1' }]), liveContract: c('points') } }), [{ name: 'Gives: score', change: 'changed', from: 'points', to: 'points2' }, { name: 'Segment New', change: 'added', to: 'a > 1' }]);
   assert.deepEqual(contractRows({ targetType: 'scorecard_version', snapshot: { contract: c('points'), liveContract: c('points') } }), []); assert.deepEqual(contractRows({ targetType: 'rule', snapshot: {} }), []);
+});
+test('a limit: what the button does, the change beside what counts now, and what the last decisions say', () => {
+  const live = { name: 'Highest line', when: 'the Approved line is more than 500000', effect: 'record', reason: null, startsAt: null, owner: 'u1' };
+  const ask = (definition: any, o: any = {}) => ({ targetType: 'limit', title: 'Highest line', snapshot: { live, definition, products: [{ id: 't1', name: 'gold', product: 'Gold' }], ...o } });
+  const stops = { ...live, effect: 'enforce', reason: { code: 'M900', text: 'Over the limit', outcome: 'Refer' } };
+  assert.equal(approveLabel(ask(stops), time, T0), 'Approve and put live'); assert.equal(approveLabel(ask({ ...stops, startsAt: '2026-01-12T00:00:00Z' }), time, T0), 'Approve, live from 2026-01-12');
+  assert.equal(approveLabel(ask({ ...live, retired: true, startsAt: '2026-01-12T00:00:00Z' }), time, T0), 'Approve and end the limit'); assert.match(approvedWords(ask({ ...live, retired: true }), time, T0), /it no longer counts$/); assert.match(approvedWords(ask(stops), time, T0), /every decision has to keep it now$/);
+  assert.deepEqual(versionRows(ask(stops)), [{ name: 'When it is broken', change: 'changed', from: 'Is recorded', to: 'Changes the decision to Refer (M900 Over the limit)' }]);
+  assert.deepEqual(versionRows(ask({ ...live, retired: true })), [{ name: 'Ends', change: 'added', to: 'Yes' }]);
+  const first = versionRows(ask({ ...live, startsAt: '2026-02-01T00:00:00.000Z' }, { live: null, everyProduct: true }))!;
+  assert.deepEqual(first.map(x => [x.name, x.to]), [['Name', 'Highest line'], ['Broken when', 'the Approved line is more than 500000'], ['When it is broken', 'Is recorded'], ['Starts', '2026-02-01 00:00 UTC'], ['Product', 'All products (Gold)']]);
+  assert.equal(versionRows({ targetType: 'limit' }), null);
+  const tried = { checked: 10, over: 2, turned: 1 }; assert.deepEqual(limitEvidence({ ...ask(stops), evidence: { limit: tried } }), { of: tried, effect: 'enforce' }); assert.equal(limitEvidence({ ...ask({ ...live, retired: true }), evidence: { limit: tried } }), null); assert.equal(limitEvidence({ targetType: 'rule', evidence: { limit: tried } }), null);
 });
 test('how many cases passed when it was sent: of the product, or over all products it reaches', () => {
   assert.deepEqual(casesOf({ evidence: { tests: { total: 3, pass: 2 } } }), { passed: 2, total: 3 }); assert.deepEqual(casesOf({ evidence: { tests: { total: 3, passed: 3 } } }), { passed: 3, total: 3 });

@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, projectsApi, releasesApi, rulesApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
 import { waited } from '@/lib/work-order';
-import { casesOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
+import { casesOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, limitEvidence, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
 import { inProduct, mayOn } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
@@ -25,11 +25,12 @@ import { ChangedLines, changesInAll, type ChangedPart } from '@/components/revie
 import { changeOf, listedRows, productChange, rollbackList, type Content } from '@/components/review/changes';
 import { useLive } from '@/components/review/useLive';
 import { SimResult } from '@/components/topic/TopicSimulate';
+import { triedWords } from '@/lib/limits';
 import { AttachSim } from '@/components/simulation/AttachSim';
 
 const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Product',
   param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API',
-  scorecard_version: 'Scorecard version', model_version: 'Model version', adaptive_snapshot: 'Model version', model_change: 'Model change', release_promote: 'Promotion' };
+  scorecard_version: 'Scorecard version', model_version: 'Model version', adaptive_snapshot: 'Model version', model_change: 'Model change', release_promote: 'Promotion', limit: 'Limit' };
 const typeName = (t: string) => TYPE[t] || (t ? (t.replace(/_/g, ' ')[0].toUpperCase() + t.replace(/_/g, ' ').slice(1)) : '—');
 const ST: Record<string, [any, string]> = { PENDING: ['attn', 'Waiting'], APPROVED: ['pass', 'Approved'], REJECTED: ['fail', 'Sent back'], WITHDRAWN: ['draft', 'Withdrawn'] };
 const stateOf = (r: any): string => (r.status === 'PENDING' && r.signedOffAt ? 'Signed off' : ST[r.status]?.[1] || r.status);
@@ -164,7 +165,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.closest('main')?.scrollTo({ top: 0 }); back.current?.focus({ preventScroll: true }); }, []);
 
-  const hasCases = r.targetType !== 'api_spec' && r.targetType !== 'release_promote' && r.targetType !== 'model_change' && !isVersion(r.targetType);
+  const hasCases = r.targetType !== 'api_spec' && r.targetType !== 'release_promote' && r.targetType !== 'model_change' && r.targetType !== 'limit' && !isVersion(r.targetType);
   const { data: cases = [] } = useQuery({ queryKey: ['test-sheet', r.targetType, r.targetId], queryFn: () => api.get<any[]>(`/platform/tests/target/${r.targetType}/${r.targetId}`), enabled: hasCases });
   // the result shown must be for the change under review, not an older run. Opening starts no run that writes to or calls another system: the server
   // answers that it asks for a person (held, by what it runs), who has a button for it. The cases are judged on what goes live with the request
@@ -233,7 +234,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const failed = (decide.data as any)?.publishError; const busy = decide.isPending || signOff.isPending || withdraw.isPending;
   const err = decide.error ? msg(decide.error) : failed ? `Approved, but it did not take effect: ${failed}` : signOff.error || withdraw.error ? msg(signOff.error || withdraw.error) : null;
   const product = r.targetType === 'topic' ? productChange(snap) : null;
-  const waitsStill = notYet(r); const taken = alsoTaken(r);
+  const counted = limitEvidence(r); const waitsStill = notYet(r); const taken = alsoTaken(r);
   // the page of the version itself: its trials, its history
   const versionHref = r.targetType === 'scorecard_version' && snap.ruleId ? `/p/${r.projectId}/scorecards?id=${snap.ruleId}` : r.targetType === 'model_change' && snap.after?.offers ? `/p/${r.projectId}/offers?id=${r.targetId}` : (isVersion(r.targetType) || r.targetType === 'model_change') && snap.modelId ? `/p/${r.projectId}/models/${snap.modelId}` : null;
   const total = product ? `${product.sentences.length} change${product.sentences.length === 1 ? '' : 's'}` : parts ? changesInAll(parts) : ''; const casesHref = r.targetType === 'rule' ? `/p/${r.projectId}/rules/${r.targetId}/tests` : r.targetType === 'topic' ? `/p/${r.projectId}/topics/${r.targetId}?step=cases` : isFlow ? `/p/${r.projectId}/flows/${r.targetId}` : null;
@@ -255,6 +256,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
             {mayRun && <Btn kind="tertiary" className="!h-auto min-h-9 py-1.5 !whitespace-normal text-left" onClick={() => rerun.mutate(false)}>Run the test cases{stands ? ' of the product' : ''}, which write to or call another system</Btn>}
             {rerun.error && <div className="text-[#da1e28] break-words">They could not be run: {msg(rerun.error)}</div>}
             {fresh && !running && !allPass && !old && failing.length > 0 && <ul className="m-0 p-0 list-none">{failing.slice(0, 20).map(c => <li key={c.id} className="break-words">{casesHref ? <Link href={casesHref} className={link}>{c.name}</Link> : c.name}</li>)}{failing.length > 20 && <li className="text-[#525252]">and {failing.length - 20} more</li>}</ul>}
+            {counted && <div>{triedWords(counted.of, counted.effect)}</div>}
             {(r.signedOffAt || wantsSignOff) && <div>{r.signedOffAt ? <><Status tone="pass">Signed off</Status><div className="text-[#525252] break-words">{r.signedOffBy} · {fmtTime(r.signedOffAt)}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</div></> : <Status tone="attn">Not signed off by Validation yet</Status>}</div>}
             {r.targetType === 'rule' && <div><Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className={link}>Draft against Live, case by case</Link></div>}
             {versionHref && <div><Link href={versionHref} className={link}>Open the {r.targetType === 'scorecard_version' ? 'scorecard' : snap.after?.offers ? 'offer set' : 'model'}</Link></div>}

@@ -3,7 +3,7 @@
 // First approval rate and score, now beside before; then what moved most, with the distribution of the one chosen beside the
 // list; then both over time. Outcomes and the seven days of all flows are tabs. What is chosen lives in the address (lib/monitor: readLive).
 // Every number comes from hourly rollups on the server, so the page reads a few hundred rows at most.
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -140,6 +140,7 @@ function Measures({ d, onSettings }: { d: any; onSettings?: () => void }) {
       {row('Decisions', null, n0(c.n), n0(b?.n), b?.from ? rel(c.n, b.n) : '—')}
       {row('Average limit', d.profile.limitField || null, n0(c.avgLimit), n0(b?.avgLimit), rel(c.avgLimit, b?.avgLimit))}
       {row('Errors', null, errors(c), errors(b), pts(share(c), share(b)))}
+      {(d.limits?.rows || []).map((l: any) => <Fragment key={l.id}>{row(`Broke limit "${l.name}"`, l.effect === 'enforce' ? 'Changes the decision' : null, `${n0(l.n)} (${p1(l.share)})`, n0(l.before), l.before === null ? '—' : `${l.n < l.before ? '−' : l.n > l.before ? '+' : ''}${n0(Math.abs(l.n - l.before))}`)}</Fragment>)}
     </Table>
   </>);
 }

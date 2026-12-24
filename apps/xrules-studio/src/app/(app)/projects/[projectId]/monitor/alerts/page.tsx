@@ -12,6 +12,7 @@ import { toastChanged, useListRemove } from '@/lib/listRemove';
 import { useCan } from '@/lib/perms';
 import { pageBase } from '@/lib/project-switch';
 import { addressesOf, alertRows, causeOf, isDecisionAlert, leastLabel, leastOf, leastWord, readAddresses, readCount, readThreshold, sendAllTo, thresholdLabel, thresholdShown, thresholdTyped, windowText, withAddresses, type AlertRow, type AlertRule, type Message } from '@/lib/monitor';
+import { limitName, type LimitRow } from '@/lib/limits';
 import { PageHead, Table, Td, Tag, Btn, Input, Modal, Notice, TextArea, fmtTime } from '@/components/pipeline/ui';
 import { Empty, OverflowMenu } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -23,10 +24,12 @@ const METRICS = [
   { value: 'decision_limit_change', label: 'Average limit change (%)', def: '10' },
   { value: 'decision_volume_change', label: 'Volume change (%)', def: '50' },
   { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', def: '2' },
+  { value: 'decision_limit_breaches', label: 'Limits broken (decisions)', def: '1' },
 ];
 const WINDOWS = [{ value: '60', label: 'Last hour' }, { value: '360', label: 'Last 6 hours' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }];
 const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[13px] text-[#525252]';
 const late = (r: Pick<AlertRule, 'metric'>) => r.metric === 'decision_bad_rate_gap';     // read from the outcomes of 90 days, against the expected bad rate
+const broken = (r: Pick<AlertRule, 'metric'>) => r.metric === 'decision_limit_breaches';   // counted as it is: nothing to compare with, and one can be enough
 const textBtn = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
 
 const HEAD = (when: string) => ['Condition', { label: 'State', width: '120px' }, { label: when, width: '190px' }, { label: 'Who has it', width: '200px' }, { label: '', width: '48px' }];
@@ -97,7 +100,7 @@ export default function AlertsPage() {
             {list.map(r => (
               <tr key={r.id}>
                 <Td className={cell}>{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}
-                  <div className={small}>{r.metric === 'key_expiring' ? `${thresholdShown(r)} before` : `At ${thresholdShown(r)} or more over ${late(r) ? '90 days' : windowText(r.windowMin)}`}{i === 0 && `, compared with ${late(r) || r.config?.baseline === 'expected' ? 'what is expected' : 'the 7 days before'}, from ${leastOf(r).toLocaleString('en-US')} ${leastWord(r.metric)} on`}</div>
+                  <div className={small}>{r.metric === 'key_expiring' ? `${thresholdShown(r)} before` : `At ${thresholdShown(r)} or more over ${late(r) ? '90 days' : windowText(r.windowMin)}`}{i === 0 && !broken(r) && `, compared with ${late(r) || r.config?.baseline === 'expected' ? 'what is expected' : 'the 7 days before'}, from ${leastOf(r).toLocaleString('en-US')} ${leastWord(r.metric)} on`}</div>
                   {i === 0 && r.enabled && r.config?.last && <div className={small}>{r.config.last}</div>}</Td>
                 {/* decision alerts always go to the inbox and the organization's webhooks as well */}
                 <Td className={`${cell} [overflow-wrap:anywhere]`}>{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</Td>
@@ -123,16 +126,16 @@ function EditAlert({ rule, onClose, onDone }: { rule: AlertRule; onClose: () => 
   const submit = () => {
     const limit = readThreshold(rule.metric, threshold); const { urls, bad } = readAddresses(to);
     if (limit === null) return setErr('The threshold must be a number above 0');
-    const min = readCount(least); if (decides && min === null) return setErr(`${leastLabel(rule.metric)} must be a whole number above 0`);
+    const min = readCount(least); if (decides && !broken(rule) && min === null) return setErr(`${leastLabel(rule.metric)} must be a whole number above 0`);
     if (bad.length) return setErr(`Not a web address: ${bad.join(', ')}`);
-    setErr(null); save.mutate({ threshold: limit, windowMin: Number(windowMin), channels: withAddresses(rule, urls), ...(decides && { config: { minDecisions: min } }) });
+    setErr(null); save.mutate({ threshold: limit, windowMin: Number(windowMin), channels: withAddresses(rule, urls), ...(decides && !broken(rule) && { config: { minDecisions: min } }) });
   };
   const windows = WINDOWS.some(w => w.value === String(rule.windowMin)) ? WINDOWS : [{ value: String(rule.windowMin), label: `Last ${windowText(rule.windowMin)}` }, ...WINDOWS];
   return (
     <Modal title={rule.name} onClose={onClose} onSubmit={submit} submitLabel="Save" error={err} submitDisabled={save.isPending}>
       <Input id="ae-th" label={thresholdLabel(rule.metric)} value={threshold} onChange={setThreshold} />
       {!late(rule) && <div><label htmlFor="ae-win" className="block text-[12px] text-[#525252] mb-1.5">Over</label><Dropdown id="ae-win" value={windowMin} onChange={setWindow} options={windows} /></div>}
-      {decides && <Input id="ae-min" label={leastLabel(rule.metric)} value={least} onChange={setLeast} />}
+      {decides && !broken(rule) && <Input id="ae-min" label={leastLabel(rule.metric)} value={least} onChange={setLeast} />}
       <TextArea id="ae-to" label="Web addresses, one per line" rows={3} value={to} onChange={setTo} />
     </Modal>
   );
@@ -160,23 +163,25 @@ function AddAlert({ topics, onClose, onDone }: { topics: any[]; onClose: () => v
   const [threshold, setThreshold] = useState('0.25');
   const [windowMin, setWindow] = useState('60');
   const [baseline, setBaseline] = useState('previous');
-  const [least, setLeast] = useState('30');
+  const [least, setLeast] = useState('30'); const [limitId, setLimit] = useState(''); const counts = broken({ metric });
+  const { data: limits } = useQuery({ queryKey: ['limits', 'alert', topicId], enabled: counts && !!topicId, queryFn: () => api.get<{ rows: LimitRow[] }>(`/limits?project_id=${topics.find(t => t.id === topicId)?.projectId}&topic=${topicId}`) });
   const [err, setErr] = useState<string | null>(null);
-  const add = useMutation({ mutationFn: (x: { threshold: number; minDecisions: number }) => api.post('/platform/alerts/decision', { topicId, metric, ...x, windowMin: Number(windowMin), baseline }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
-  const submit = () => { const limit = readThreshold(metric, threshold); if (limit === null) return setErr('The threshold must be a number above 0'); const min = readCount(least); if (min === null) return setErr(`${leastLabel(metric)} must be a whole number above 0`); setErr(null); add.mutate({ threshold: limit, minDecisions: min }); };
+  const add = useMutation({ mutationFn: (x: { threshold: number; minDecisions?: number }) => api.post('/platform/alerts/decision', { topicId, metric, ...x, ...(counts && limitId && { limitId }), windowMin: Number(windowMin), baseline }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
+  const submit = () => { const limit = readThreshold(metric, threshold); if (limit === null) return setErr('The threshold must be a number above 0'); const min = readCount(least); if (counts) { setErr(null); add.mutate({ threshold: limit }); return; } if (min === null) return setErr(`${leastLabel(metric)} must be a whole number above 0`); setErr(null); add.mutate({ threshold: limit, minDecisions: min }); };
   const pick = (id: string, label: string, value: string, onChange: (v: string) => void, options: { value: string; label: string }[]) => <div><label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label><Dropdown id={id} value={value} onChange={onChange} options={options} /></div>;
   return (
     <Modal title="Add alert" onClose={onClose} onSubmit={submit} submitLabel="Add alert" error={err} submitDisabled={!topicId || add.isPending}>
       {!topics.length && <Notice>There is no product to watch in this project yet.</Notice>}
-      {pick('al-topic', 'Product', topicId, setTopic, topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name })))}
+      {pick('al-topic', 'Product', topicId, v => { setTopic(v); setLimit(''); }, topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name })))}
       {pick('al-metric', 'Watch', metric, v => { setMetric(v); setThreshold(METRICS.find(m => m.value === v)!.def); }, METRICS)}
+      {counts && pick('al-limit', 'Limit', limitId, setLimit, [{ value: '', label: 'Any limit' }, ...(limits?.rows || []).filter(l => l.live && !l.live.retired).map(l => ({ value: l.id, label: limitName(l) }))])}
       <Input id="al-th" label={thresholdLabel(metric)} value={threshold} onChange={setThreshold} />
-      <Input id="al-min" label={leastLabel(metric)} value={least} onChange={setLeast} />
+      {!counts && <Input id="al-min" label={leastLabel(metric)} value={least} onChange={setLeast} />}
       {/* the bad rate gap always reads 90 days against the expected bad rate: there is nothing to choose */}
       {!late({ metric }) && <details className="group"><summary className="h-8 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronDown aria-hidden className="h-4 w-4 -rotate-90 group-open:rotate-0" />More options</summary>
         <div className="mt-3 space-y-4">
           {pick('al-win', 'Over', windowMin, setWindow, WINDOWS)}
-          {pick('al-base', 'Compared with', baseline, setBaseline, [{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }])}
+          {!counts && pick('al-base', 'Compared with', baseline, setBaseline, [{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }])}
         </div></details>}
     </Modal>
   );

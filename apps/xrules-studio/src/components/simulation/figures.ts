@@ -21,5 +21,6 @@ export function impactOf(run: any): { head: string[]; rows: { label: string; cel
     ...(limit ? [row('Total limit', 'totalLine'), row('Average limit', 'avgLine')] : []),
     ...(rate ? [row('Interest revenue a year', 'revenue')] : []), ...(risk ? [row(`Expected loss${given}`, 'expectedLoss')] : []), ...(rate && risk ? [row('Profit', 'profit')] : []),
     ...(rate && some('noRate') ? [row('Approved, not counted in revenue', 'noRate')] : []), ...(risk && some('noRisk') ? [row('Approved, not counted in expected loss', 'noRisk')] : []),
+    ...((run.summary?.limits || []) as any[]).map(l => ({ label: `Broke limit "${l.name}"`, cells: vs.flatMap((v, i) => { const n = (x: any) => x.limits?.[l.id] || 0; return i ? [n0(n(v)), diff(n(vs[0]), n(v))] : [n0(n(v))]; }) })), ...(some('turned') ? [row('Changed by a limit', 'turned')] : []),
   ] };
 }

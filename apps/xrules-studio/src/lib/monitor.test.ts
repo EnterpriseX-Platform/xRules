@@ -21,7 +21,7 @@ test('the address of one rule: clearing it is allowed, and other kinds of channe
 });
 
 test('a threshold is typed and shown in its own unit and kept as the server measures it', () => {
-  for (const [metric, kept, typed, shown] of [['error_rate', 0.05, '5', '5%'], ['p95_ms', 3000, '3', '3 s'], ['decision_psi', 0.25, '0.25', '0.25'], ['key_expiring', 14, '14', '14 days'], ['error_rate', 0.07, '7', '7%']] as const) {
+  for (const [metric, kept, typed, shown] of [['error_rate', 0.05, '5', '5%'], ['p95_ms', 3000, '3', '3 s'], ['decision_psi', 0.25, '0.25', '0.25'], ['key_expiring', 14, '14', '14 days'], ['decision_limit_breaches', 1, '1', '1'], ['error_rate', 0.07, '7', '7%']] as const) {
     assert.equal(thresholdTyped({ metric, threshold: kept }), typed); assert.equal(thresholdShown({ metric, threshold: kept }), shown); assert.equal(readThreshold(metric, typed), kept);
   }
   for (const [typed, kept] of [['1,500', 1500], ['1,234,567.5', 1234567.5], ['0,250', 0.25], ['2,5', 2.5], ['1500', 1500]] as const) assert.equal(readThreshold('decision_psi', typed), kept, typed);

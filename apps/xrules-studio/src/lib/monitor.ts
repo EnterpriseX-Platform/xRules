@@ -30,7 +30,7 @@ export function sendAllTo(rules: AlertRule[], address: string): { id: string; na
 /** How a threshold is typed and shown: the error rate is kept as a part of 1 and p95 in ms, people type percent and seconds. */
 const UNITS: Record<string, [factor: number, after: string, label: string]> = {
   error_rate: [100, '%', 'Alert at or above (% of calls)'], p95_ms: [0.001, ' s', 'Alert at or above (seconds)'], dataset_age_h: [1, ' hours', 'Alert at or above (hours)'], key_expiring: [1, ' days', 'Alert this many days before'],
-  decision_approval_shift: [1, ' points', 'Alert at or above (points)'], decision_bad_rate_gap: [1, ' points', 'Alert at or above (points)'], decision_limit_change: [1, '%', 'Alert at or above (%)'], decision_volume_change: [1, '%', 'Alert at or above (%)'],
+  decision_approval_shift: [1, ' points', 'Alert at or above (points)'], decision_bad_rate_gap: [1, ' points', 'Alert at or above (points)'], decision_limit_change: [1, '%', 'Alert at or above (%)'], decision_volume_change: [1, '%', 'Alert at or above (%)'], decision_limit_breaches: [1, '', 'Alert at this many decisions or more'],
 };
 const unit = (metric: string) => UNITS[metric] || [1, '', 'Alert at or above'] as [number, string, string];
 const tidy = (n: number) => Number(n.toFixed(6));

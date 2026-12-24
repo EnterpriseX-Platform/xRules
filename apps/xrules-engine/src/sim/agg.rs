@@ -382,7 +382,7 @@ pub fn aggregate(
             let side = &mut g.v[which];
             let o = match plan.decide_counted(&input) {
                 Ok((o, broke)) => {
-                    for l in plan.limits.iter() {
+                    if let Some(l) = &plan.limits {
                         for i in &broke.limits {
                             add(&mut side.limits, l.list[*i].id.clone());
                         }
