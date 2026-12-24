@@ -57,6 +57,7 @@ r.get('/units/releases/:id/export', authMiddleware, async (req: any, res: any, n
 r.post('/units/releases/:id/send-to-all', authMiddleware, h(async req => (await UNITS()).sendToAll(req.params.id, req.user), 201));
 r.post('/units/adopt', authMiddleware, h(async req => (await UNITS()).adopt(req.body, req.user), 201));
 r.post('/units/activate', authMiddleware, h(async req => (await UNITS()).requestActivate(req.body, req.user), 201));
+r.post('/units/plan/cancel', authMiddleware, h(async req => (await UNITS()).cancelPlan(req.body, req.user)));
 r.post('/units/canary/complete', authMiddleware, h(async req => (await UNITS()).completeCanary(req.body, req.user)));
 r.post('/units/rollback', authMiddleware, h(async req => (await UNITS()).requestRollback(req.body, req.user), 201));
 r.post('/units/import', authMiddleware, h(async req => (await UNITS()).importRelease(req.body, req.user)));

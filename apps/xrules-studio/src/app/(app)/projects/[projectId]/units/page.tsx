@@ -48,8 +48,8 @@ const liveFacts = (l: any): string => [l.canary && `${l.canary.percent}% of call
 const alertOf = (l: any): string => { const a = (l.watch?.alerts || []) as any[]; return [(a.find(x => x.kind === 'rollback') || a[a.length - 1])?.message, l.missed && `${l.missed.release} did not go live at ${fmtTime(l.missed.at)}: ${l.missed.message}`].filter(Boolean).join(' · '); };
 const updateWords = (u: any): string => ((u.updates || []) as any[]).map(x => `${x.unit.slice(12)} v${x.version} available${x.current != null ? ` (runs v${x.current})` : ''}`).join(' · ');
 
-/** Asked before it happens: a roll back, the end of a canary, a value taken out. */
-type Ask = { kind: 'back' | 'all'; unit: any; env: string; to: string } | { kind: 'value'; key: string; env: string };
+/** Asked before it happens: a roll back, the end of a canary, a planned go-live taken back, a value taken out. */
+type Ask = { kind: 'back' | 'all' | 'plan'; unit: any; env: string; to: string } | { kind: 'value'; key: string; env: string };
 const More = ({ children }: { children: React.ReactNode }) => (
   <details className="group"><summary className="h-8 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />More options</summary><div className="mt-2 space-y-3">{children}</div></details>);
 
@@ -79,12 +79,13 @@ export default function UnitsPage() {
     onSuccess: (r: any) => { setMkOpen(false); setRelPick(r.id); setTab('Releases'); done(`${r.name} made · ${r.diff.length} changes · waiting for approval`); }, onError: fail });
   // put live
   const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no'); const [liveNote, setLiveNote] = useState('');
-  const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at || undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes', note: liveNote.trim() || undefined }),
+  const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at ? new Date(at).toISOString() : undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes', note: liveNote.trim() || undefined }),
     onSuccess: (r: any) => { setLiveOpen(null); done(`${r.release} → ${r.envName} is waiting for approval${r.check.warnings.length ? ` · ${r.check.warnings.join('; ')}` : ''}`); }, onError: fail });
   const [asking, setAsking] = useState<Ask | null>(null); const [why, setWhy] = useState('');
-  const ask = (a: Ask) => { rollback.reset(); complete.reset(); saveVal.reset(); setWhy(''); setAsking(a); };
+  const ask = (a: Ask) => { rollback.reset(); complete.reset(); cancel.reset(); saveVal.reset(); setWhy(''); setAsking(a); };
   const rollback = useMutation({ meta: { silent: true }, mutationFn: (x: { env: string; unit: string }) => api.post<any>(`${P}/rollback`, { projectId, ...x, note: why || undefined }), onSuccess: (r: any) => { setAsking(null); setKept(r?.keptLive || r?.snapshot?.keptLive || []); done(`Rollback of ${unitWords(r.unit, units)} in ${r.env} to ${r.to} is waiting for approval`); } });
   const complete = useMutation({ meta: { silent: true }, mutationFn: (x: { env: string; unit: string }) => api.post<any>(`${P}/canary/complete`, { projectId, ...x }), onSuccess: (r: any) => { setAsking(null); done(`${r.release} takes all calls in ${r.env}`); } });
+  const cancel = useMutation({ meta: { silent: true }, mutationFn: (x: { env: string; unit: string }) => api.post<any>(`${P}/plan/cancel`, { projectId, ...x, note: why.trim() || undefined }), onSuccess: (r: any) => { setAsking(null); done(`The planned go-live of ${unitWords(r.unit, units)} in ${r.env} is cancelled`); } });
   const sendAll = useMutation({ meta: { silent: true }, mutationFn: (id: string) => api.post<any>(`${P}/releases/${id}/send-to-all`, {}), onSuccess: (r: any) => done(`${r.shared} sent to ${r.products.map((p: any) => `${p.product} (${p.release || p.error})`).join(', ')}`), onError: fail });
   const adopt = useMutation({ meta: { silent: true }, mutationFn: (x: { product: string; releaseId: string }) => api.post<any>(`${P}/adopt`, { projectId, product: x.product, sharedReleaseId: x.releaseId }), onSuccess: (r: any) => done(`${r.name} made with the new shared rule · waiting for approval`), onError: fail });
 
@@ -141,6 +142,7 @@ export default function UnitsPage() {
                 { label: 'Releases', onClick: () => { setPick(u.id); setTab('Releases'); } },
                 ...((u.updates || []) as any[]).map(x => ({ label: `Adopt ${x.unit.slice(12)} v${x.version}`, hidden: !mayRelease, onClick: () => adopt.mutate({ product: u.name, releaseId: x.releaseId }) })),
                 ...at.map(({ e, l }) => ({ label: `Send all calls in ${e.name} to ${l.canary?.release}`, hidden: !mayRelease || !l.canary, onClick: () => ask({ kind: 'all', unit: u, env: e.name, to: l.canary.release }) })),
+                ...at.map(({ e, l }) => ({ label: `Cancel the go-live of ${l.scheduled?.release} in ${e.name}`, hidden: !mayRelease || !l.scheduled, onClick: () => ask({ kind: 'plan', unit: u, env: e.name, to: l.scheduled.release }) })),
                 ...at.map(({ e, l }) => ({ label: `Roll back in ${e.name}`, hidden: !mayRelease || !(l.history?.length > 1), onClick: () => ask({ kind: 'back', unit: u, env: e.name, to: [...l.history].reverse().find((h: any) => h.releaseId !== l.releaseId)?.name || 'the release before' }) })),
               ]} /></Td>
             </tr>); })}
@@ -245,6 +247,10 @@ export default function UnitsPage() {
       </Modal>}
       {asking?.kind === 'all' && <Modal title={`Send all calls to ${asking.to}`} danger onClose={() => setAsking(null)} onSubmit={() => complete.mutate({ env: asking.env, unit: asking.unit.id })} submitLabel={complete.isPending ? 'Sending' : 'Send all calls'} submitDisabled={complete.isPending} error={complete.error ? (complete.error as any).message : null}>
         <p>{asking.to} answers every call for {asking.unit.name} in {asking.env} at once.</p>
+      </Modal>}
+      {asking?.kind === 'plan' && <Modal title={`Cancel the go-live of ${asking.to}`} danger onClose={() => setAsking(null)} onSubmit={() => cancel.mutate({ env: asking.env, unit: asking.unit.id })} submitLabel={cancel.isPending ? 'Cancelling' : 'Cancel the go-live'} submitDisabled={cancel.isPending} error={cancel.error ? (cancel.error as any).message : null}>
+        <p>{asking.to} does not go live in {asking.env} at the planned time. What runs there now stays.</p>
+        <Input id="plan-why" label="Why" value={why} onChange={setWhy} />
       </Modal>}
       {asking?.kind === 'value' && <Modal title={`Remove ${asking.key}`} danger onClose={() => setAsking(null)} onSubmit={() => saveVal.mutate({ key: asking.key, remove: true })} submitLabel={saveVal.isPending ? 'Removing' : 'Remove'} submitDisabled={saveVal.isPending} error={saveVal.error ? (saveVal.error as any).message : null}>
         <p>Releases that need this value do not find it in {asking.env} any more.</p>

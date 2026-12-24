@@ -30,7 +30,7 @@ const LABEL: Record<string, string> = {
   'bundle.import': 'Imported bundle', 'bundle.publish': 'Published bundle', 'project.import': 'Imported project', 'project.restore': 'Restored project', 'evidence.export': 'Exported evidence pack',
   // release units
   'unit.classify': 'Changed unit contents', 'unit.release.create': 'Created release of a unit', 'unit.release.approve': 'Approved unit release',
-  'unit.activate.request': 'Asked to put a release live', 'unit.activate.scheduled': 'Scheduled a release to go live', 'unit.activate.failed': 'A scheduled release did not go live', 'unit.activate': 'Put unit release live', 'unit.smoke': 'Ran smoke check',
+  'unit.activate.request': 'Asked to put a release live', 'unit.activate.scheduled': 'Scheduled a release to go live', 'unit.activate.failed': 'A scheduled release did not go live', 'unit.activate.replaced': 'A scheduled release was replaced', 'unit.activate.cancelled': 'Cancelled a scheduled go-live', 'unit.activate': 'Put unit release live', 'unit.smoke': 'Ran smoke check',
   'unit.canary.start': 'Started a partial rollout', 'unit.canary-complete': 'Finished a partial rollout', 'unit.rollback.request': 'Requested unit rollback', 'unit.rollback': 'Rolled back unit', 'unit.auto-rollback': 'Unit rolled back by its checks', 'unit.auto-rollback.failed': 'A unit could not be rolled back by its checks',
   'unit.export': 'Exported unit', 'unit.import.dry-run': 'Checked a unit import', 'unit.import.apply': 'Imported unit', 'unit.shared.send-to-all': 'Sent shared unit to all products',
   // go-live checks, champion / challenger
