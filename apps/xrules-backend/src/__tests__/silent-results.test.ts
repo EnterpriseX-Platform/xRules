@@ -103,7 +103,7 @@ test('"every line with its result" in a product: a line that did not match sets 
   const run = (score: number) => withDecisionDate(null, () => execSteps(prep, { score }, topicSettings({}))) as Promise<any>;
   assert.equal((await run(720)).output.band, 'High'); assert.equal((await run(600)).output.band, 'Low'); assert.deepEqual((await run(600)).output.reasons, []);
   // no line matches: the else line gives its result
-  definition.rules[1].inputs[0] = '= 600'; (definition.rules as any[]).push({ inputs: ['else'], outputs: ['None'] });
+  definition.rules = [definition.rules[0], { ...definition.rules[1], inputs: ['= 600'] }, { inputs: ['else'], outputs: ['None'] }];
   assert.equal((await run(500)).output.band, 'None'); assert.equal((await run(720)).output.band, 'High');
 });
 

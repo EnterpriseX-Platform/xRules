@@ -431,10 +431,77 @@ function listWhere(kind: 'any' | 'all' | 'count', path: string, cell: string, in
   const n = items.filter(ok).length;
   return matchCell(count || '> 0', n, input);
 }
+// ---- long tables: a condition is read once and then only compared. `test` gives the answer of matchCell for a plain value (a text, a
+// number, nothing), and undefined for what it does not know; a condition with more to it (a formula, a day, a group) has no test.
+type Test = (actual: any) => boolean | undefined;
+type ReadCell = { name: string; cell: any; plain: boolean; test: Test | null };
+type ReadRow = { cols: any; inputs: any; or: any; more: any; match: any; groups: { any: boolean; cells: ReadCell[] }[] };
+const single = (v: any) => v === null || typeof v !== 'object';
+const size = (v: any) => (typeof v === 'number' ? v : num(v));
+const PLAIN_NUMBER = '(-?\\d+(?:\\.\\d+)?)';
+const SIZE_CELL = new RegExp(`^(>=|<=|>|<)\\s*${PLAIN_NUMBER}$`), RANGE_CELL = new RegExp(`^BTW(\\s+LO|\\s+RO)?\\s*${PLAIN_NUMBER}\\s+AND\\s*${PLAIN_NUMBER}$`, 'i');
+const NO_VALUE = /^(?:!|[<>=]|C IN|C TXT|WITHIN|SINCE|STARTS|NULL|NOT NULL|BTW|IN\b)/i;   // a bare cell that begins like this is no plain value
+/** The values a cell names ("is", "is one of"), or null when one of them is a group, a day or a formula. */
+function valuesTest(items: string[], whole?: string): Test | null {
+  const texts = new Set<string>(), numbers = new Set<number>();
+  for (const x of items) { if (/GROUP:/i.test(x) || cellDay(x) !== null) return null; texts.add(unq(x)); const n = num(x); if (!isNaN(n)) numbers.add(n); }
+  return a => { if (!single(a)) return undefined; if (typeof a === 'number') return numbers.has(a);
+    if (numbers.size && typeof a !== 'boolean') { const n = num(a); if (!isNaN(n) && numbers.has(n)) return true; }
+    return texts.has(String(a)) || (whole !== undefined && a === whole); };
+}
+const not = (t: Test | null): Test | null => t && (a => { const x = t(a); return x === undefined ? x : !x; });
+export function readCell(cell: any): Test | null {
+  if (typeof cell !== 'string') return null;
+  const s = cell.trim(); let m = s.match(SIZE_CELL);
+  if (m) {
+    if (cellDay(m[2]) !== null) return null;
+    const n = Number(m[2]);
+    switch (m[1]) {
+      case '>': return a => (single(a) ? size(a) > n : undefined);
+      case '>=': return a => (single(a) ? size(a) >= n : undefined);
+      case '<': return a => (single(a) ? size(a) < n : undefined);
+      default: return a => (single(a) ? size(a) <= n : undefined);
+    }
+  }
+  m = s.match(RANGE_CELL);
+  if (m) {
+    if (cellDay(m[2]) !== null || cellDay(m[3]) !== null) return null;
+    const lo = Number(m[2]), hi = Number(m[3]), ends = (m[1] || '').trim().toUpperCase();
+    return a => { if (!single(a)) return undefined; const v = size(a); return (ends === 'LO' ? v > lo : v >= lo) && (ends === 'RO' ? v < hi : v <= hi); };
+  }
+  m = s.match(/^(!?)(=|IN\b)\s*(.*)$/i);
+  if (m) {
+    if (m[2] === '=') return isFormulaArg(m[3], '=') ? null : m[1] ? not(valuesTest([m[3]])) : valuesTest([m[3]]);
+    return m[1] ? not(valuesTest(list(m[3]))) : valuesTest(list(m[3]), s);
+  }
+  return NO_VALUE.test(s) ? null : valuesTest([s]);
+}
+// what was read stays with the line for as long as the line itself is held (a definition is replaced, never changed in place)
+const READ = new WeakMap<object, ReadRow>();
+function readRow(def: any, row: any): ReadRow['groups'] {
+  const at = READ.get(row);
+  if (at && at.cols === def?.inputs && at.inputs === row.inputs && at.or === row.or && at.more === row.more && at.match === row.match) return at.groups;
+  const groups = groupsOf(def, row).map(g => ({ any: g.match === 'any', cells: g.cells.map(c => { const plain = !/^(any|all|count):|^@|\[\]/.test(c.name); return { ...c, plain, test: plain ? readCell(c.cell) : null }; }) }));
+  READ.set(row, { cols: def?.inputs, inputs: row.inputs, or: row.or, more: row.more, match: row.match, groups });
+  return groups;
+}
+/** The plain fields a table read for the request it is answering: the same for every line. Null outside a table, and per item of a list. */
+let SEEN: Map<string, any> | null = null;
+function seen(input: any, name: string): any {
+  if (!SEEN || FRAMES.length) return get(input, name);
+  if (SEEN.has(name)) return SEEN.get(name);
+  const v = get(input, name); SEEN.set(name, v); return v;
+}
+function readHolds(c: ReadCell, input: any): boolean {
+  if (!c.plain) return cellHolds(c.name, c.cell, input);
+  const v = seen(input, c.name); const x = c.test?.(v);
+  return x === undefined ? matchCell(c.cell, v, input) : x;
+}
 export function rowMatches(def: any, row: any, input: any): boolean {
-  const gs = groupsOf(def, row);
+  if (!row || typeof row !== 'object') return true;
+  const gs = readRow(def, row);
   if (!gs.length) return true;
-  return gs.some(g => g.match === 'any' ? g.cells.some(c => cellHolds(c.name, c.cell, input)) : g.cells.every(c => cellHolds(c.name, c.cell, input)));
+  return gs.some(g => (g.any ? g.cells.some(c => readHolds(c, input)) : g.cells.every(c => readHolds(c, input))));
 }
 
 // "^" alone is worked out by a plain table too: it does not change which line wins there
@@ -450,7 +517,15 @@ const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs 
   || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
   || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c)) || Object.keys(g?.when || {}).some(k => /^(any|all|count):/.test(k)))
   || (Array.isArray(r?.more) && r.more.some((m: any) => /^(any|all|count):/.test(String(m?.name || '')) || /^\s*(WITHIN|SINCE|WHERE)\b/i.test(String(m?.cell || '')))));
-export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
+const readsMore = (def: any): boolean => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
+// asked for every request, and answered by reading every line: kept with the lines
+const KIND = new WeakMap<object, { inputs: any; outputs: any; list: any; more: boolean }>();
+export function usesGroupsOrReasons(def: any): boolean {
+  const lines = def?.rules; if (!Array.isArray(lines)) return readsMore(def);
+  const k = KIND.get(lines), per = def.perItem?.list;
+  if (k && k.inputs === def.inputs && k.outputs === def.outputs && k.list === per) return k.more;
+  const more = readsMore(def); KIND.set(lines, { inputs: def.inputs, outputs: def.outputs, list: per, more }); return more;
+}
 /** What a decision table does when none was chosen for "which line wins": a plain one stops at its first line (plainTable), one with
  *  reasons, "or" groups or formulas takes every line that matches (evaluateIn). The Studio shows this and saves it with the next edit. */
 export const winsBy = (def: any): string => String(def?.hitPolicy || (usesGroupsOrReasons(def) ? 'STANDARD' : 'FIRST_MATCH'));
@@ -478,9 +553,11 @@ export function namesMissing(def: any, catalogue: any): { groups: string[]; word
 const ENGINE_SIZE = /^(?:>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)$/;
 const ENGINE_TEXT = /^!?=\s*(?!(?:true|false|null|nan|inf|infinity)$)\p{L}[\p{L}\p{M}\p{N}_ -]*$/iu;
 const engineNumber = (v: any) => (typeof v === 'number' || typeof v === 'string') && /^-?\d+(?:\.\d+)?$/.test(String(v)) && String(v).replace(/\D/g, '').length <= 15;
+/** From this many lines on a plain table is worked out here: sending it along with every request costs more than answering it. */
+export const LONG_TABLE = 200;
 /** Does the engine give the answer of evaluateTable for this plain table and this input? Any doubt is a no: the API works it out. */
 export function engineAnswers(def: any, input: any): boolean {
-  if (!input || typeof input !== 'object') return false;
+  if (!input || typeof input !== 'object' || (def?.rules || []).length >= LONG_TABLE) return false;
   const cols: any[] = def?.inputs || []; const outs: any[] = def?.outputs || [];
   // the engine reads "a.b" through objects only, not a field named "a.b"
   const sent = (name: string) => (name in input && name.includes('.') ? undefined : name.split('.').reduce((o: any, k) => (o && typeof o === 'object' && !Array.isArray(o) ? o[k] : undefined), input));
@@ -514,9 +591,9 @@ export function expandForEngine(def: any): any[] {
 
 /** Run the whole table here. Hit policies as the studio names them: FIRST_MATCH · STANDARD · ARRAY · EVALUATE_ALL. */
 export function evaluateTable(def: any, input: any, catalogue: Reason[] = []): any {
-  const prev = { CTX, ROOT, FRAMES, FIRED };
-  CTX = (catalogue as any)?.project || null; ROOT = input; FRAMES = []; FIRED = [];
-  try { return evaluateIn(def, input, catalogue); } finally { ({ CTX, ROOT, FRAMES, FIRED } = prev); }
+  const prev = { CTX, ROOT, FRAMES, FIRED, SEEN };
+  CTX = (catalogue as any)?.project || null; ROOT = input; FRAMES = []; FIRED = []; SEEN = new Map();
+  try { return evaluateIn(def, input, catalogue); } finally { ({ CTX, ROOT, FRAMES, FIRED, SEEN } = prev); }
 }
 function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const outs: string[] = (def?.outputs || []).map((o: any) => o.name);
