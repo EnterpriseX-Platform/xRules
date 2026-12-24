@@ -229,15 +229,53 @@ for (const between of ['a step', 'a setting of the product'] as const) test(`a c
   if (between === 'a step') draft('q', 'return { q: 2 }'); else get('topic', 't1').settings = { noReason: { outcome: 'Refer' } };
   kase('k', 'topic', 't1', [eq('y', 6), between === 'a step' ? eq('q', 2) : eq('outcome', 'Refer')]); assert.equal((await run('topic', 't1')).passed, 1, JSON.stringify(get('testCase', 'k').lastResult.checks));
   await send('calc', ann); await (between === 'a step' ? send('q', ann) : send('t1', ann, 'topic')); await send('y', ann);
-  for (let left = db('reviewRequest').filter(x => x.status === 'PENDING'); left.length; left = left.filter(x => x.status === 'PENDING')) {
-    const open: any[] = []; for (const r of left) if (!(await blocks(r.id, paul)).length) open.push(r); assert.ok(open.length, JSON.stringify(await Promise.all(left.map(async r => [r.targetId, await blocks(r.id, paul)])))); await gov.decide(open[0].id, 'APPROVED', undefined, paul);
-  }
+  await approveAll(paul);
 });
 
 test('a step of a product that is not live yet waits for a rule it calls that is no step of it', async () => {
   const { ann, paul } = await product({ s: 'return {}' }); db('topic').push({ ...structuredClone(get('topic', 't1')), id: 't2', name: 'New', product: 'New', approved: null, approvedVersion: 0, stages: [{ id: 's', name: 'Decide', items: ['n', 'm'] }] }); rule('far', 'return { z: 1 }', { topicId: null }); draft('far', 'return { z: 7 }');
   rule('m', 'return { w: 1 }', { topicId: 't2' }, false); rule('n', 'return { y: (await DR.solve("far", input)).z + (await DR.solve("m", input)).w }', { topicId: 't2' }, false); kase('k', 'topic', 't2', [eq('y', 8)]); kase('z', 'rule', 'far', [eq('z', 7)]); await run('topic', 't2'); await run('rule', 'far');
   const c = await send('far', ann); await send('m', ann); const r = await send('n', ann); assert.deepEqual(await blocks(r, paul), ['it calls "far", which waits for approval too: approve that one first']); await gov.decide(c, 'APPROVED', undefined, paul); assert.deepEqual(await blocks(r, paul), []);
+});
+
+// ---------------------------------------------------------------- a step that reads what another step works out
+const line = (name: string, expr: string) => ({ lines: [{ name, expr }] }), change = (id: string, expr: string) => Object.assign(get('rule', id), { definition: line(id, expr), status: 'DRAFT' });
+const uses = (name: string) => `it uses what "${name}" works out, which waits for approval too: approve that one first`;
+/** A live product with these calculations as its steps, each named after the word it works out; a script beside them, where one is given. */
+async function calculations(steps: Record<string, string>, scripts: Record<string, string> = {}) {
+  const who = await product(scripts); for (const [id, expr] of Object.entries(steps)) rule(id, '', { type: 'FORMULA', definition: line(id, expr) });
+  Object.assign(get('topic', 't1'), { stages: [{ id: 's', name: 'Decide', items: [...Object.keys(steps), ...Object.keys(scripts)] }], approved: { before: '2020-01-01T00:00:00.000Z' } }); await keepLive('p1', 't1'); return who;
+}
+/** Approves what can be approved until nothing waits: at every moment something has to be open. */
+async function approveAll(paul: any) {
+  for (let left = db('reviewRequest').filter(x => x.status === 'PENDING'); left.length; left = left.filter(x => x.status === 'PENDING')) {
+    const open: any[] = []; for (const r of left) if (!(await blocks(r.id, paul)).length) open.push(r); assert.ok(open.length, JSON.stringify(await Promise.all(left.map(async r => [r.targetId, await blocks(r.id, paul)])))); await gov.decide(open[0].id, 'APPROVED', undefined, paul);
+  }
+}
+test('a step waits for the step whose word it reads, where the same person sent both', async () => {
+  const { ann, paul } = await calculations({ p: 'score + 1', q: 'p * 2' }); change('p', 'score + 2'); change('q', 'p * 3'); kase('k', 'topic', 't1', [eq('p', 702), eq('q', 2106)]); assert.equal((await run('topic', 't1')).passed, 1, JSON.stringify(get('testCase', 'k').lastResult.checks));
+  const p = await send('p', ann), q = await send('q', ann); assert.deepEqual([await blocks(p, paul), await blocks(q, paul)], [[], [uses('p')]]); await assert.rejects(gov.decide(q, 'APPROVED', undefined, paul), /it uses what "p" works out/);
+  await gov.decide(p, 'APPROVED', undefined, paul); assert.deepEqual(await blocks(q, paul), []); await gov.decide(q, 'APPROVED', undefined, paul);
+});
+test('steps that read each other wait for neither', async () => {
+  const { ann, paul } = await calculations({ p: 'q + 1', q: 'p + 1' }); change('p', 'q + 2'); change('q', 'p + 2'); kase('kp', 'rule', 'p', [eq('p', 5)], { q: 3 }); kase('kq', 'rule', 'q', [eq('q', 5)], { p: 3 }); await run('rule', 'p'); await run('rule', 'q');
+  const p = await send('p', ann), q = await send('q', ann); assert.deepEqual([await blocks(p, paul), await blocks(q, paul)], [[], []]);
+});
+test('no order for the step of somebody else, for a rule that no step runs, and for a product nobody gets yet', async () => {
+  const ready = async () => { const who = await calculations({ p: 'score + 1', q: 'p * 2' }); change('p', 'score + 2'); change('q', 'p * 3'); kase('kp', 'rule', 'p', [eq('p', 702)]); kase('kq', 'rule', 'q', [eq('q', 9)], { p: 3 }); await run('rule', 'p'); await run('rule', 'q'); return who; };
+  const one = await ready(); await send('p', one.cat); assert.deepEqual(await blocks(await send('q', one.ann), one.paul), []);
+  reset(); const { ann, paul } = await ready(); await send('p', ann); const q = await send('q', ann); assert.deepEqual(await blocks(q, paul), [uses('p')]);
+  get('topic', 't1').stages[0].items = ['q']; assert.deepEqual(await blocks(q, paul), []); get('topic', 't1').stages[0].items = ['p', 'q']; assert.deepEqual(await blocks(q, paul), [uses('p')]);
+  Object.assign(get('topic', 't1'), { approved: null }); for (const v of db('ruleVersion')) v.status = 'DRAFT'; assert.deepEqual((await blocks(q, paul)).filter(b => /it uses/.test(b)), []);
+});
+for (const order of [['p', 'q', 'y'], ['y', 'q', 'p'], ['q', 'y', 'p'], ['q', 'p', 'y']]) test(`steps that read and call each other, sent ${order.join(', ')}: one of them can always be approved`, async () => {
+  const more = 'return { y: (await DR.solve("q", input)).q + '; const { ann, paul } = await calculations({ p: 'score + 1', q: 'p * 2' }, { y: `${more}0 }` }); change('p', 'score + 2'); change('q', 'p * 3'); draft('y', `${more}1 }`);
+  kase('k', 'topic', 't1', [eq('p', 702), eq('q', 2106), eq('y', 2107)]); assert.equal((await run('topic', 't1')).passed, 1, JSON.stringify(get('testCase', 'k').lastResult.checks)); for (const id of order) await send(id, ann); await approveAll(paul);
+  assert.deepEqual(['p', 'q', 'y'].map(id => get('rule', id).status), ['PUBLISHED', 'PUBLISHED', 'PUBLISHED']);
+});
+test('what a request waits for is said once for what it calls and once for what it reads', async () => {
+  const { ann } = await product({ a: 'return {}' }); const { firstWords } = await import('../platform/goes-live.js'); const left = (id: string, why: 'calls' | 'reads') => ({ id, kind: 'rule' as const, name: id, projectId: 'p1', why }); rule('b', 'return {}');
+  assert.equal(await firstWords([], ann), ''); assert.equal(await firstWords([left('calc', 'calls'), left('a', 'reads'), left('b', 'reads')], ann), 'it calls "calc", which waits for approval too: approve that one first; it uses what "a" and "b" work out, which wait for approval too: approve those first');
 });
 
 test('a flow of a product: the draft of a rule that a script calls by a worked-out name does not count', async () => {

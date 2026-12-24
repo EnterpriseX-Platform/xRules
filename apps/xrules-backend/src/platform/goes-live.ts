@@ -5,6 +5,7 @@
 // answers with it.
 import { prisma } from '../config/database.js';
 import { contentOf, sameContent, stable } from '../services/live-version.js';
+import { leaning, type Leaning } from './leans-on.js';
 import { bodyKey, draftRuns, itemRuns, type Body } from './live-use.js';
 import { approvedWith, asApproved, calledContent, keptOf, liveContent, productChanged, readsAsSent, readsWith, type Catalogue } from './product-live.js';
 import { ranOn, type RanOn, type ReadsIn } from './ran-on.js';
@@ -16,6 +17,8 @@ import type { AuthUser } from '../middleware/auth.js';
 /** targetType: of a product where it is left out. along: what a person is about to send with it, while nothing was sent yet. */
 export type Asked = { id?: string; targetType?: string; targetId: string; submittedBy: string; submittedById?: string | null; createdAt: Date; evidence?: any; along?: string[] };
 export type Left = { id: string; kind: 'rule' | 'flow' | 'topic'; name: string; projectId: string };
+/** Approved before this one, which calls it or reads a word it works out. */
+export type First = Left & { why: 'calls' | 'reads' };
 /** id: the request. type, target: whose test cases run. key: the same for two requests with which the same goes live. without: the drafts that are no part
  *  of it. on: the marks of a run of it. same: every part of one submission that these cases test goes live like this. runsIt: a rule or a flow that the cases of its product test: does the product run it then. sends: does a run of
  *  it write or send. run: a run of it, loaded once for many cases. */
@@ -29,14 +32,18 @@ async function waitingOf(r: Asked): Promise<Sent[]> {
   const rows = await prisma.reviewRequest.findMany({ where: { status: 'PENDING', targetType: { in: ['rule', 'decision_flow', 'topic'] }, OR: [{ submittedBy: r.submittedBy }, ...(r.submittedById ? [{ submittedById: r.submittedById }] : [])] }, select: { targetType: true, targetId: true, submittedBy: true, submittedById: true, createdAt: true, evidence: true } });
   return (rows as Sent[]).filter(x => byPerson(x, r));
 }
-/** What a person sent along with this request: rules, flows and the product itself. One that was sent later is part of it as well where it calls this one:
- *  a change is often sent from the bottom up, and the one that calls waits for this one (approvedFirst). It brings what was sent along with it: this one is then
- *  judged on no less than the one that waits for it, or the two could wait for each other. all: everything the person has waiting. */
-async function along(r: Asked, all: Sent[]): Promise<Set<string>> {
+/** What a person sent along with this request: rules, flows and the product itself. One that was sent later is part of it as well where it leans on this one (it
+ *  calls it, or reads a word it works out): a change is often sent from the bottom up, and the one that leans waits for this one (approvedFirst). It brings what
+ *  was sent along with it: this one is then judged on no less than the one that waits for it, or the two could wait for each other. all: everything the person has waiting. */
+async function along(r: Asked, all: Sent[], on: Leaning = leansOn(r, all)): Promise<Set<string>> {
   const sent = new Set([r.targetId, ...all.filter(x => sentAlong(x, r)).map(x => x.targetId), ...(r.along ?? [])]);
-  for (const x of all) if (!sent.has(x.targetId) && x.targetType !== 'topic' && r.targetType && r.targetType !== 'topic') {
-    const b = await bodyOf(x.targetType, x.targetId); if (b && (await callsOf(b, new Set([r.targetId, ...all.map(y => y.targetId)]))).has(r.targetId)) for (const y of [x, ...all.filter(y => sentAlong(y, x))]) sent.add(y.targetId); }
+  for (const x of all) if (!sent.has(x.targetId) && x.targetType !== 'topic' && r.targetType && r.targetType !== 'topic' && await on.reaches(x.targetId, r.targetId)) for (const y of [x, ...all.filter(y => sentAlong(y, x))]) sent.add(y.targetId);
   return sent;
+}
+/** What leans on what among this request and everything the person has waiting. */
+function leansOn(r: Asked, all: Sent[]): Leaning {
+  const types = new Map(all.map(x => [x.targetId, x.targetType])); if (r.targetType) types.set(r.targetId, r.targetType); const ids = new Set(types.keys());
+  return leaning([...ids], async id => { const type = types.get(id)!, b = type === 'topic' ? undefined : await bodyOf(type, id); return b ? [...(await callsOf(b, ids)).keys()].filter(i => ids.has(i)) : []; });
 }
 const bodyOf = async (targetType: string, id: string): Promise<Body | undefined> => [...(await itemRuns(targetType === 'rule' ? 'rule' : 'flow', id, () => false)).steps][0];
 const homeOf = (b?: Body) => b?.topicId ?? b?.home ?? null;
@@ -153,14 +160,16 @@ async function contentNow(row: any, steps: Body[]): Promise<ServedPlan['product'
 export async function waitingWith(type: string, id: string): Promise<GoesLive | null> {
   const r = ['topic', 'rule', 'decision_flow'].includes(type) ? await prisma.reviewRequest.findFirst({ where: { targetType: type, targetId: id, status: 'PENDING' }, orderBy: { createdAt: 'desc' } }) : null; return r && goesLive(r);
 }
-/** The rules this one calls that the same person sent for approval as well. Its cases count on them as they were sent, so they are approved first: a caller
- *  would get it with what was approved before. Rules that call each other can be approved in any order, and so can the steps of a
- *  product nobody gets yet: it waits for all of them, but not for what they call elsewhere. */
-export async function approvedFirst(r: Asked): Promise<Left[]> {
+/** What this one leans on that the same person sent for approval as well: a rule it calls, or a step of its product whose word it reads. Its cases count on
+ *  them as they were sent, so they are approved first: a caller would get it with what was approved before. Those that lean on each other can be approved in
+ *  any order, and so can the steps of a product nobody gets yet: it waits for all of them, but not for what they call elsewhere. */
+export async function approvedFirst(r: Asked): Promise<First[]> {
   const all = await waitingOf(r), ids = new Set([r.targetId, ...all.map(x => x.targetId)]); if (ids.size < 2) return []; const item = await bodyOf(r.targetType!, r.targetId); if (!item) return [];
-  const calls = [...(await callsOf(item, ids)).values()].filter(b => ids.has(b.id)); if (!calls.length) return []; const sent = await along(r, all); let mine = calls.filter(b => sent.has(b.id)); if (!mine.length) return [];
-  const live = await approved([...mine, item]); if (!versionOf(live, item) && item.topicId) { const t = await prisma.topic.findFirst({ where: { id: item.topicId, deletedAt: null } }); const inStep = t && !keptOf(t) && runnable(t); if (inStep) mine = mine.filter(b => b.topicId !== item.topicId || !inStep(b.id)); }
-  const out: Left[] = []; for (const b of mine) if (!settled(b, versionOf(live, b)) && !(await callsOf(b, ids)).has(r.targetId)) out.push({ id: b.id, kind: b.kind, name: b.name, projectId: b.projectId }); return out;
+  const on = leansOn(r, all), calls = [...(await callsOf(item, ids)).values()].filter(b => ids.has(b.id)), reads = (await on.reads(item.id)).filter(i => !calls.some(b => b.id === i)); if (!calls.length && !reads.length) return [];
+  const sent = await along(r, all, on), read = await Promise.all(reads.filter(i => sent.has(i)).map(i => bodyOf('rule', i)));
+  let mine = [...calls.filter(b => sent.has(b.id)).map(b => ({ b, why: 'calls' as First['why'] })), ...read.flatMap(b => (b ? [{ b, why: 'reads' as First['why'] }] : []))]; if (!mine.length) return [];
+  const live = await approved([...mine.map(x => x.b), item]); if (!versionOf(live, item) && item.topicId) { const t = await prisma.topic.findFirst({ where: { id: item.topicId, deletedAt: null } }); const inStep = t && !keptOf(t) && runnable(t); if (inStep) mine = mine.filter(({ b }) => b.topicId !== item.topicId || !inStep(b.id)); }
+  const out: First[] = []; for (const { b, why } of mine) if (!settled(b, versionOf(live, b)) && !(await on.reaches(b.id, r.targetId))) out.push({ id: b.id, kind: b.kind, name: b.name, projectId: b.projectId, why }); return out;
 }
 /** Their names, in quotes; the ones this person may not open are only counted. */
 async function namesFor(all: Left[], user: AuthUser): Promise<{ names: string[]; others: number }> {
@@ -174,7 +183,11 @@ export async function withoutWords(left: Left[], user: AuthUser): Promise<string
   return `without ${names.length ? `the draft${n > 1 ? 's' : ''} of ${said}${others ? ` and ${others} you cannot open` : ''}` : `${others} draft${n > 1 ? 's' : ''} you cannot open`}, which ${n > 1 ? 'are' : 'is'} no part of this request`;
 }
 /** What has to be approved before this one, in words. */
-export async function firstWords(left: Left[], user: AuthUser): Promise<string> {
-  const { names, others } = await namesFor(left, user); const n = names.length + others; if (!n) return '';
-  return `it calls ${[...names, ...(others ? [`${others} rule${others > 1 ? 's' : ''} you cannot open`] : [])].join(' and ')}, which ${n > 1 ? 'wait' : 'waits'} for approval too: approve ${n > 1 ? 'those' : 'that one'} first`;
+export async function firstWords(left: First[], user: AuthUser): Promise<string> {
+  const say = async (why: First['why']) => {
+    const { names, others } = await namesFor(left.filter(x => x.why === why), user); const n = names.length + others; if (!n) return '';
+    const said = [...names, ...(others ? [`${others} rule${others > 1 ? 's' : ''} you cannot open`] : [])].join(' and ');
+    return `it ${why === 'calls' ? `calls ${said}` : `uses what ${said} work${n > 1 ? '' : 's'} out`}, which ${n > 1 ? 'wait' : 'waits'} for approval too: approve ${n > 1 ? 'those' : 'that one'} first`;
+  };
+  return [await say('calls'), await say('reads')].filter(Boolean).join('; ');
 }
