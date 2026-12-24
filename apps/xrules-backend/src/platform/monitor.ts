@@ -188,8 +188,8 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
   }
   if (rule.metric === 'key_expiring') {
     const proj = await prisma.project.findUnique({ where: { id: p } });
-    const ks = await prisma.apiKey.findMany({ where: { workspaceId: proj!.workspaceId, active: true, expiresAt: { not: null, lte: new Date(Date.now() + rule.threshold * 86400_000) } } });
-    return { value: ks.length ? rule.threshold : 0, message: ks.map(k => `${k.name} expires ${k.expiresAt!.toISOString().slice(0, 10)}`).join(', ') || 'none' };
+    const ks = await (await import('../services/apikey-life.js')).endingKeys(proj!.workspaceId, rule.threshold);
+    return { value: ks.length ? rule.threshold : 0, message: ks.join(', ') || 'none' };
   }
   if (rule.metric === 'nightly_tests_failed') {
     // the last finished run of each suite: one that passes does not hide another that failed

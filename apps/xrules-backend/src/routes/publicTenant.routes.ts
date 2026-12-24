@@ -12,6 +12,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { prisma } from '../config/database.js';
 import { keyReach, keyReaches, keyRefusal, validateApiKey } from '../services/apikeys.service.js';
 import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
+import { tookPlaceOf } from '../services/apikey-life.js';
 import { callerText } from '../platform/served.js';
 import { handler as gateway } from './gateway.routes.js';
 
@@ -160,8 +161,8 @@ r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
     const pid = e.projectId ? e.projectId : e.ruleId ? (await prisma.rule.findUnique({ where: { id: e.ruleId }, select: { projectId: true } }))?.projectId
       : e.flowId ? (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { projectId: true } }))?.projectId : null;
     if (!(await keyReaches({ workspaceId: k.workspaceId }, pid))) return notFound(res);
-    // the key that made the decision may read it back; other keys need the read scope, and stay inside their projects and APIs
-    if (e.apiKeyId !== k.keyId) {
+    // the key that made the decision may read it back, and so may the one that replaced it; other keys need the read scope, and stay inside their projects and APIs
+    if (e.apiKeyId !== k.keyId && !(await tookPlaceOf(e.apiKeyId, k))) {
       if (!k.scopes?.includes('read') || !(await keyReaches(k, pid))) return notFound(res);
       if ((k.specIds?.length || k.operationIds?.length) && !k.operationIds?.includes(e.operationId)
         && !(e.operationId && k.specIds?.includes((await prisma.apiOperation.findUnique({ where: { id: e.operationId }, select: { specId: true } }))?.specId))) return notFound(res);
