@@ -610,7 +610,7 @@ pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
             let y = eval(b, s, fl);
             match *op {
                 "+" => js::add(&x, &y),
-                "-" => V::F(js::to_number(&x) - js::to_number(&y)),
+                "-" => minus(&x, &y),
                 "*" => V::F(js::to_number(&x) * js::to_number(&y)),
                 "/" => V::F(js::to_number(&x) / js::to_number(&y)),
                 "%" => V::F(js::to_number(&x) % js::to_number(&y)),
@@ -850,6 +850,22 @@ pub fn pick_arm(arms: &[(String, f64)], key: &str, seed: &str) -> String {
     }
     arms[arms.len() - 1].0.clone()
 }
+/// table-eval `__minus`: the days between two dates; a date less a value that was not sent is no number
+fn minus(x: &V, y: &V) -> V {
+    let told = |v: &V| matches!(v, V::D(_) | V::S(_));
+    let none = |v: &V| v.is_nullish() || v.is_empty_str();
+    if told(x) || told(y) {
+        let (a, b) = (super::table::day_of(x), super::table::day_of(y));
+        if let (Some(a), Some(b)) = (a, b) {
+            return V::F(js::js_round((a - b) / js::DAY));
+        }
+        if (told(x) && a.is_some() && none(y)) || (told(y) && b.is_some() && none(x)) {
+            return V::F(f64::NAN);
+        }
+    }
+    V::F(js::to_number(x) - js::to_number(y))
+}
+
 fn as_word_value_untyped(v: V) -> V {
     super::table::as_word_value(v, None)
 }

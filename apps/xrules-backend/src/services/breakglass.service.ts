@@ -176,6 +176,7 @@ export async function emergencyFix(body: { projectId: string; ruleId: string; de
   const proj = await prisma.project.findUnique({ where: { id: rule.projectId }, select: { workspaceId: true } });
   const s = await activeSession(proj!.workspaceId, user.userId);
   if (!s) throw new ForbiddenError('Changes in PROD need a fix session (System Administrator, break-glass)');
+  if (String(rule.status) === 'ARCHIVED') throw new ValidationError(`"${rule.name}" is archived: restore it first`);
   const rel = await import('./releases.service.js');
   const prod = await prisma.environment.findFirst({ where: { projectId: rule.projectId, slug: { equals: 'prod', mode: 'insensitive' } } });
   const stamp = localStamp(new Date(), true); // release names are unique: keep seconds

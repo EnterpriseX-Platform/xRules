@@ -94,7 +94,7 @@ export async function draftRuns(of: string | { topicId: string | null; items: Bo
     if (b.type === 'SCRIPT' && !solved(String(b.content?.source ?? ''), b.vars).sure) known = false;
     if (!known) { sure = false; idle.forEach(r => call(b, r)); if (!given) { given = true; idle.forEach(r => add(r)); } }
     for (const { kind, ref } of callsIn(b)) {
-      const key = `${b.projectId}|${kind}|${ref}`; let get = found.get(key); if (!get) found.set(key, get = resolveRef<any>(kind, b.projectId, ref).catch(() => null)); const x = await get; if (!x) { missing.add(key); continue; }   // nothing by that name: the run fails there
+      const key = `${b.projectId}|${kind}|${ref}`; let get = found.get(key); if (!get) found.set(key, get = resolveRef<any>(kind, b.projectId, ref).catch(() => null)); const x = await get; if (!x || (kind === 'rule' && String(x.status) === 'ARCHIVED')) { missing.add(key); continue; }   // nothing by that name, or archived: the run fails there
       if (kind === 'rule') { const r = ofRule(x); call(b, r); add(r); continue; }
       call(b, { ...ofFlow(x), called: true }); if (seen.has(`flow:${x.id}|called`)) continue; const v = await prisma.flowVersion.findFirst({ where: { flowId: x.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } });
       if (v) add({ ...ofFlow({ ...x, graph: v.graph }), called: true }, '|called');

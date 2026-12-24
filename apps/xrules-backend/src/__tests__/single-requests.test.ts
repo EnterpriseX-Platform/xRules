@@ -1,6 +1,10 @@
 // npx tsx --test src/__tests__/single-requests.test.ts
 // The request of one rule or one flow is judged on what goes live with it: as it was sent, with the approved version of everything it calls and of the
 // product around it. A draft of a colleague neither holds it up nor lets it through, and a step that sends runs once. A server of this test counts the calls.
+import * as rules from '../services/rules.service.js';
+import * as flows from '../services/flows.service.js';
+import { emergencyFix } from '../services/breakglass.service.js';
+import * as ops from '../platform/ops.js';
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -325,4 +329,43 @@ for (const what of ['reason', 'setting'] as const) test(`a called rule sent by i
   get('testCase', 'k').lastResult = null; get('testCase', 'k').lastStatus = 'PENDING'; await testing.runAsked('topic', 't1', ann, { request: r }); assert.deepEqual(await blocks(r, paul), [], JSON.stringify(Object.values(get('testCase', 'k').lastResult?.onRequest ?? {})));
   // what is changed in it meanwhile is another content
   if (what === 'reason') get('reasonCode', 'R7').outcome = 'Decline'; else get('productSetting', 'cut').values = { Loan: 900 }; assert.match((await blocks(r, paul)).join(), /not run on this change yet/); await testing.runAsked('topic', 't1', ann, { request: r }); assert.match((await blocks(r, paul)).join(), /1 of 1 test cases fail/);
+});
+
+test('a rule that calls an archived one: a pass from before is out of date, a new run fails, and it is not approved', async () => {
+  const { ann, paul } = await product({ a: 'return {}' }); draft('a', calls_); kase('k', 'rule', 'a', [eq('y', 1)]); assert.equal((await run('rule', 'a')).passed, 1);
+  const r = await send('a', ann); assert.deepEqual(await blocks(r, paul), []);
+  get('rule', 'calc').status = 'ARCHIVED'; assert.match((await blocks(r, paul)).join(), /have to be run once more/);
+  assert.equal((await run('rule', 'a')).passed, 0); assert.match(get('testCase', 'k').lastResult.checks[0].message, /"calc" is archived/);
+  assert.match((await blocks(r, paul)).join(), /1 of 1 test cases fail/); await assert.rejects(gov.decide(r, 'APPROVED', undefined, paul), /1 of 1 test cases fail/);
+  get('rule', 'calc').status = 'PUBLISHED'; assert.equal((await run('rule', 'a')).passed, 1); assert.deepEqual(await blocks(r, paul), []);
+});
+
+for (const kind of ['rule', 'flow'] as const) test(`an archived ${kind} is not sent, approved or published, though its cases pass`, async () => {
+  const { ann, paul } = await product({ a: 'return { p: 1 }' }); const type = kind === 'rule' ? 'rule' : 'decision_flow', id = kind === 'rule' ? 'a' : 'f', why = new RegExp(`"${id}" is archived: restore it first`);
+  if (kind === 'rule') draft('a', 'return { p: 2 }'); else { flow('f', graph(sets(1)), { topicId: null }); Object.assign(get('flow', 'f'), { status: 'DRAFT', graph: graph(sets(2)) }); }
+  kase('k', type, id, [{ kind: 'max_ms', value: 100000 }]); assert.equal((await run(type, id)).passed, 1); const r = await send(id, ann, type); assert.deepEqual(await blocks(r, paul), []);
+  get(kind, id).status = 'ARCHIVED'; assert.match((await blocks(r, paul)).join(), why); await assert.rejects(gov.decide(r, 'APPROVED', undefined, paul), why); assert.equal(get(kind, id).status, 'ARCHIVED');
+  await gov.withdraw(r, undefined, ann); const plain = (e: any) => e.statusCode === 400 && why.test(e.message); await assert.rejects(gov.submit({ targetType: type, targetId: id }, ann), plain);
+  await assert.rejects(kind === 'rule' ? rules.publishRule(id, ann) : flows.publishFlow(id, undefined, ann), plain); assert.equal(get(kind, id).status, 'ARCHIVED');
+});
+
+test('an emergency fix of an archived rule stops before anything is written', async () => {
+  const { ann } = await product({ a: 'return { p: 1 }' }); get('rule', 'a').status = 'ARCHIVED'; const w = get('workspace', 'ws1'), now = new Date().toISOString();
+  w.settings = { ...w.settings, breakglass: { members: ['ann'], sessions: [{ id: 's', userId: 'ann', email: 'ann@x', reason: 'x', minutes: 60, status: 'ACTIVE', requestedAt: now, startedAt: now, expiresAt: new Date(Date.now() + 3600000).toISOString() }] } };
+  await assert.rejects(emergencyFix({ projectId: 'p1', ruleId: 'a', definition: { source: 'return { p: 9 }' } }, ann), /"a" is archived: restore it first/);
+  assert.equal(db('release').length, 0); assert.deepEqual(get('rule', 'a').definition, { source: 'return { p: 1 }' });
+});
+
+test('an archived rule with passing cases of its own is not sent with its product', async () => {
+  const { ann } = await product({ a: 'return { p: 1 }', b: 'return { q: 1 }' }); draft('a', 'return { p: 2 }'); kase('k', 'topic', 't1', [eq('p', 2)]); kase('own', 'rule', 'b', [eq('q', 1)]);
+  get('rule', 'b').status = 'ARCHIVED'; await run('topic', 't1'); assert.equal((await run('rule', 'b')).passed, 1);
+  const ready = await topics.readiness('t1', ann); assert.deepEqual([ready.changed, ready.left], [['a'], []], JSON.stringify(ready.blocks));
+  await topics.submitProduct('t1', {}, ann); await idle(); assert.ok(!db('reviewRequest').some(r => r.targetId === 'b')); assert.equal(get('rule', 'b').status, 'ARCHIVED');
+});
+
+test('the test run of a project leaves out the cases of archived rules and flows', async () => {
+  const { ann } = await product({ a: calls_ }); kase('k', 'topic', 't1', [eq('y', 1)]); const away = { topicId: null, status: 'ARCHIVED' };
+  rule('gone', 'return { x: 1 }', away, false); rule('old', 'return { y: (await DR.solve("gone", input)).x }', away, false); flow('oldf', graph(sets(1)), away);
+  kase('k1', 'rule', 'gone', [eq('x', 1)]); kase('k2', 'rule', 'old', [eq('y', 1)]); kase('k3', 'decision_flow', 'oldf', [{ kind: 'max_ms', value: 100000 }]);
+  const r = await ops.runSuites('p1', ann); assert.deepEqual([r.total, r.passed, r.ok], [1, 1, true], JSON.stringify(r.results));
 });

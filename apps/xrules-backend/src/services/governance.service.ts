@@ -31,9 +31,16 @@ function covers(approved: any, now: any) {
   return !now.liveExtras || extras(now.liveExtras) === extras(now);
 }
 
+/** Why an archived rule or flow cannot be sent or go live: its test cases say nothing about callers, who do not get it. */
+async function archived(targetType: string, targetId: string): Promise<string | null> {
+  const at = { where: { id: targetId }, select: { name: true, status: true } };
+  const x = targetType === 'rule' ? await prisma.rule.findUnique(at) : targetType === 'decision_flow' ? await prisma.flow.findUnique(at) : null;
+  return x && String(x.status) === 'ARCHIVED' ? `"${x.name}" is archived: restore it first` : null;
+}
 /** judged: an approver just approved it, and its test cases counted there on what goes live with it (approvalGate). They are not run again here, on a
  *  working copy that holds the drafts of others, and nothing is sent once more. */
 export async function assertPublishable(projectId: string, targetType: string, targetId: string, _user: AuthUser, judged = false) {
+  const gone = await archived(targetType, targetId); if (gone) throw new ValidationError(gone);
   if (!judged) await (await import('../platform/testing.js')).assertTestsPass(targetType, targetId);
   if (!(await reviewRequired(projectId))) return;
   // in a fix session a System Administrator may put a fix live without a separate approval when the owner allows self-approval
@@ -80,6 +87,8 @@ const versions = () => import('../platform/version-requests.js');
 
 /** together: one of the requests of one submission; whoever makes them starts the runs of their test cases when all of them are there. */
 export async function submit(data: { targetType: string; targetId: string; note?: string; evidence?: any; to?: string }, user: AuthUser, together?: string) {
+  // without an id a lookup fails inside the database client, or finds the first product there is
+  if (typeof data?.targetId !== 'string' || !data.targetId.trim()) throw new ValidationError('targetId is missing: say what is sent for approval');
   // a release into a stage ticked Approval: asked by whoever may release, decided by somebody else
   const moving = data.targetType === 'release_promote' ? await (await import('../platform/promotion.js')).askToMove(data.targetId, String(data.to || ''), user) : null;
   const t = moving ?? await snapshotOf(data.targetType, data.targetId);
@@ -87,6 +96,7 @@ export async function submit(data: { targetType: string; targetId: string; note?
   const { areaOf, assertCan } = await import('./access.service.js');
   const ar = await areaOf(data.targetType, data.targetId);
   if (moving) data = { ...data, evidence: moving.evidence }; else await assertCan(user, ar.area, 'submit', { ...ar, projectId: t.projectId });
+  const gone = await archived(data.targetType, data.targetId); if (gone) throw new ValidationError(gone);
   if (data.targetType === 'topic' && !(await (await import('../platform/product-live.js')).productChanged(data.targetId)).changed) throw new ValidationError('Nothing to approve: callers already get this product as it is here');
   if (isVersion(data.targetType)) {
     const { askFor, usesRequests } = await versions();
@@ -402,6 +412,7 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
     const before = itself ? await firstWords(await approvedFirst(r), user) : ''; if (before) blocks.push(before);
   }
   if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
+  const gone = await archived(r.targetType, r.targetId); if (gone) blocks.push(gone);
   if (r.targetType === 'experiment') {
     const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, settings: true, deletedAt: true } });
     if (!e || e.deletedAt) blocks.push('the challenger was removed');

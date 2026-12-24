@@ -282,6 +282,19 @@ test('a roll back that fails is told, and the units after it still get their tur
   // with a release to go back to, it goes back: the last one that was not revoked
   release('R0', { status: 'REVOKED' }); a.history = [{ releaseId: 'R1' }, { releaseId: 'R0' }, { releaseId: 'R2' }]; await units.checkWatches(); assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.equal(units1()['scorecard:a'].watch, null);
 });
+
+test('the watch after a go-live counts the calls of published APIs this release answered here; an answer that says no outcome moves no approval rate', async () => {
+  release('R1'); release('R2'); const unit = 'product:Gold Card';
+  env('live', 'Live', { overrides: { units: { [unit]: { releaseId: 'R2', history: [{ releaseId: 'R1' }, { releaseId: 'R2' }], watch: { releaseId: 'R2', since: minutes(-5), until: minutes(20), autoRollback: false, by: 'ops', alerts: [] } } } } });
+  const calls = (id: string, n: number, o: any = {}) => { for (let i = 0; i < n; i++) db('execution').push({ id: `${id}${i}`, environment: 'UAT', targetType: 'operation', lineage: { releaseId: 'R2', releaseEnv: 'Live' }, status: 'SUCCESS', duration: 5, output: { status: 200, body: { outcome: 'Approve' } }, createdAt: new Date(), ...o }); };
+  // the release before: 25 runs from the Studio an hour ago, all approved
+  calls('before', 25, { environment: 'Live', targetType: 'release', lineage: { releaseId: 'R1' }, output: { outcome: 'Approve' }, createdAt: new Date(minutes(-60)) });
+  calls('ok', 12); calls('no', 3, { output: { status: 200, body: { outcome: 'Decline' } } }); calls('mute', 5, { output: { status: 200, body: { limit: 5 } } }); calls('bad', 5, { status: 'FAILED', output: null });
+  calls('elsewhere', 3, { lineage: { releaseId: 'R2', releaseEnv: 'Other' } }); calls('pinned', 3, { lineage: { releaseId: 'R2' } }); calls('try', 3, { targetType: 'test' });
+  await units.checkWatches(); const w = units1()[unit].watch;
+  assert.deepEqual([w.last.calls, w.last.told, w.last.errorRate, w.last.approvalRate], [25, 15, 0.2, 0.8]);
+  assert.deepEqual(w.alerts.map((a: any) => a.message), ['Error rate 20.0% is over 5.0%']);   // 15 answers are too few to compare
+});
 test('the lines of an edit are put into the table as it is now, and the answer says when that is not the one they were made from', async () => {
   const line = (id: string, out: number) => ({ id, inputs: [`= ${id}`], outputs: [out] }); const def = { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }] };
   rule('tbl', { type: 'DECISION_TABLE', status: 'DRAFT', topicId: null, definition: { ...def, rules: [line('a', 1), line('b', 4)] } }); const at = new Date(get('rule', 'tbl').updatedAt);

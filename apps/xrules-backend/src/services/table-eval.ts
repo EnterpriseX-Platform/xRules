@@ -206,6 +206,15 @@ export const DATE_FUNCS = {
   MONTHS: (a: any, b?: any) => { const x = toDate(a), y = b === undefined ? today() : toDate(b); return x && y ? (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + (y.getUTCMonth() - x.getUTCMonth()) - (y.getUTCDate() < x.getUTCDate() ? 1 : 0) : null; },
   YEARS: (a: any, b?: any) => { const m = DATE_FUNCS.MONTHS(a, b); return m === null ? null : Math.floor(m / 12); },
   ADD_DAYS: (a: any, n: any) => { const x = toDate(a); return x ? new Date(x.getTime() + Number(n) * DAY) : null; },
+  /** "-" in a formula: the days between two dates, as DAYS(y, x). A date less a value that was not sent is no number. The same rule stands in the Rust engine (src/sim/expr.rs `minus`) and in the Studio (lib/expr.ts `minus`). */
+  __minus: (x: any, y: any): number => {
+    const told = (v: any) => v instanceof Date || typeof v === 'string', none = (v: any) => v === null || v === undefined || v === '';
+    if (told(x) || told(y)) {
+      const a = dayOf(x), b = dayOf(y); if (a !== null && b !== null) return Math.round((a - b) / DAY);
+      if ((told(x) && a !== null && none(y)) || (told(y) && b !== null && none(x))) return NaN;
+    }
+    return x - y;
+  },
   ...TEXT_FUNCS,
   TEXT: (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v ?? '')),
   // two lists read side by side: codes "003:004" with dates "20251015:20251101" (code k goes with date k)

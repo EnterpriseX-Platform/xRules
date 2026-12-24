@@ -103,7 +103,11 @@ router.get('/ready', async (_req, res) => {
   try { const { prisma } = await import('../config/database.js'); await prisma.$queryRawUnsafe('SELECT 1'); res.json({ ready: true }); }
   catch (e: any) { res.status(503).json({ ready: false, error: e.message }); }
 });
-router.get('/metrics', async (_req, res) => { const { metricsText } = await import('../platform/monitor.js'); res.type('text/plain').send(await metricsText()); });
+// For monitoring inside the cluster, which calls the pod itself. What comes through an ingress carries the headers a proxy adds: to the outside this address does not exist.
+router.get('/metrics', async (req, res) => {
+  if (req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']) { res.status(404).json({ error: 'not found' }); return; }
+  const { metricsText } = await import('../platform/monitor.js'); res.type('text/plain').send(await metricsText());
+});
 router.post('/hooks/:slug', async (req, res) => {
   const { webhook } = await import('../platform/triggers.js');
   const r = await webhook(req.params.slug, req.headers['x-hook-token'] as string | undefined, req.body);

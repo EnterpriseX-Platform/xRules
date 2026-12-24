@@ -391,7 +391,7 @@ export async function readiness(id: string, user: AuthUser) {
   const row = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!row) throw new NotFoundError('Product');
   await assertProjectAccess(row.projectId, user); await assertViewItem('topic', row.id, user);
   const t: any = await whole(row);
-  const ds: any[] = t.decisions || [];
+  const ds: any[] = (t.decisions || []).filter((d: any) => d.status !== 'archived');   // archived: it runs nowhere, so nothing of it is sent
   const blocks: string[] = [];
   if (!ds.length) blocks.push('the product has no steps');
   if (t.shape === 'steps') for (const st of (t.stages || []) as any[]) if (!(st.items || []).length) blocks.push(`step "${st.name}" is empty`);

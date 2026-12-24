@@ -13,7 +13,7 @@ import { RequestData } from '@/components/topic/RequestData';
 import { AskForData } from '@/components/vocab/AskForData';
 import { missingName, putField, suggest, take, type Offer, type Suggestion } from '@/lib/suggest';
 import { WorkArea } from '@/components/ui/frame';
-import { compileExpr, getter, pathsOf, asWordValue } from '@/lib/expr';
+import { compileExpr, getter, pathsOf, asWordValue, minus, minusCalls } from '@/lib/expr';
 import { wordsInline } from '@/lib/formulaWords';
 import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
 import { useTopicMakes } from '@/lib/topicMakes';
@@ -82,6 +82,7 @@ const F: Record<string, any> = {
   MONTHS: (a: any, b?: any) => { const x = toDate(a), y = b === undefined ? F.TODAY() : toDate(b); return x && y ? (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + (y.getUTCMonth() - x.getUTCMonth()) - (y.getUTCDate() < x.getUTCDate() ? 1 : 0) : null; },
   YEARS: (a: any, b?: any) => { const m = F.MONTHS(a, b); return m === null ? null : Math.floor(m / 12); },
   ADD_DAYS: (a: any, n: any) => { const x = toDate(a); return x ? new Date(x.getTime() + Number(n) * 86400000) : null; },
+  __minus: minus,
   SPLIT: (v: any, sep: any = ':') => (Array.isArray(v) ? v : txt(v).split(txt(sep) || ':').map((x: string) => x.trim()).filter((x: string) => x !== '')),
   CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map((x: any) => txt(x).trim()).includes(txt(v).trim()) : textHas(txt(list), txt(v))),
   ITEM: (list: any, i: any, sep: any = ':') => { const xs = Array.isArray(list) ? list : txt(list).split(txt(sep) || ':').map((x: string) => x.trim()); const k = Number(i); return !isNaN(k) && k >= 1 ? xs[k - 1] ?? null : k < 0 ? xs[xs.length + k] ?? null : null; },
@@ -115,7 +116,7 @@ function toDate(v: any): Date | null {
 const getPath = readPath;
 // the same formula language as the API: if … then … else, quoted text, words with dots and spaces
 function evaluate(expr: string, scope: Record<string, any>, words: string[] = []) {
-  const code = compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F));
+  const code = minusCalls(compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F)));
   // eslint-disable-next-line no-new-func
   const get = getter(scope);
   return new Function('__get', 'Math', ...Object.keys(F), `"use strict"; return (${code});`)((p: string) => asWordValue(get(p)), Math, ...Object.values(F));

@@ -15,11 +15,19 @@ Answers that looked right and were not. **Before upgrading**, run the test cases
 - **For each** stopped after 1,000 items and a **database lookup** after 1,000 rows without a word. For each takes 10,000 items and the lookup 1,000 rows, both can be raised in the step, and more than that is an error of the step
 - A decision tree deeper than 100 questions gave an empty answer
 - "Every line with its result" inside a product also took the values of lines that did not match; its Else line now gives its result when no other line matches
+- **A date less a date** in a formula gave no number, or milliseconds with `DATE( )`, and 0 inside ROUND, SUM, MAX or IF. It is the days between them in every form: `(Paid date - Due date) * 10`. A formula that divides by 86400000 must drop that. Install the engine of the same version, and run simulations of such products again
+- **The 30 minutes after a go-live** are judged on the calls of published APIs too, not only on runs from the Studio. Automatic roll back, where it is on, reacts to them: a product with slow lookups may need a higher limit for the time a call takes. The approval rate is compared only where enough answers say an outcome
+- **An archived rule or flow** cannot be sent for approval, published or called in a test: restore it first. A test case that passed because a rule calls an archived one now fails, as the live call did. Cases of archived items are left out of the test run of a project
+- Sending something for approval without saying what is a plain error (400)
+- `/metrics` answers inside the cluster only: read it at the Service or the pod, not through the public address
+- Failed background jobs are removed after 90 days; the newest failure of each queue stays
+- A script in a language that does not run here is refused when it is saved, imported or published
 - `^` in a formula is a power; it was a bitwise operation. A minus before it needs brackets: `(-a) ^ 2`
 - DMN import tells when the hit policies UNIQUE and OUTPUT ORDER change their meaning, and export writes a power as DMN does
 
 ### Changed
 
+- **Import from Excel into a table** first shows what it would change: lines new, changed with the old and the new value, removed and unchanged. Nothing is saved, and no new data is created, before the last button
 - **One menu open at a time**: on a narrow window the side menu no longer lies over the open project menu; the app switcher, project, notifications, account, search and assistant close each other
 - **Change history has numbered pages**, and sign-ins are left out before the pages are counted, so a page is full
 - Test results also lists a product whose saved cases fail but were never run together, and says what each product is sold as

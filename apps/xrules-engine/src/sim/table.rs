@@ -98,7 +98,7 @@ fn list(s: &str) -> Vec<String> {
     t.split(',').map(unq).filter(|x| !x.is_empty()).collect()
 }
 /// table-eval `dayOf`: the day a value names, none when it is no day of the calendar (99999999 is an amount)
-fn day_of(v: &V) -> Option<f64> {
+pub fn day_of(v: &V) -> Option<f64> {
     let d = js::to_date(v)?;
     if matches!(v, V::D(_)) {
         return Some(d);

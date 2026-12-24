@@ -81,7 +81,7 @@ export function atVersion<T>(rule: T, v: any): T {
 // ---------------------------------------------------------------- a whole product
 /** What a served topic runs, worked out once. Plain data: a batch hands it to its threads so all of them run the same versions. */
 export interface ServedPlan {
-  release: { id: string; name: string; scope: 'product' | 'environment' } | null;
+  release: { id: string; name: string; scope: 'product' | 'environment'; environment?: string } | null;
   rules: Record<string, { definition: any; ruleVariables: any; inputSchema: any; outputSchema: any; version?: number }>;
   /** flow id → its published version, the graph the release holds, or neither: the working graph (only while approval is off) */
   flows: Record<string, { version?: number; graph?: any }>;
@@ -154,7 +154,7 @@ export async function servedPlan(row: { id: string; projectId: string; product: 
   // a copy written before that was checked may name such an item: it is left out, not missed
   const absent = [...approved.values()].filter(x => ![...ruleRows, ...flowRows].some(r => r.id === x.id)).map(x => x.id); const elsewhere = { where: { id: { in: absent }, projectId: { not: row.projectId } }, select: { id: true } } as const;
   const foreign = absent.length ? (await Promise.all([prisma.rule.findMany(elsewhere), prisma.flow.findMany(elsewhere)])).flat().map(x => x.id) : [];
-  const plan: ServedPlan = { release: released ? { id: released.releaseId, name: released.release, scope: released.scope || 'product' } : null, rules: {}, flows: {}, left: [] };
+  const plan: ServedPlan = { release: released ? { id: released.releaseId, name: released.release, scope: released.scope || 'product', ...(released.environment && { environment: released.environment }) } : null, rules: {}, flows: {}, left: [] };
   // a release of the whole project holds a step that moved out since: it still answers here
   const overrides: Record<string, any> = { ...released?.overrides }; const whole = released?.scope === 'environment';
   if (kept && whole) for (const r of ruleRows) if (approved.has(r.id) && !(r.id in overrides)) { const x = (released!.items || []).find((i: any) => i.key === r.slug); if (x) overrides[r.id] = x.definition; }

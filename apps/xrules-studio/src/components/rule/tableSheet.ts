@@ -74,8 +74,11 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
     let more = prev.more;
     const cells = ic.map((i, k) => {
       if (i < 0) return prev.inputs?.[k] ?? '-'; const text = String(cellIn(v[i]) ?? '-').trim(), name = colName(cols[k]), n = known[k];
-      const end = prev.more?.[closesAt(prev, cols[k], prev.inputs?.[k])]; if (end) more = more?.filter(m => m !== end);
-      const was = prev.inputs?.[k]; if (was !== undefined && text === asIs(was, n.kind).trim()) return was;
+      const was = prev.inputs?.[k], end = prev.more?.[closesAt(prev, cols[k], was)];
+      // a range nobody touched stays as it is stored, with its end in the same place
+      if (end && text === cellShort(was, { kind: n.kind }, end.cell).trim()) return was;
+      if (end) more = more?.filter(m => m !== end);
+      if (was !== undefined && text === asIs(was, n.kind).trim()) return was;
       const got = readCond(text, n); const problem = 'problem' in got ? got.problem : got.upTo && prev.match === 'any' ? 'A range of dates needs a line where every condition must hold' : '';
       if ('problem' in got || problem) { unread.push(`Line ${at + 1}, ${label(name)} "${text}": ${problem}`); return toPaths(text) || '-'; }
       if (got.upTo) { more = [...(more || []), { name, cell: got.upTo }]; return got.cell; }

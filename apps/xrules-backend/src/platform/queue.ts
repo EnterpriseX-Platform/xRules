@@ -61,9 +61,13 @@ async function tick() {
 }
 
 // jobs stuck RUNNING (worker died) go back to READY after 10 minutes
-async function reap() {
+export async function reap() {
   await prisma.$executeRawUnsafe(`UPDATE queue_jobs SET status='READY', "lockedAt"=NULL WHERE status='RUNNING' AND "lockedAt" < now() - interval '10 minutes'`);
   await prisma.$executeRawUnsafe(`DELETE FROM queue_jobs WHERE status='DONE' AND "doneAt" < now() - interval '7 days'`);
+  // A failed job has no doneAt; runAt was set when it failed for the last time. It stays 90 days, and the newest failure of each queue
+  // stays for good: a clean-up never makes the count that monitoring reads say that a queue has no failure.
+  await prisma.$executeRawUnsafe(`DELETE FROM queue_jobs WHERE id IN (SELECT q.id FROM queue_jobs q WHERE q.status='FAILED' AND q."runAt" < now() - interval '90 days'
+    AND EXISTS (SELECT 1 FROM queue_jobs n WHERE n.queue = q.queue AND n.status='FAILED' AND n."runAt" > q."runAt") LIMIT 1000)`);
 }
 
 // ---------------------------------------------------------------- outbox

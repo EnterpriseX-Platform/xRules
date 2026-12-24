@@ -175,9 +175,9 @@ function kept(xs: number[]): Set<number> {
   const out = new Set<number>(); for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) out.add(i); return out;
 }
 /** Old and new lines that stand at the same place, paired so that the most alike come together, in order. */
-function pairRun(a: { t: string; i: number }[], b: { t: string; i: number }[]): [number, number][] {
+function pairRun(a: { t: string; i: number }[], b: { t: string; i: number }[], room: number): [number, number][] {
   if (a.length === b.length) return a.map((x, k) => [x.i, b[k].i]);
-  if (a.length * b.length > 40_000) return a.slice(0, Math.min(a.length, b.length)).map((x, k) => [x.i, b[k].i]);
+  if (a.length * b.length > Math.min(40_000, room)) return a.slice(0, Math.min(a.length, b.length)).map((x, k) => [x.i, b[k].i]);
   const best = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   const like = a.map(x => b.map(y => { const l = likeness(x.t, y.t); return l >= 0.3 ? l : -1; }));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], like[i][j] > 0 ? like[i][j] + best[i + 1][j + 1] : 0);
@@ -215,17 +215,18 @@ export function pairLines(old: Item[], now: Item[]): Row[] {
   // 3. the same place between two lines already found; a line with a name of its own is never paired with another name
     const runs = (xs: Item[], done: number[]) => { const out: { before: number; after: number; at: number[] }[] = []; let cur: number[] = []; let before = -1;
     xs.forEach((x, i) => { if (done[i] < 0) { if (!x.own) cur.push(i); } else { if (cur.length) out.push({ before, after: done[i], at: cur }); cur = []; before = done[i]; } }); if (cur.length) out.push({ before, after: -1, at: cur }); return out; };
-  const oldRuns = runs(old, to), newRuns = runs(now, from); const used = new Set<number>();
+  const oldRuns = runs(old, to), newRuns = runs(now, from); const used = new Set<number>(); let room = 200_000;   // comparisons left for the whole table: after that, line by line in place
   for (const n of newRuns) {
     // n.before and n.after are old lines; the old run between the same two has them as neighbours
     const k = oldRuns.findIndex((o, i) => !used.has(i) && ((o.at[0] - 1 === n.before && n.before >= 0) || (n.before < 0 && o.before < 0) || (n.after >= 0 && o.at[o.at.length - 1] + 1 === n.after) || (n.after < 0 && o.after < 0)));
     if (k < 0) continue; used.add(k);
-    pairRun(oldRuns[k].at.map(i => ({ t: old[i].text, i })), n.at.map(i => ({ t: now[i].text, i }))).forEach(([i, j]) => join(i, j));
+    const a = oldRuns[k].at, b = n.at; pairRun(a.map(i => ({ t: old[i].text, i })), b.map(i => ({ t: now[i].text, i })), room).forEach(([i, j]) => join(i, j));
+    if (a.length !== b.length && a.length * b.length <= Math.min(40_000, room)) room -= a.length * b.length;
   }
   // 4. rows, with the lines that changed place among the ones that kept their order
   const matched = now.map((x, j) => j).filter(j => from[j] >= 0 && now[j].ordered); const stay = kept(matched.map(j => from[j])); const moved = new Set(matched.filter((_, k) => !stay.has(k)));
   const rows: Row[] = []; const gone = new Map<number, number[]>(); let last = -1;
-  old.forEach((_, i) => { if (to[i] >= 0) last = i; else gone.set(last, [...(gone.get(last) || []), i]); });
+  old.forEach((_, i) => { if (to[i] >= 0) last = i; else { const q = gone.get(last); if (q) q.push(i); else gone.set(last, [i]); } });
   const drop = (after: number) => (gone.get(after) || []).forEach(i => rows.push({ key: `o${i}`, kind: 'removed', no: old[i].no, oldNo: old[i].no, where: old[i].where, before: alone(old[i]), after: null, code: old[i].code, depth: old[i].depth, minor: old[i].minor }));
   drop(-1);
   now.forEach((x, j) => {

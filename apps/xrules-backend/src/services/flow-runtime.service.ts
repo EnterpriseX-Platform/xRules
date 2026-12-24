@@ -77,6 +77,7 @@ function decisionSteps(trace: any[]): TraceStep[] {
       ...(x.output !== undefined && { output: clip(x.output) }), ...((bad.length || x.skipped) && { note: x.skipped || bad.map(b => b.message).join('; ') }) };
   });
 }
+const releaseIn = (r: any) => (r?.id ? { releaseId: r.id, ...(r.environment && { releaseEnv: r.environment }) } : {});
 function pushTrace(opts: FlowOptions, node: any, kind: string, t0: number, status: TraceStep['status'], extra: Partial<TraceStep> = {}) {
   if (!opts.trace) return;
   opts.trace.push({ seq: opts.trace.length + 1, nodeId: node.id, kind, label: stepLabel(node), status, ms: Date.now() - t0, ...extra,
@@ -366,7 +367,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
-        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}) };
+        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}), ...releaseIn(r.release) };
         break;
       }
 
@@ -877,7 +878,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         visited.delete(cur.id); step--; continue;
       }
       // a product that could not decide: the trace keeps its steps; its half-made answer goes nowhere
-      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
+      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
       if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }

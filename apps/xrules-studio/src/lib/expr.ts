@@ -91,6 +91,41 @@ export function compileExpr(src: string, paths: string[] = [], funcs: string[] =
   return s.replace(/\u0002(\d+)\u0002/g, (_m, i) => `__get(${JSON.stringify(ps[+i])})`).replace(/\u0001(\d+)\u0001/g, (_m, i) => strs[+i]);
 }
 
+/** The day a value names, null when it is no day of the calendar (99999999 is an amount). As table-eval.ts `dayOf` of the API. */
+function dayOf(v: any): number | null {
+  if (v instanceof Date) return isNaN(+v) ? null : +v;
+  const s = String(v ?? '').trim(), dmy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/), m = dmy ? [dmy[3], dmy[2], dmy[1]] : (s.match(/^(\d{4})(\d{2})(\d{2})$/) || s.match(/^(\d{4})-(\d{2})-(\d{2})/))?.slice(1); if (!m) return null;
+  const d = new Date(Date.UTC(+m[0], +m[1] - 1, +m[2])); return d.getUTCMonth() === +m[1] - 1 && d.getUTCDate() === +m[2] ? +d : null;
+}
+/** "-" in a formula, as `__minus` in table-eval.ts of the API: the days between two dates, else the numbers. */
+export const minus = (x: any, y: any): number => {
+  const told = (v: any) => v instanceof Date || typeof v === 'string', none = (v: any) => v === null || v === undefined || v === '';
+  if (told(x) || told(y)) {
+    const a = dayOf(x), b = dayOf(y); if (a !== null && b !== null) return Math.round((a - b) / 86400000);
+    if ((told(x) && a !== null && none(y)) || (told(y) && b !== null && none(x))) return NaN;
+  }
+  return x - y;
+};
+/** Compiled code where every "a - b" is __minus(a,(b)), since the browser's own "-" knows no dates. Texts, patterns and signs stay, and so does what is wrong in it. */
+export function minusCalls(code: string): string {
+  const t = code.match(/(?<=(?:^|[(,?:&|=!])\s*)\/(?:[^/\\\n]|\\.)+\/[a-z]*|"(?:[^"\\]|\\.)*"|(?:\d[\d.]*|\.\d+)(?:e[+-]?\d+)?|[\w$.]+|\?\.(?!\d)|\*\*|[<>!=]=?=?|&&|\|\||\s+|[^]/gi) || []; let i = 0;
+  const part = (): string => {
+    let out = '', sum = '', open = false, value = false;   // sum: what stands left of the next minus; value: a value ended just before, so a minus takes away
+    const close = () => { if (open) sum += '))'; open = false; };
+    while (i < t.length && !/^[)\]}]$/.test(t[i])) {
+      const x = t[i++];
+      if (/^\s+$/.test(x)) sum += x;
+      else if (/^[([{]$/.test(x)) { sum += x + part() + (t[i++] ?? ''); value = true; }
+      else if (x === '-' && value) { close(); sum = `__minus(${sum},(`; open = true; value = false; }
+      else if (x === '+' && value) { close(); sum += x; value = false; }
+      else if (/^(?:[,?:]|[<>]=?|[!=]==?|&&|\|\|)$/.test(x)) { close(); out += sum + x; sum = ''; value = false; }
+      else { sum += x; value = /^(?:["\w$.]|\/.)/.test(x); }
+    }
+    close(); return out + sum;
+  };
+  const done = part(); return done + t.slice(i).join('');   // a stray ")" stays, the browser reports it
+}
+
 /** Read a word: a flat key ("Application.Call Type") or a path through nested objects. */
 export function getter(scope: any) {
   return (p: string) => {

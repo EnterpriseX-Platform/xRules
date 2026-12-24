@@ -37,9 +37,9 @@ function productTrace(trace: any[] | undefined): TraceStep[] {
   });
 }
 /** The product a flow decided for (its Product decision step, also inside a sub-flow) and the side of a running experiment that answered. */
-export function productIn(trace: TraceStep[] | undefined): { topicId?: string; arm?: string } {
+export function productIn(trace: TraceStep[] | undefined): { topicId?: string; arm?: string; releaseId?: string; releaseEnv?: string } {
   for (const t of trace || []) {
-    if (t.output?.topicId) return { topicId: String(t.output.topicId), ...(t.output.arm && { arm: String(t.output.arm) }) };
+    if (t.output?.topicId) return { topicId: String(t.output.topicId), ...(t.output.arm && { arm: String(t.output.arm) }), ...(t.output.releaseId && { releaseId: String(t.output.releaseId) }), ...(t.output.releaseEnv && { releaseEnv: String(t.output.releaseEnv) }) };
     const below = productIn(t.children); if (below.topicId) return below;
   }
   return {};
@@ -87,7 +87,7 @@ export async function keepRow(data: any): Promise<string | null> {
 export interface Caller { apiKeyId?: string; requestId?: string; ip?: string; ua?: string }
 export interface Decision {
   id?: string; topicId: string; projectId: string; input: any; ms: number; caller?: Caller;
-  output?: any; trace?: any[]; release?: { id: string; name: string } | null; experiment?: { id: string; arm: string } | null;
+  output?: any; trace?: any[]; release?: { id: string; name: string; environment?: string } | null; experiment?: { id: string; arm: string } | null;
   /** the error, when there is no decision */
   failed?: any;
   /** a call to one environment (units.ts): its name, and what it keeps about the release */
@@ -99,7 +99,7 @@ export function recordDecision(d: Decision): Promise<string | null> {
   const error = failed ? String(failed.message || failed) : undefined;
   // a release says which versions it holds; a challenger runs changes that have no version yet
   const versions = release || experiment?.arm === 'challenger' ? [] : (trace || []).filter((x: any) => typeof x.version === 'number' && !x.error).map((x: any) => [x.id, x.version]);
-  const lineage = { topicId: d.topicId, ...(release && { release: release.name, releaseId: release.id }), ...(experiment && { arm: experiment.arm, experimentId: experiment.id }), ...(versions.length && { versions: Object.fromEntries(versions) }),
+  const lineage = { topicId: d.topicId, ...(release && { release: release.name, releaseId: release.id, ...(release.environment && { releaseEnv: release.environment }) }), ...(experiment && { arm: experiment.arm, experimentId: experiment.id }), ...(versions.length && { versions: Object.fromEntries(versions) }),
     ...d.lineage, ...(failed && callerLineage(error, callerText(failed))) };
   return keepRow({
     ...(d.id && { id: d.id }), projectId: d.projectId, targetType: d.targetType || 'topic', input: d.input ?? {}, output: failed ? undefined : d.output ?? undefined, status: failed ? 'FAILED' : 'SUCCESS', error, duration: Math.round(d.ms),

@@ -181,6 +181,20 @@ test('a rule called by itself in a served run is its published version', async (
 // ---------------------------------------------------------------- 2. a failed step is not a decision
 const broken = { source: 'throw new Error("bureau did not answer")' };
 
+test('a call through a published API keeps which release answered and where it is live, also when a step failed', async () => {
+  const bad = await addRule({ name: 'Bureau check', type: 'SCRIPT', definition: broken });
+  const rel = (id: string, rules: any[]) => prisma.release.create({ data: { id, projectId: 'p1', name: id, status: 'PUBLISHED', manifest: { content: { topics: [{ id: topic.id }], rules, pins: [] } } } } as any);
+  const good = { key: rule.slug, definition: cut(700) };
+  await rel('rel-ok', [good]); await rel('rel-bad', [good, { key: bad.slug, definition: broken }]);
+  await prisma.environment.create({ data: { id: 'env-w', projectId: 'p1', slug: 'uat', name: 'UAT', overrides: { units: { 'product:Loan': { releaseId: 'rel-ok' } } } } } as any);
+  const { servingPin, forgetEnvironments } = await import('../platform/units.js'); const f = await api();
+  const kept = async (pin: any) => { forgetEnvironments(); const r = await servingPin.run(pin, () => call(f, { score: 710 })); return T.execution.find(x => x.id === r.executionId); };
+  const ok = await kept({ environment: 'uat' }); assert.deepEqual([ok.status, ok.lineage.releaseId, ok.lineage.releaseEnv], ['SUCCESS', 'rel-ok', 'UAT']);
+  T.environment[0].overrides.units['product:Loan'].releaseId = 'rel-bad';
+  const no = await kept({ environment: 'uat' }); assert.deepEqual([no.status, no.lineage.releaseId, no.lineage.releaseEnv], ['FAILED', 'rel-bad', 'UAT']);
+  const own = await kept({ releaseId: 'rel-ok' }); assert.deepEqual([own.lineage.releaseId, own.lineage.releaseEnv], ['rel-ok', undefined]);
+});
+
 test('a failed step: the call fails, names the step, is recorded as failed with its trace', async () => {
   await writeLive(rule, { message: 'v1', userId: 'u1' });
   const bad = await addRule({ name: 'Bureau check', type: 'SCRIPT', definition: broken });

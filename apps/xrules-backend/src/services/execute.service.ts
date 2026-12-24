@@ -10,7 +10,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
-import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
+import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
 import { approvedCatalogue, approvedWords, calledWith } from '../platform/product-live.js';
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
@@ -52,6 +52,8 @@ export async function callRule(run: Run, ref: string, payload: any): Promise<any
   const by = deeper(run);
   const target = run.projectId && ref ? await resolveRef<any>('rule', run.projectId, String(ref)) : null;
   if (!target || !(await canOpen(target.projectId, run.userId))) throw new UnknownReferenceError('Rule', String(ref));
+  // no caller gets an archived rule (servedRule): a test run that did would pass on what fails once it is live
+  if (String(target.status) === 'ARCHIVED') throw new NotPublishedError(`"${target.name}" is archived`);
   return ((await executeRule(target.id, payload || {}, {}, SYSTEM_USER, { by })) as any).output;
 }
 let solveResolverWired = false;

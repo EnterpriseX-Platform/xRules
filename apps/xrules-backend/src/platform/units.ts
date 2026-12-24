@@ -647,12 +647,18 @@ async function autoRollback(envId: string, unit: string, releaseId: string, user
     if (told) await audit(e.projectId, user, 'unit.auto-rollback.failed', releaseId, { env: e.name, unit, why, message });
   }
 }
+/** Calls that reach a release through what is live in an environment; they keep that environment as lineage.releaseEnv, their own column names the installation. */
+const CALLS = ['operation', 'topic', 'decision_flow', 'trigger', 'event'];
+/** The outcome a kept answer says: of a product, or in the body an API sent. Empty when it says none: an API may answer with other fields. */
+const outcomeIn = (o: any): string => { const b = o?.body ?? o; const v = b?.outcome ?? b?.decision?.outcome ?? b?.decision; return typeof v === 'string' ? v : ''; };
+/** told: the answers that say an outcome; the approval rate is of those. */
 async function metrics(envName: string, releaseId: string, since: Date, until?: Date) {
-  const rows = await prisma.execution.findMany({ where: { environment: envName, targetType: 'release', createdAt: { gte: since, ...(until ? { lte: until } : {}) }, lineage: { path: ['releaseId'], equals: releaseId } }, select: { status: true, duration: true, output: true }, take: 5000 });
-  const n = rows.length; if (!n) return { calls: 0, errorRate: 0, p95Ms: 0, approvalRate: null as number | null };
+  const rows = await prisma.execution.findMany({ where: { createdAt: { gte: since, ...(until ? { lte: until } : {}) }, lineage: { path: ['releaseId'], equals: releaseId },
+    OR: [{ targetType: 'release', environment: envName }, { targetType: { in: CALLS }, lineage: { path: ['releaseEnv'], equals: envName } }] }, orderBy: { createdAt: 'desc' }, select: { status: true, duration: true, output: true }, take: 5000 });
+  const n = rows.length; if (!n) return { calls: 0, told: 0, errorRate: 0, p95Ms: 0, approvalRate: null as number | null };
   const d = rows.map(r => r.duration || 0).sort((a, b) => a - b);
-  const approved = rows.filter(r => /approve/i.test(String((r.output as any)?.outcome ?? (r.output as any)?.decision ?? ''))).length;
-  return { calls: n, errorRate: rows.filter(r => r.status !== 'SUCCESS').length / n, p95Ms: d[Math.min(n - 1, Math.floor(n * 0.95))], approvalRate: approved / n };
+  const told = rows.map(r => outcomeIn(r.output)).filter(Boolean);
+  return { calls: n, told: told.length, errorRate: rows.filter(r => r.status !== 'SUCCESS').length / n, p95Ms: d[Math.min(n - 1, Math.floor(n * 0.95))], approvalRate: told.length ? told.filter(o => /approve/i.test(o)).length / told.length : null };
 }
 const planDue = (pin: any) => !!pin?.scheduled && new Date(pin.scheduled.at) <= new Date() && !(new Date(pin.scheduled.takenUntil || 0) > new Date());
 const watched = (pin: any) => !!pin?.watch && !pin.watch.ended && new Date(pin.watch.until) >= new Date(Date.now() - 60_000);
@@ -688,7 +694,7 @@ async function lookAt(e: { id: string; name: string; projectId: string }, unit: 
   if (now.calls >= th.minCalls) {
     if (now.errorRate > th.errorRate) alerts.push(`Error rate ${(now.errorRate * 100).toFixed(1)}% is over ${(th.errorRate * 100).toFixed(1)}%`);
     if (now.p95Ms > th.p95Ms) alerts.push(`p95 ${now.p95Ms} ms is over ${th.p95Ms} ms`);
-    if (base?.approvalRate != null && now.approvalRate != null && base.calls >= th.minCalls && Math.abs(now.approvalRate - base.approvalRate) > th.approvalSwing) alerts.push(`Approval rate moved from ${(base.approvalRate * 100).toFixed(1)}% to ${(now.approvalRate * 100).toFixed(1)}%`);
+    if (base?.approvalRate != null && now.approvalRate != null && base.told >= th.minCalls && now.told >= th.minCalls && Math.abs(now.approvalRate - base.approvalRate) > th.approvalSwing) alerts.push(`Approval rate moved from ${(base.approvalRate * 100).toFixed(1)}% to ${(now.approvalRate * 100).toFixed(1)}%`);
   }
   // only this watch is changed, and only if it is still the one the figures are about
   const still = await changeState(e.id, st => { const at = st.units[unit]?.watch; if (!at || at.ended || at.releaseId !== w.releaseId || at.since !== w.since) return false;
@@ -907,7 +913,7 @@ async function audit(projectId: string, user: AuthUser, action: string, id: stri
 /** An API operation's pinning for the call being served: an environment (promotion-path stage) and/or a release. */
 export const servingPin = new AsyncLocalStorage<{ environment?: string | null; releaseId?: string | null }>();
 
-type Released = { overrides: Record<string, any>; releaseId: string; release: string; scope?: 'product' | 'environment'; scorecards?: string[];
+type Released = { overrides: Record<string, any>; releaseId: string; release: string; scope?: 'product' | 'environment'; /** the environment it is live in; none when the API names the release itself */ environment?: string; scorecards?: string[];
   /** the rules and flows the release holds, as it holds them (flows: undefined in a release from before it held them) */
   items?: any[]; flows?: any[];
   /** keys of rules and flows nobody had approved when a project release was made: it does not hold them */
@@ -926,7 +932,7 @@ export async function servingOverrides(t: { id: string; projectId: string; produ
     if (op?.releaseId && !(await hasUnitContent(op.releaseId))) project = op.releaseId;                   // a whole-project release
     else {
       const slot = await loadSlot(t.projectId, envId, unit, pin.releaseId);
-      if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: r?.name || pin.releaseId, scope: 'product', items: slot.content.rules || [], flows: slot.content.flows,
+      if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: r?.name || pin.releaseId, scope: 'product', environment: op?.releaseId ? undefined : e.name, items: slot.content.rules || [], flows: slot.content.flows,
         scorecards: (slot.content.pins || []).map((x: any) => String(x.unit)).filter((x: string) => x.startsWith('scorecard:')).map((x: string) => x.slice(10)) };
     }
   }

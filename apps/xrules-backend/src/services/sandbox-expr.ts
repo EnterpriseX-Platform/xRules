@@ -169,6 +169,8 @@ function tokens(src: string, i: number, inText = false): { toks: Tok[]; i: numbe
 }
 
 const add = (a: any, b: any) => { const v = a + b; if (typeof v === 'string' && v.length > 1000) charge(v.length); return v; };
+/** "-" where a side is no number: business formulas bring __minus (table-eval.ts DATE_FUNCS), which counts days between two dates. Other expressions keep JavaScript's meaning. */
+const minus = (s: any, x: any, y: any) => (own(s, '__minus') && fine(s.__minus) ? s.__minus(x, y) : x - y);
 // operator → how tightly it binds, and what it does
 const BINARY: Record<string, [number, (a: Ex, b: Ex) => Ex]> = Object.assign(Object.create(null), {
   '??': [1, (a: Ex, b: Ex) => (e: Env) => a(e) ?? b(e)], '||': [2, (a: Ex, b: Ex) => (e: Env) => a(e) || b(e)], '&&': [3, (a: Ex, b: Ex) => (e: Env) => a(e) && b(e)],
@@ -177,7 +179,7 @@ const BINARY: Record<string, [number, (a: Ex, b: Ex) => Ex]> = Object.assign(Obj
   '<': [8, (a: Ex, b: Ex) => (e: Env) => a(e) < b(e)], '>': [8, (a: Ex, b: Ex) => (e: Env) => a(e) > b(e)], '<=': [8, (a: Ex, b: Ex) => (e: Env) => a(e) <= b(e)], '>=': [8, (a: Ex, b: Ex) => (e: Env) => a(e) >= b(e)],
   in: [8, (a: Ex, b: Ex) => (e: Env) => { const k = keyOf(a(e)), o = b(e); if (!o || typeof o !== 'object') throw new TypeError(`Cannot use 'in' operator to search for '${k}' in ${o}`); return own(o, k); }],
   '<<': [9, (a: Ex, b: Ex) => (e: Env) => a(e) << b(e)], '>>': [9, (a: Ex, b: Ex) => (e: Env) => a(e) >> b(e)], '>>>': [9, (a: Ex, b: Ex) => (e: Env) => a(e) >>> b(e)],
-  '+': [10, (a: Ex, b: Ex) => (e: Env) => add(a(e), b(e))], '-': [10, (a: Ex, b: Ex) => (e: Env) => a(e) - b(e)],
+  '+': [10, (a: Ex, b: Ex) => (e: Env) => add(a(e), b(e))], '-': [10, (a: Ex, b: Ex) => (e: Env) => { const x = a(e), y = b(e); return typeof x === 'number' && typeof y === 'number' ? x - y : minus(e.s, x, y); }],
   '*': [11, (a: Ex, b: Ex) => (e: Env) => a(e) * b(e)], '/': [11, (a: Ex, b: Ex) => (e: Env) => a(e) / b(e)], '%': [11, (a: Ex, b: Ex) => (e: Env) => a(e) % b(e)],
 });
 const UNARY: Record<string, (a: Ex) => Ex> = Object.assign(Object.create(null), {

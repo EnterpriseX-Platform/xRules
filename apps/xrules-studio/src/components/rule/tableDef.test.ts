@@ -136,6 +136,12 @@ test('a range of dates goes to Excel whole and comes back as the same two condit
   const any = { ...d, rules: [{ id: 'a', match: 'any', inputs: ['-', '> 5'] }] }; assert.deepEqual(one([[1, '2024-01-01 to 2024-06-30']], any).inputs, ['2024-01-01 to 2024-06-30', '> 5']); assert.equal('more' in one([[1, '-']], any), false);
   assert.deepEqual(linesFromSheet({ inputs: [{ name: 'x', type: 'number' }] }, [['x'], ['20 to 30']], 'add', o).def!.rules![0].inputs, ['BTW 20 AND 30']);
 });
+
+test('a range of dates nobody touched in Excel is the same line, whatever stands after its end', () => {
+  const line = { id: 'a', inputs: ['>=20240101', '> 5'], outputs: [], reasons: [], more: [{ name: 'opened', cell: '<= 20240630' }, { name: 'age', cell: '< 9' }] };
+  const d = { ...dates(), rules: [line] }; const o = { label: (p: string) => p, terms: [] };
+  assert.deepEqual(linesFromSheet(d, sheetOfLines(d, o.label), 'replace', o).def!.rules, [line]);
+});
 test('a sheet is read as a cell typed in the table is: ranges, lists, "not" and days; what nobody can read is told', () => {
   const o = { label: (p: string) => p, terms: [] }; const def = (type: string, was: any[] = []): t.TableDef => ({ inputs: [{ name: 'x', type }], outputs: [{ name: 'y' }], rules: was.map((c, i) => ({ id: `r${i}`, inputs: [c] })) });
   const read = (type: string, ...cells: any[]) => { const r = linesFromSheet(def(type), [['x'], ...cells.map(c => [c])], 'add', o); return [...r.def!.rules!.map(l => l.inputs![0]), ...(r.unread || [])]; };

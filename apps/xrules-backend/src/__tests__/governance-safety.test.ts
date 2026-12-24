@@ -253,3 +253,9 @@ test('a project administrator in no team may release here, and the journey says 
   const lead = person('lead', 'MEMBER', { project: 'ADMIN' }); const j = await journey('t1', lead); assert.equal(j.may.release, true); assert.deepEqual([j.next!.kind, j.next!.allowed], ['release', true]);
   const editor = person('editor', 'MEMBER', { project: 'EDITOR' }); assert.equal((await journey('t1', editor)).may.release, false);
 });
+
+test('something sent for approval without saying what is a plain 400, and no request is made', async () => {
+  for (const targetType of ['rule', 'decision_flow', 'topic', 'api_spec', 'release_promote', 'scorecard_version', 'model_version'])
+    for (const targetId of [undefined, null, '', '  ', 7, { not: 'x' }]) await refused(gov.submit({ targetType, targetId } as any, P.cp), 400, /targetId is missing/);
+  assert.equal(db('reviewRequest').length, 0);
+});

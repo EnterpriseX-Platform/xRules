@@ -836,7 +836,9 @@ export async function validate(projectId: string | undefined, bundle: Bundle, us
 export async function runSuites(projectId: string, user: AuthUser, failOn: 'any' | 'regressions' = 'any') {
   const p = await assertProjectAccess(projectId, user);
   const { runCase } = await import('./testing.js');
-  const cases = await prisma.testCase.findMany({ where: { projectId: p.id, deletedAt: null } });
+  // an archived rule or flow is in no release: its own cases neither count as passed nor hold one up
+  const away = { where: { projectId: p.id, status: 'ARCHIVED' as any }, select: { id: true } }; const gone = new Set((await Promise.all([prisma.rule.findMany(away), prisma.flow.findMany(away)])).flat().map(x => x.id));
+  const cases = (await prisma.testCase.findMany({ where: { projectId: p.id, deletedAt: null } })).filter(c => !gone.has(String(c.targetId)) && !gone.has(String(c.ruleId)));
   const results = [];
   for (const c of cases) { const before = c.lastStatus; const r = await runCase(c.id, user).catch((e: any) => ({ id: c.id, name: c.name, pass: false, error: String(e?.message || e) } as any)); results.push({ id: c.id, name: c.name, targetType: c.targetType, pass: r.pass, before, regression: before === 'PASS' && !r.pass }); }
   const failed = results.filter(r => !r.pass); const regressions = results.filter(r => r.regression);

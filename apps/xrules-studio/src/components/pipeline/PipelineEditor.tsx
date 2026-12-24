@@ -259,6 +259,8 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   });
   const runNow = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: () => api.post<any>(`/data/flows/${flowId}/run`), onSuccess: r => setPreview({ ...r, mode: 'run' }) });
   const runTrigger = useMutation({ mutationFn: () => api.post<any>(`/platform/triggers/${flowId}/run-now`, {}), onSuccess: r => setPreview({ ok: !r.error, mode: 'run', rowCount: undefined, error: r.error, trace: undefined, traceSteps: r.trace }), onError: (e: any) => setPreview({ ok: false, mode: 'run', error: e.message }) });
+  // back where it was, as a draft: the server finds the place
+  const restore = useMutation({ meta: { failLabel: "Couldn't restore the flow" }, mutationFn: () => api.post<any>(`/flows/${flowId}/restore`, { was: { status: 'DRAFT' } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['flow', flowId] }) });
   // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo. A flow that answers callers is refused, and the page says why
   const archive = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/flows/${flowId}/archive`, {}), onSuccess: (r: any) => {
     toastRemoved(`Archived flow ${flow?.name || ''}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any)?.topicId } }));
@@ -286,7 +288,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
   if (!flow) return <div className="page-pad">{loadError && <><Notice kind="error">Couldn't load the flow: {(loadError as Error).message}</Notice>{backHref && <Link href={backHref} className="mt-4 inline-block text-[14px] text-[#0f62fe] hover:underline">{backLabel}</Link>}</>}</div>;
 
-  const published = flow.status === 'published';
+  const published = flow.status === 'published', archived = String((flow as any).status) === 'archived';
   const liveVersion = published ? flow.version : Math.max(flow.version - 1, 0);
   const pendingReview = (flow as any)?.reviewState === 'PENDING';
   // only what the stage bar beside it does not say
@@ -324,9 +326,9 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {kind === 'decision' && <TestBadge targetType="decision_flow" targetId={flowId} onOpen={() => setCasesOpen(true)} />}
           {!readOnly && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending || locked} onClick={() => save.mutate()}>Save</button>}
           {kind === 'decision' || kind === 'trigger' || kind === 'api'
-            ? (maySubmit || pendingReview) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={(flow as any)?.reviewState} disabled={lockOn || dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}`} invalidate={[['flow', flowId]]} />
+            ? !archived && (maySubmit || pendingReview) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={(flow as any)?.reviewState} disabled={lockOn || dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}`} invalidate={[['flow', flowId]]} />
             : mayEdit && <button className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6]" disabled={publish.isPending || locked || (!dirty && published)} onClick={() => publish.mutate()}>Publish v{published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}</button>}
-          <OverflowMenu items={[{ label: 'Archive', danger: true, hidden: !(mayEdit && !published && !dirty && !pendingReview), disabled: archive.isPending, onClick: () => archive.mutate() }]} />
+          <OverflowMenu items={[{ label: 'Restore as draft', hidden: !(mayEdit && archived), disabled: restore.isPending, onClick: () => restore.mutate() }, { label: 'Archive', danger: true, hidden: !(mayEdit && !published && !archived && !dirty && !pendingReview), disabled: archive.isPending, onClick: () => archive.mutate() }]} />
         </div>
       </div>
 

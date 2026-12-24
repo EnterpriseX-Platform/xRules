@@ -466,6 +466,27 @@ mod tests {
         assert_eq!(o["plain"], json!(1600));
     }
 
+    // the same cases as src/__tests__/date-minus.test.ts of the API
+    #[test]
+    fn days_between_two_dates() {
+        let d = "__get(\"p\") - __get(\"u\")";
+        let line = |n: &str, c: String| json!({ "name": n, "code": c });
+        let step = json!({ "kind": "calc", "name": "c", "lines": [
+            line("alone", d.to_string()), line("times", format!("({}) * 10", d)), line("sum", format!("({}) + ({})", d, d)), line("weeks", format!("({}) / 7", d)),
+            line("late", format!("IF({} > 5, 1, 0)", d)), line("round", format!("ROUND(({}) / 7, 0)", d)),
+            line("made", "DATE(__get(\"p\")) - DATE(__get(\"u\"))".to_string()), line("none", "DATE(__get(\"p\")) - __get(\"gone\")".to_string()),
+            line("digits", "__get(\"q\") - __get(\"gone\")".to_string()), line("plain", "__get(\"a\") - 3".to_string()) ] });
+        let o = decide_one(
+            step,
+            json!({ "q": "date" }),
+            json!({ "p": "2025-03-01", "u": "2025-02-01", "q": "20250301", "gone": null, "a": 7 }),
+        );
+        for (k, want) in [("alone", 28), ("times", 280), ("sum", 56), ("weeks", 4), ("late", 1), ("round", 4), ("made", 28), ("plain", 4)] {
+            assert_eq!(o[k], json!(want), "{}", k);
+        }
+        assert!(o["none"].is_null() && o["digits"].is_null());
+    }
+
     #[test]
     fn js_semantics() {
         use js::*;
