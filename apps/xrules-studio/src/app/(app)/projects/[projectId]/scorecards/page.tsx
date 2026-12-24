@@ -158,10 +158,10 @@ function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; on
         <H3>{on.product}: version {d?.from ?? on.pin} to version {newest}</H3>
         {impact.isPending && <div className="text-[14px] text-[#525252]">Running the cases of the product on both versions</div>}
         {d && <>
-          <div className="text-[14px] mb-3">{d.total ? `${d.changed} of ${d.total} cases change · approval rate ${pc(d.approvalBefore)} to ${pc(d.approvalAfter)}` : 'This product has no cases yet, so the effect cannot be shown'}</div>
+          <div className="text-[14px] mb-3">{d.total ? `${d.changed} of ${d.total} cases change · approval rate ${pc(d.approvalBefore)} to ${pc(d.approvalAfter)}${d.hidden ? `, without ${d.hidden} recorded decision${d.hidden === 1 ? '' : 's'} whose data you may not see` : ''}` : 'This product has no cases yet, so the effect cannot be shown'}</div>
           {moved.length > 0 && <Table head={['Case', { label: 'Score before', right: true }, { label: 'Score after', right: true }, 'Band', 'Outcome']}>
             {moved.map((r: any) => <tr key={r.id}><Td className="!whitespace-normal">{r.name}</Td><Td className="text-right">{r2(r.scoreBefore)}</Td><Td className="text-right">{r2(r.scoreAfter)}</Td>
-              <Td>{r.bandBefore === r.bandAfter ? r.bandAfter ?? '—' : `${r.bandBefore ?? '—'} to ${r.bandAfter ?? '—'}`}</Td><Td>{r.outcomeBefore === r.outcomeAfter ? r.outcomeAfter ?? '—' : `${r.outcomeBefore ?? '—'} to ${r.outcomeAfter ?? '—'}`}</Td></tr>)}
+              <Td>{r.bandBefore === r.bandAfter ? r.bandAfter ?? '—' : `${r.bandBefore ?? '—'} to ${r.bandAfter ?? '—'}`}</Td><Td>{r.inputHidden ? 'Recorded decision: you may not see its data' : r.outcomeBefore === r.outcomeAfter ? r.outcomeAfter ?? '—' : `${r.outcomeBefore ?? '—'} to ${r.outcomeAfter ?? '—'}`}</Td></tr>)}
           </Table>}
           <div className="flex flex-wrap items-center gap-2 mt-3">
             {can('products', 'edit', { product: on.product, topicId: on.topicId }) && (approved.includes(newest)
