@@ -123,7 +123,8 @@ const HELD: [string, (u: any) => Promise<any>, (() => void)?][] = [
   ['an edit of a word', u => vocab.upsertTerm({ id: 'w1', projectId: 'p1', term: 'channel', path: 'channel', type: 'number' }, u)],
   ['another word for data that has one', u => vocab.upsertTerm({ projectId: 'p1', term: 'way in', path: 'channel', type: 'number' }, u)],
   ['a word removed', u => vocab.deleteTerm('w1', u)],
-  ['words imported', u => vocab.bulkTerms({ projectId: 'p1', terms: [{ term: 'branch', path: 'branch' }] }, u)],
+  ['words imported over one that is there', u => vocab.bulkTerms({ projectId: 'p1', terms: [{ term: 'branch', path: 'branch' }, { term: 'channel', path: 'way' }] }, u)],
+  ['another word imported for data that has one', u => vocab.bulkTerms({ projectId: 'p1', terms: [{ term: 'way in', path: 'channel', type: 'number' }] }, u)],
   ['a value more of a word', u => vocab.addValue({ projectId: 'p1', path: 'channel', value: 'Branch' }, u)],
   ['a sentence saved as a rule (assistant, MCP)', u => vocab.saveRule({ projectId: 'p1', name: 'Only web', sentence: SENTENCE }, u)],
   ['a new list', u => sets.saveSet({ projectId: 'p1', name: 'Branches', rows: [{ code: 'A', label: 'A' }] }, u)],
@@ -171,6 +172,7 @@ test('another project goes on', async () => { frozen(); await reasons.save({ pro
 
 // ---------------------------------------------------------------- what goes on
 const OPEN: [string, (u: any) => Promise<any>][] = [
+  ['new words imported', u => vocab.bulkTerms({ projectId: 'p1', terms: [{ term: 'branch', path: 'branch' }] }, u)],
   ['tags, notes and folders', async u => { await rules.updateRule('calc', { tags: ['a'], description: 'x' } as any, u); await flows.updateFlow('f1', { tags: ['a'] }, u); await topics.update('t1', { goal: 'Fewer losses' }, u); await folders.moveItem('rule', 'calc', 'fo1', u); }],
   ['a lock', u => rules.setLock('calc', true, u)],
   ['flows that decide nothing', u => flows.updateFlow('f2', { graph: { nodes: [{ id: 't', type: 'trigger' }], edges: [] } }, u)],
