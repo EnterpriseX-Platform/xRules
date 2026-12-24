@@ -8,10 +8,10 @@ All notable changes to XRules will be documented in this file. The format follow
 
 - **Run the test cases before upgrading**, of products that use what is named first under Fixed, above all date fields in formulas: an approved rule answers the corrected way at once, without a new approval
 - **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with dates on lines or rules, or with date fields in formulas. Such a run then takes the slower way through the API, or does not start when it has one, three or four versions, recorded answers or other values of live settings
-- **An installation made with `prisma db push` needs its baseline.** The tables now come from migrations. `./install.sh` writes the baseline by itself and makes a copy of the database first. With `docker compose up -d --build` alone the new version stops and says what to run, and **the API is down until then**: see "From db push to migrations" in `docs/deployment/docker.md`
+- **An installation made with `prisma db push` needs its baseline.** The tables now come from migrations. `./install.sh` writes the baseline by itself, then makes a copy of the database and runs the migrations. By hand, make the copy first. With `docker compose up -d --build` alone the new version stops and says what to run, and **the API is down until then**: see "From db push to migrations" in `docs/deployment/docker.md`
 - **Wait until every copy of the server runs the new version** before you approve a first limit, save decisions as a data set or test cases, or turn on "The body may be flat or nested". A copy on the older version decides without limits, shows and exports recorded decisions, and refuses a flat body
 - **Saved results of test cases of decision tables that read a date field count as old once**: run the cases again
-- `POSTGRES_PASSWORD` is needed in `.env`. An installation that never had it uses `xrules_secret`: put that in, then change it. If `admin@example.com` still has the published password, change that too
+- `POSTGRES_PASSWORD` is needed in `.env`. An installation that never had it uses `xrules_secret`: put that in, then change it (`./install.sh` puts it in by itself). If `admin@example.com` still has the published password, change that too
 - Check that the databases that flows read or write allow 10 connections for each copy of the API, and more where batches run (`XRULES_DB_POOL_MAX`)
 - A script that makes PostgreSQL connections with `ssl: true` to a server with its own certificate now has to send `ca`, or `verifyCert: false`
 - In an installation whose served environment has another short name than `XRULES_ENV`, such as `production` for `PROD`, a roll back now switches that environment; before, it could switch nothing
@@ -67,7 +67,7 @@ The order of the steps, and the limits to know, are in `docs/self-hosting.md` ("
 - **DRD viewer** as the 8th tab on Rule Detail (ReactFlow auto-layout from RuleDependency)
 - **Scorecard rule type** + designer (weighted attribute scoring)
 
-- **AI Agent real LLM adapter** — OpenAI and Anthropic providers wired through Connection
+- **AI Agent real LLM adapter** — model providers wired through Connection
 - **JS sandbox** for Scripting Rule + Custom Code + Transform via `isolated-vm`
 - **Backend Flow runner** evaluating all 22 node types (HTTP, DB, Branch, Switch, Foreach, Try/Catch, Sub-flow, AI Agent, Append, Join, Collect, …)
 - **Webhook dispatcher** with HMAC-SHA256 signing
@@ -185,7 +185,7 @@ The order of the steps, and the limits to know, are in `docs/self-hosting.md` ("
 - A request about a rule is not in the approval queue of the person who made the rule, whom the approval would refuse; failed test cases are no longer listed as failed calls in My work
 - An unknown page says "Page not found" in the look of the Studio, with a way back. A long formula wraps instead of being cut, and a rule with nothing to submit shows no Submit button
 - **Connections** moved into the unified Integrations section (Outbound subtree)
-- "Engine" terminology replaced by "Solver" everywhere (DR convention)
+- "Engine" terminology replaced by "Solver" everywhere
 - Rule list now folder-aware with breadcrumb
 
 ### Fixed

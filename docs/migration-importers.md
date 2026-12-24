@@ -107,7 +107,7 @@ A strategy XML added to a project that has words shows a **Fields** table on the
 
 ## Report and sign-off
 
-**Download report** gives a workbook with the sheets Summary, Elements, Skipped, By result, By rule, By reason, Differences, Beside the old system (when there is one) and Sign-off. Differences holds at most the 500 cases that are stored; the summary says so when there are more.
+**Download report** gives a workbook with the sheets Summary, Elements, Skipped, By result, By rule, By reason, Differences, Beside the old system (when there is one) and Sign-off. Before the first comparison only Summary, Elements, Sign-off and Beside the old system are there, and Skipped and By reason only when they have rows. Differences holds at most the 500 cases that are stored; the summary says so when there are more.
 
 An approver who did not import the file accepts the import, or returns it with a reason. The sign-off belongs to the results at that moment: after another comparison the page says that the results changed since. It covers the mapping and the last comparison only. A rule changed afterwards does not make it out of date, and it can be given before anything was compared. For a product imported before this version, who imported it is looked up in the audit log; where nobody is found, any approver can sign.
 

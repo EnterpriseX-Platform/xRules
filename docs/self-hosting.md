@@ -143,6 +143,10 @@ An idle connection is closed after 30 seconds, every connection after 30 minutes
 transaction (`BEGIN READ ONLY` ... `ROLLBACK` for a lookup), so a pooler in transaction mode works. A batch with more lookups at the same
 time than connections waits, and may fail with `DATABASE_BUSY`: raise `XRULES_DB_POOL_MAX` where that happens. Oracle connections have no pool.
 
+`docker-compose.production.yml` does not hand these two settings on from `.env`: write them under `x-backend-environment` in that file. The
+same goes for `XRULES_BACKGROUND` and `XRULES_LOKI_URL` below. With Helm they go into `backend.extraEnv`, with the manifests in `k8s/` into
+the ConfigMap `xrules-config`.
+
 ## Certificates of a connection
 
 REST API and PostgreSQL connections take these settings for each environment. They are text in PEM form, checked when they are saved, and
@@ -233,26 +237,37 @@ trigger of the whole installation has that short name; otherwise it answers 404.
 - rows of bulk and simulation runs, and what a model learned from a data set;
 - a test case that somebody changed and saved as a new one: it has no mark of the decision, so it is not hidden and can be exported;
 - outcome, line, score and reasons in kept backtests and go-live checks;
-- a data set that was being made up from decisions at that moment, until the period of the organization removes it.
+- a decision that was deleted while a data set was being made up from it: it stays in that set until the period of the organization removes
+  the set, and for good where no period is set.
 
 A flow or a rule that reads a data set of decisions does not ask for the rights of a person. A server that stops at the very moment a
-made-up data set is finished can leave that set readable for everybody with View on data: make it again.
+made-up data set is finished can leave that set readable for everybody with View on data: delete it and make it again. The impact of a change
+shows the outcome, line and reasons of a copied case also to people who may not open that case.
 
 **Limits.** A limit that is approved while a batch runs does not apply to the rest of it. A flow or a rule of the gateway that changes the
 answer after the product is not held against the limits again. The page for limits can be edited in production too, because limits are not
 part of a release. A simulation with a limit over a total of a list always takes the way through the API, and does not start then with one, three
-or four versions, recorded answers or other values of live settings.
+or four versions, recorded answers or other values of live settings. For a draft version, an enforced limit that cannot be worked out
+is an error row when the engine runs the simulation, and a decision when the API does.
 
 **Dates.** The go-live checks take earlier results again as long as nothing was changed; that a line starts or ends in between does not
-make them old.
+make them old. Lines of tables inside a calculation have no dates. When the database fails before the time zone of an organization was
+read for the first time, that one call takes today from the server's zone.
 
 **Beside an old system.** Each call to the address the old system sends to works out what the product answers with now, with several
-queries. Send many requests in one call where there are many. The go-live check measures what is live, not a release that waits.
+queries. Send many requests in one call where there are many. The go-live check measures what is live, not a release that waits,
+and it does not see a change of a rule in another project that a script calls by a name it works out.
 
 **Files of a project release** hold the values of the environments with the history of the units: notes, and who asked and approved. Look at
 who gets such a file.
 
 **Checks of a promotion.** The go-live checks kept with a request to promote are shown with the release after the move, not on the page of the request.
+
+**Change history.** A server that stops between making a planned change of live settings and writing it down leaves the change without its
+entry `live_param.apply`.
+
+**API keys.** When the new key of a replaced key was deleted, the Studio still says Replaced. The old key can be replaced again through the
+API only.
 
 **Helm.** Turning `postgres.enabled` off in an upgrade without `postgres.externalUrl` leaves the old address in the Secret, which leads to
 the database that was removed. The new pods wait and fail while the old ones stay: give the new address.

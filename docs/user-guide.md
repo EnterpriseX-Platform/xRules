@@ -157,6 +157,7 @@ Know this before you write one:
 
 - A number that did not come in counts as 0, as in a rule. A result that no step worked out means that the limit is not looked at.
 - A limit that changes decisions and cannot be worked out for a case means that the case gets no decision. **Try on live decisions** counts those cases. Compare numbers with numbers, and look at the count before you send it.
+- A condition cannot read a product setting, nor a total that is worked out from other data. A text or a date has to be compared with a value.
 - A limit for all products also holds for products that are added later.
 - An outcome that is not known as an approval, a review or a decline can be changed by a limit, also when it means a decline. The page warns about it when you save.
 - A run over many rows, a simulation or an optimiser search keeps the limits it began with. When a new limit has to count at once, cancel the run and start it again.
@@ -251,11 +252,11 @@ Decisions that were made can be kept as a data set, for a simulation, or as test
 
 The time may be up to 366 days, and the newest 100,000 decisions of it are looked at. The same random pick is taken again for the same time.
 
-Only calls of the product itself can be saved, not those through a flow or a published API. A decision that the challenger of an experiment answered cannot be a test case. What is left out is named, with the reason. Saving a decision again updates its case, also when the case was renamed. If decisions are deleted while you save them, the page says so: save them again.
+Only calls of the product itself can be saved, not those through a flow or a published API. A decision that the challenger of an experiment answered cannot be a test case; a data set can hold such decisions, and the row does not say so. What is left out is named, with the reason. Saving a decision again updates its case, also when the case was renamed. If decisions are deleted while you save them, the page says so: save them again.
 
 **Personal data** is hidden in the copy, unless a rule reads it.
 
-**Who may read the copies.** To save and to read them, a person needs the right View on the product and the right to see the data of its decisions. Others see that a case is there, whether it passes and which value differs, but no value of it. Such a data set is not listed for them. After a run of many cases a copied case shows which value differs, not what came out: run that case by itself to see it.
+**Who may read the copies.** To save and to read them, a person needs the right View on the product and the right to see the data of its decisions. Others see that a case is there, whether it passes and which value differs, but no value of it. They can still rename the case. Such a data set is not listed for them. After a run of many cases a copied case shows which value differs, not what came out: run that case by itself to see it.
 
 **What leaves the installation.** Test cases made from decisions are not part of an exported file, a release or a copy of a product, so such a file can hold fewer cases than the product has.
 
@@ -319,7 +320,7 @@ Before a product takes over from another system, let both decide the same reques
 
 **Where the differences are.** **By result** shows how often each result is the same, **By rule** how often the rule that gave it agrees, the most differences first. Press a result to see its requests. In an open request, **Show steps** runs it once more and shows every step. Nothing of that run is kept, and the page says when XRules gives another answer now than the one that was compared.
 
-**After an approval** the two tables and the go-live check count only answers of what is approved now. Choose **Run every request again** in the menu. The same brings in requests that were compared before this version of XRules.
+**After an approval** the go-live check counts only answers of what is approved now, and the two tables still show the answers that were compared before. Choose **Run every request again** in the menu to bring both up to date. The same brings in requests that were compared before this version of XRules.
 
 **When the old system changes its answer.** Choose **Set baseline** in the menu to keep what it has answered by now. If it later sends another answer for the same request, the request stands under **Old answer changed**, with both values. This needs a number for each request; one that came without a number is never listed there.
 
@@ -338,7 +339,7 @@ Give a caller a new key while the old one still works.
 3. **Days the old key still works** is 7 unless you change it, from 0 to 30. **New key ends after (days)** says how long the new one lasts.
 4. Copy the new key: it is shown once. Give it to the caller before the old one ends.
 
-The new key may do the same as the old one, and reads back the decisions the old one made. A key can be replaced once. With 0 days the old key can still be taken for a few seconds.
+The new key may do the same as the old one, and reads back the decisions the old one made. An old key that ends sooner by itself keeps its own end. Left empty, **New key ends after (days)** makes a key that does not end, which is refused where the organization has a limit. A key can be replaced once. With 0 days the old key can still be taken for a few seconds.
 
 An administrator can set how long a new key may last, under **Admin**, **Safety**, **API keys**. Keys that are there already keep their end. Creating, changing and replacing a key are in **Change history**.
 
@@ -348,7 +349,7 @@ An administrator can set how long a new key may last, under **Admin**, **Safety*
 
 1. Open the app **Integration**, then **Webhooks**. **Last sent** shows how the last message went.
 2. Choose **Deliveries** in the menu of the webhook to see what was sent, how it went and when the next try is.
-3. **Send a test** sends one message that says it is a test. **Send again** repeats one that was not received.
+3. **Send a test** sends one message that says it is a test. **Send again** repeats one that was not received, while the webhook is on. For a test, send a new one.
 
 A message that was not received is tried 8 times over about 21 hours. When the other system answers that the message itself is wrong, it is not tried again. Received messages stay in the list for 7 days, others for 30.
 

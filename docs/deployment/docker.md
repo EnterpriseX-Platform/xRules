@@ -232,7 +232,7 @@ Needs Kubernetes 1.23, Helm 3.8 and ingress-nginx. The images are not published:
 R=registry.example.com; V=1.0
 docker build -f deploy/docker/backend.Dockerfile  -t $R/xrules/backend:$V  --build-arg XRULES_VERSION=$V .
 docker build -f deploy/docker/studio.Dockerfile   -t $R/xrules/studio:$V .
-docker build -f deploy/docker/engine.Dockerfile   -t $R/xrules/engine:$V   apps/xrules-engine
+docker build -f deploy/docker/engine.Dockerfile   -t $R/xrules/engine:$V   --build-arg XRULES_VERSION=$V apps/xrules-engine
 docker build -f deploy/docker/ml.Dockerfile       -t $R/xrules/ml:$V .
 docker build -f deploy/docker/identity.Dockerfile -t $R/xrules/identity:$V .      # only with identity.enabled
 for i in backend studio engine ml identity; do docker push $R/xrules/$i:$V; done

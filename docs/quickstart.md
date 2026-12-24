@@ -43,8 +43,8 @@ cd xrules
 curl -X POST http://localhost:4000/api/v1/rules/<rule-slug>/execute \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: <your-api-key>' \
-  -d '{"amount": 1500, "country": "US"}'
-# → { "success": true, "data": { "output": { "decision": "approve" }, ... } }
+  -d '{"input": {"amount": 1500, "country": "US"}}'
+# → { "output": { "decision": "approve" }, "duration_ms": 12, "version": 1, ... }
 ```
 
 ## SDKs
