@@ -325,8 +325,8 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (blank(cell) || isElseCell(cell)) return true;
   if (typeof cell !== 'string') return actual === cell || String(actual) === String(cell);
   const s = cell.trim(); const u = s.toUpperCase();
-  // what came to no number (the days between blank dates) goes to a caller as blank, and is blank here
-  const empty = actual === undefined || actual === null || actual === '' || Number.isNaN(actual) || (Array.isArray(actual) && !actual.length);
+  // what came to no number (0 / 0) is not blank here: approved tables were answered that way
+  const empty = actual === undefined || actual === null || actual === '' || (Array.isArray(actual) && !actual.length);
   // "contains" / "does not contain": a list (or text that lists codes, see textHas) has the value; plain text has the part.
   // "list has" (C IN) always reads ":" and "," as what stands between items
   const ci = s.match(/^(!?C IN|!?C TXT)\s*(.*)$/i);

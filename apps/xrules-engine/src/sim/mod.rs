@@ -529,7 +529,9 @@ mod tests {
             line("ten", "(__days(__get(\"x\"), __get(\"y\"))) * 10"),
             line("made", "__days(DATE(__get(\"x\")), DATE(__get(\"y\")))"),
             line("none", "__blank(\"gap\")"),
-            line("plain", "__get(\"x\") - __get(\"y\")") ] });
+            line("plain", "__get(\"x\") - __get(\"y\")"),
+            line("ratio", "0 / 0"),
+            line("ratio_none", "__blank(\"ratio\")") ] });
         let types = json!({ "x": "date", "y": "date" });
         let on = |x: Value, y: Value| {
             let row = json!({ "x": x, "y": y });
@@ -541,6 +543,8 @@ mod tests {
             assert!(o["made"].is_null());
             assert_eq!(o["none"], json!(true));
             assert_eq!(o["plain"], json!(0));
+            assert!(o["ratio"].is_null());
+            assert_eq!(o["ratio_none"], json!(false));
         }
         for (x, y) in [
             (json!("20250301"), json!("20250201")),

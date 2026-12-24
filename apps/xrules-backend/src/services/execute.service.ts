@@ -213,8 +213,11 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
   // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
   const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
+  // the lines that take one date from another: without the dates their result is blank. Any other line that comes to no number (0 / 0) is not,
+  // as approved rules were answered before; in the condition of a limit it always is
+  const gaps = new Set<string>();
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
-  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === '' || Number.isNaN(x); } };
+  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === '' || (Number.isNaN(x) && ((words as any).only || gaps.has(w))); } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     at = { line: i + 1, word: name };
@@ -227,7 +230,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
         // a pinned label is compared as it was sent
         const r = evalTable(line.table, w => (w.startsWith('Split.') ? raw(w) : get(w)), name);
         if (r.warning) warn(r.warning);
-        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); ctx[k] = v; out[k] = v; totals.changed(k); }
+        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); gaps.delete(k); ctx[k] = v; out[k] = v; totals.changed(k); }
         if (r.reasons) { made.add(`${name}_reasons`); ctx[`${name}_reasons`] = r.reasons; out[`${name}_reasons`] = r.reasons; }
       } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
       return;
@@ -243,7 +246,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (dep) { waits(name, i, dep); return; }
     try {
       const from = copiedWord(code); const copy = from !== null && isText(from);
-      const v = copy ? raw(from) : evalExpression(textArgs(dateWords(code, w => !made.has(w) && types[w] === 'date')), scope);
+      const dated = dateWords(code, w => !made.has(w) && types[w] === 'date'); const v = copy ? raw(from) : evalExpression(textArgs(dated), scope);
+      if (dated.includes('__days(')) gaps.add(name); else gaps.delete(name);
       if (copy) copies.add(name); else copies.delete(name);
       made.add(name); ctx[name] = v; out[name] = v; totals.changed(name);
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
@@ -311,8 +315,8 @@ function treeCondition(c: any, input: any): boolean {
     case 'BTW LO': return n > lo && n <= hi;
     case 'BTW RO': return n >= lo && n < hi;
     case '!BTW': return !(n >= lo && n <= hi);
-    case 'NULL': return v == null || v === '' || Number.isNaN(v);
-    case '!NULL': return !(v == null || v === '' || Number.isNaN(v));
+    case 'NULL': return v == null || v === '';
+    case '!NULL': return !(v == null || v === '');
     case 'C TXT': return String(v ?? '').includes(String(c.value ?? ''));
     case 'C IN': return Array.isArray(v) && v.some(x => eq(x, c.value));
     case '!C IN': return !(Array.isArray(v) && v.some(x => eq(x, c.value)));

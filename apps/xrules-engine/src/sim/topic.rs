@@ -50,6 +50,8 @@ pub struct CalcLine {
     pub name: String,
     pub code: Option<E>,
     pub uses: Vec<String>,
+    /// takes one date from another (`__days`)
+    pub days: bool,
 }
 pub enum Step {
     Calc {
@@ -267,7 +269,9 @@ impl Plan {
                             .and_then(|n| n.as_str())
                             .unwrap_or("")
                             .to_string();
-                        let code = match l.get("code").and_then(|c| c.as_str()) {
+                        let text = l.get("code").and_then(|c| c.as_str());
+                        let days = text.is_some_and(|c| c.contains("__days("));
+                        let code = match text {
                             Some(c) => Some(
                                 expr::parse(c, Flavor::Calc)
                                     .map_err(|e| format!("{} · {}: {}", name, ln, e))?,
@@ -282,6 +286,7 @@ impl Plan {
                             name: ln,
                             code,
                             uses,
+                            days,
                         });
                     }
                     steps.push(Step::Calc { lines });
@@ -710,6 +715,8 @@ impl Plan {
             ctx: Obj::new(),
             made: HashSet::new(),
             copies: HashSet::new(),
+            gaps: HashSet::new(),
+            limit: false,
             types: &self.types,
             today,
         };
@@ -739,6 +746,11 @@ impl Plan {
                         sc.copies.remove(name);
                     }
                     let v = copied.unwrap_or_else(|| expr::eval(code, &sc, Flavor::Calc));
+                    if l.days {
+                        sc.gaps.insert(name.to_string());
+                    } else {
+                        sc.gaps.remove(name);
+                    }
                     sc.made.insert(name.to_string());
                     sc.ctx.insert(Rc::from(name), v.clone());
                     out.insert(Rc::from(name), v);
@@ -773,6 +785,8 @@ pub(super) fn calc_one(code: &E, base: &Obj, types: &HashMap<String, String>, to
         ctx: Obj::new(),
         made: HashSet::new(),
         copies: HashSet::new(),
+        gaps: HashSet::new(),
+        limit: true,
         types,
         today,
     };
@@ -788,6 +802,10 @@ struct CalcScope<'a> {
     made: HashSet<String>,
     /// results that are the plain copy of a text word: they go on as that word
     copies: HashSet<String>,
+    /// results of a line with `__days`: without the dates they are blank, where any other NaN is not
+    gaps: HashSet<String>,
+    /// the condition of a limit: every NaN is blank
+    limit: bool,
     types: &'a HashMap<String, String>,
     today: f64,
 }
@@ -850,7 +868,8 @@ impl<'a> Scope for CalcScope<'a> {
     }
     fn blank(&self, p: &str) -> bool {
         let x = self.raw(p);
-        x.is_nullish() || x.is_empty_str() || matches!(x, V::F(f) if f.is_nan())
+        let nan = matches!(x, V::F(f) if f.is_nan());
+        x.is_nullish() || x.is_empty_str() || (nan && (self.limit || self.gaps.contains(p)))
     }
     fn assign_ctx(&self, name: &str) -> (V, String) {
         let all = self.merged();

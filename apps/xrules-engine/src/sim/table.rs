@@ -447,7 +447,7 @@ impl<'a> Scope for CellScope<'a> {
     }
     fn blank(&self, p: &str) -> bool {
         let x = getter(self.input, p);
-        x.is_nullish() || x.is_empty_str() || matches!(x, V::F(f) if f.is_nan())
+        x.is_nullish() || x.is_empty_str()
     }
     fn today(&self) -> f64 {
         self.today
@@ -551,8 +551,6 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 V::U | V::N => true,
                 V::S(x) => x.is_empty(),
                 V::A(x) => x.is_empty(),
-                // what came to no number goes to a caller as blank
-                V::F(x) => x.is_nan(),
                 _ => false,
             };
             match kind.as_ref() {
