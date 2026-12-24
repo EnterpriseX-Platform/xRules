@@ -405,7 +405,7 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], ke
 
 /** The input fields of the latest decisions, those that name one case first: what a list of outcomes can be matched by. */
 export async function inputFields(topicId: string, user: AuthUser) {
-  await assertEditItem('topic', topicId, user);
+  await assertViewItem('topic', topicId, user); await assertEditItem('topic', topicId, user); // who may not see the product is not told its name
   const rows = await prisma.$queryRawUnsafe<any[]>(`SELECT e.input FROM executions e LEFT JOIN flows f ON f.id = e."flowId"
     WHERE COALESCE(e.lineage->>'topicId', f."topicId") = $1 AND e."targetType" = ANY($2) AND e.status = 'SUCCESS' ORDER BY e."createdAt" DESC LIMIT 50`, topicId, LIVE_TARGETS);
   const names = Array.from(new Set(rows.flatMap(r => Object.keys(flatten(inputOf(r.input))))));
