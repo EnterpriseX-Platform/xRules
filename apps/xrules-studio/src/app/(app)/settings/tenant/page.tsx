@@ -45,13 +45,13 @@ function TenantSettingsPage() {
   );
 }
 
-/** Name, description, and the locale and currency the organization writes in: one form, one Save. */
+/** Name, description, the locale and currency the organization writes in, and the time zone its days are in: one form, one Save. */
 function General({ t, admin }: { t: any; admin: boolean }) {
   const qc = useQueryClient();
   const setWorkspace = useAuth(s => s.setWorkspace);
-  const was = { name: t.name as string, description: (t.description ?? '') as string, locale: (t.locale || 'en-GB') as string, currency: (t.currency || '') as string };
+  const was = { name: t.name as string, description: (t.description ?? '') as string, locale: (t.locale || 'en-GB') as string, currency: (t.currency || '') as string, timeZone: (t.timeZone || '') as string };
   const [f, setF] = useState(was); const set = (k: keyof typeof was) => (v: string) => setF(x => ({ ...x, [k]: v }));
-  useEffect(() => setF(was), [was.name, was.description, was.locale, was.currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setF(was), [was.name, was.description, was.locale, was.currency, was.timeZone]); // eslint-disable-line react-hooks/exhaustive-deps
   // only what was changed is sent
   const changed = Object.fromEntries((Object.keys(was) as (keyof typeof was)[]).filter(k => f[k] !== was[k]).map(k => [k, f[k]]));
   const dirty = Object.keys(changed).length > 0;
@@ -75,6 +75,7 @@ function General({ t, admin }: { t: any; admin: boolean }) {
               <div className="mt-1.5 text-[13px] text-[#525252]">Shows as: {sample}</div>
             </div>
             <Input label="Currency (amounts in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} className="max-w-[320px]" />
+            <Input label="Time zone" id="t-zone" placeholder="Europe/London" value={f.timeZone} onChange={set('timeZone')} disabled={!admin} className="max-w-[320px]" />
           </form>
         </Panel>
         <dl className="px-4 grid grid-cols-[120px_minmax(0,1fr)] gap-y-1.5 text-[13px] text-[#525252]">

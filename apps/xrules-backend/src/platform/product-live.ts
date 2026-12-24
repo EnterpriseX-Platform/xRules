@@ -19,7 +19,7 @@ import { planOrNull, runnable, type ServedPlan } from './served.js';
 
 const OF_THIS = ' of this product';
 /** The settings of a topic that decide an answer; the others (API form, migration notes) belong to other screens. */
-const KEYS = ['decisionDate', 'outputs', 'noReason', 'outcomes'] as const;
+const KEYS = ['decisionDate', 'decisionDateField', 'outputs', 'noReason', 'outcomes'] as const;
 
 type Reason = { code: string; text: string; outcome: string; result: string | null; priority: number };
 type Word = { term: string; path: string; type: string; aggregate: any; set: string | null };
@@ -97,7 +97,7 @@ async function gather(projectId: string, settings: any, use: Use, known?: Catalo
   let t = use.text; const words = new Set<any>();
   for (let more = true; more;) {
     more = false;
-    for (const w of terms as any[]) if (!words.has(w) && (use.all || kept.words.has(w.term) || names(t, w.path) || names(t, w.term) || Object.keys((setOf(w.valueSetId)?.groups as any) || {}).some(g => names(t, g)))) {
+    for (const w of terms as any[]) if (!words.has(w) && (use.all || kept.words.has(w.term) || (w.path && w.path === settings?.decisionDateField) || names(t, w.path) || names(t, w.term) || Object.keys((setOf(w.valueSetId)?.groups as any) || {}).some(g => names(t, g)))) {
       words.add(w); if (w.aggregate) { t += JSON.stringify(w.aggregate).toLowerCase(); more = true; }
     }
   }
@@ -387,7 +387,7 @@ export async function besideCopy(projectId: string): Promise<Beside> {
 /** The reason catalogue with the words and lists of the project, as execute.service.ts › reasonCatalogue gives it, and the word paths: of the
  *  product, and (called) those the rules it calls read. */
 export function catalogueOf(p: ProductContent, beside?: Beside | null): { base: any; words: string[]; called?: string[] } {
-  const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })) };
+  const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })), types: Object.fromEntries(p.lists.words.map(w => [w.path, String(w.type || '').toLowerCase()])) };
   for (const w of p.lists.words) { if (w.aggregate) project.aggs[w.path] = w.aggregate; const s = w.set && p.lists.sets[w.set]; if (s) project.sets[w.path] = s; }
   const pathsOf = (ws: { path: string; type: string }[]) => Object.assign(ws.map(w => w.path), { project, types: Object.fromEntries(ws.map(w => [w.path, w.type])) });
   return { base: Object.assign(p.reasons.map(r => ({ ...r })), { project }), words: pathsOf(p.lists.words), ...(beside && { called: pathsOf([...p.lists.words, ...beside.words.filter(w => !p.lists.words.some(x => x.path === w.path))]) }) };
@@ -500,7 +500,7 @@ function checksOf(c: ProductContent, own: Own): Record<string, string> {
 }
 
 const say = (v: any): string => (v === null || v === undefined || v === '' ? 'nothing' : Array.isArray(v) ? v.map(say).join(', ') || 'nothing' : typeof v === 'object' ? (v.name ? `${v.name}${v.sentAs ? ` (sent as ${v.sentAs})` : ''}` : JSON.stringify(v)) : String(v));
-const FIELD: Record<string, string> = { decisionDate: 'Decision date', outputs: 'Data the answer goes into', noReason: 'Answer when no reason fires', outcomes: 'Outcomes' };
+const FIELD: Record<string, string> = { decisionDate: 'Decision date', decisionDateField: 'Decision date from', outputs: 'Data the answer goes into', noReason: 'Answer when no reason fires', outcomes: 'Outcomes' };
 /** What approving would change for callers, in plain sentences. */
 function sentences(a: ProductContent, b: ProductContent, others: Other[], own: Own): string[] {
   const out: string[] = []; const nameOf = (id: string) => (b.items.find(x => x.id === id) || a.items.find(x => x.id === id))?.name ?? id;

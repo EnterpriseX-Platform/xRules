@@ -12,6 +12,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertInForce, NotInForceError } from '../services/effective.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { hasTeam, TEAMS } from './teams.js';
 import { askFor, decideVersion, endRequest, usesRequests } from './version-requests.js';
@@ -50,8 +51,8 @@ export function inputWords(def: any): string[] {
 
 const pad = (n: number) => { const s = String(Math.floor(Math.abs(n))); return (n < 0 ? '-' : '') + (s.length < 4 ? '0'.repeat(4 - s.length) + s : s); };
 
-/** Run one version of a scorecard on an input, in-process. */
-export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any, approvedOnly = false) {
+/** Run one version of a scorecard on an input, in-process. alone: called by itself, so outside its days there is no answer; the checks also run one that starts later. */
+export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any, approvedOnly = false, alone = false) {
   const c = C(item); if (!c) throw new ValidationError(`${item?.name || 'This'} is not a scorecard`);
   const { runCalc, wordPaths, assertWorkedOut } = await import('../services/execute.service.js');
   const words = await wordPaths(item.projectId).catch(() => [] as string[]);
@@ -73,6 +74,7 @@ export async function evaluate(item: any, version: number | 'latest' | 'draft', 
     if (!rv) throw new NotFoundError(`Scorecard version ${v}`);
     def = rv.definition; ver = rv.version; outputs = (C(rv) || c).outputs;                     // as they were approved with the version that answers
   }
+  if (alone) assertInForce({ name: item.name, definition: def });
   const out = runCalc(def, input, words);
   if (approvedOnly) assertWorkedOut(item, out);
   const score = out[outputs.score]; const band = outputs.band ? out[outputs.band] : null;
@@ -284,9 +286,10 @@ export async function score(idOrCode: string, version: string | undefined, input
   const v = version === undefined || version === '' || version === 'latest' ? 'latest' : version === 'draft' ? 'draft' : Number(version);
   if (v !== 'latest' && v !== 'draft' && isNaN(v as number)) throw new ValidationError('v must be a version number');
   const rows = Array.isArray(input) ? input : [input];
+  const { onRuleDay } = await import('./decision-day.js');   // the day of the request, else today in the organization, as for any other rule
   const out = []; for (const x of rows) {
-    try { const { words, ...rest } = await evaluate(it, v as any, x || {}, !scope.user); out.push(rest); }
-    catch (e: any) { if (!Array.isArray(input) || !(e instanceof StepFailedError)) throw e; out.push(asRowError(e)); }   // one row of many: its own error
+    try { const { words, ...rest } = await onRuleDay({ projectId: it.projectId }, x || {}, () => evaluate(it, v as any, x || {}, !scope.user, true)); out.push(rest); }
+    catch (e: any) { if (!Array.isArray(input) || !(e instanceof StepFailedError || e instanceof NotInForceError)) throw e; out.push(asRowError(e)); }   // one row of many: its own error
   }
   return Array.isArray(input) ? out : out[0];
 }

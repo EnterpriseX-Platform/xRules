@@ -6,6 +6,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.
 import { cleanPath, withGates } from '../platform/promotion.js';
 import { askedMaxDays } from '../services/apikey-life.js';
 import { changeKeep, heldBy, keepFor, keepView, saveKeep } from '../platform/retention.js';
+import { cleanZone, forgetZones } from '../platform/decision-day.js';
 
 const r = Router();
 const ROLES = ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'VIEWER'] as const;
@@ -30,7 +31,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, approvalDays: (w!.settings as any)?.approvalDays ?? null, apiKeyMaxDays: (w!.settings as any)?.apiKeyMaxDays ?? null, ...keepView(await keepFor(w!.id)), apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath ? withGates((w!.settings as any).promotionPath, w!.settings) : null, promotionPathByProject: Object.fromEntries(Object.entries<any>((w!.settings as any)?.promotionPathByProject || {}).map(([k, v]) => [k, v && withGates(v, w!.settings)])), testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, approvalDays: (w!.settings as any)?.approvalDays ?? null, apiKeyMaxDays: (w!.settings as any)?.apiKeyMaxDays ?? null, ...keepView(await keepFor(w!.id)), apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', timeZone: (w!.settings as any)?.timeZone || '', promotionPath: (w!.settings as any)?.promotionPath ? withGates((w!.settings as any).promotionPath, w!.settings) : null, promotionPathByProject: Object.fromEntries(Object.entries<any>((w!.settings as any)?.promotionPathByProject || {}).map(([k, v]) => [k, v && withGates(v, w!.settings)])), testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 /**
@@ -62,13 +63,17 @@ r.put('/', h(async (req, res) => {
   }
   // locale (dates, numbers) and currency (money words in templates) are the organization's own
   if (locale !== undefined) { try { new Intl.DateTimeFormat(String(locale)); } catch { throw new ValidationError(`"${locale}" is not a locale`); } }
-  const touched = days !== undefined || keyDays !== undefined || requireApproval !== undefined || locale !== undefined || currency !== undefined;
-  const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(days !== undefined && { approvalDays: days }), ...(keyDays !== undefined && { apiKeyMaxDays: keyDays }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
+  // the day it is for a decision that names none; '' = the zone of the server
+  const zone = req.body?.timeZone === undefined ? undefined : cleanZone(req.body.timeZone);
+  const touched = zone !== undefined || days !== undefined || keyDays !== undefined || requireApproval !== undefined || locale !== undefined || currency !== undefined;
+  const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(days !== undefined && { approvalDays: days }), ...(keyDays !== undefined && { apiKeyMaxDays: keyDays }), ...(zone !== undefined && { timeZone: zone }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
   const save = {  where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } };
   // how long decisions are kept has a row of its own (retention.ts), so no other save of the settings can bring back a period that was cleared
   const [w, kept] = await prisma.$transaction(async tx => [await tx.workspace.update(save), await saveKeep(tx, req.tenant!.id, keep)] as const);
   const was = (cur?.settings as any)?.approvalDays ?? null; if (days !== undefined && days !== was) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.approval_days', resource: 'member', resourceId: req.tenant!.id, details: { before: was, after: days } } }).catch(() => {});
   const wasKeys = (cur?.settings as any)?.apiKeyMaxDays ?? null; if (keyDays !== undefined && keyDays !== wasKeys) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.api_key_days', resource: 'member', resourceId: req.tenant!.id, details: { before: wasKeys, after: keyDays } } }).catch(() => {});
+  const there = (cur?.settings as any)?.timeZone || ''; if (zone !== undefined) forgetZones();
+  if (zone !== undefined && zone !== there) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.time_zone', resource: 'member', resourceId: req.tenant!.id, details: { before: there, after: zone } } }).catch(() => {});
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false, approvalDays: (w.settings as any)?.approvalDays ?? null, apiKeyMaxDays: (w.settings as any)?.apiKeyMaxDays ?? null, ...keepView(kept) } });
 }));
 /** Simulations on past decisions that hold back records the organization would have removed by now (Admin > Safety). */

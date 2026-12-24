@@ -38,7 +38,7 @@ function sameValue(v: any, e: any): boolean {
   if (!isNaN(n(v)) && !isNaN(n(e))) return Math.abs(n(v) - n(e)) <= 1e-9 * Math.max(1, Math.abs(n(e)));
   // lists of reason codes: same codes in any order, written with ":" "," ";" or spaces, text after a code ignored
   if (Array.isArray(v) || Array.isArray(e) || (isCodes(v) && isCodes(e))) { const a = codeSet(v), b = codeSet(e); return a.size === b.size && Array.from(a).every(x => b.has(x)); }
-  const blank = (x: any) => x === null || x === undefined || x === '';
+  const blank = (x: any) => x === null || x === undefined || x === '' || Number.isNaN(x);
   if (blank(v) && blank(e)) return true;
   return String(v ?? '').trim() === String(e ?? '').trim();
 }

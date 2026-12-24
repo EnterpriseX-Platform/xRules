@@ -1,5 +1,6 @@
 // Read a decision-table row back as an English sentence (for review diffs and explanations).
 import { dateText, kindOf, type Kind } from '../rule/cellText';
+import { dateWords, isDated } from '../rule/lineDates';
 import { parseCellExpression, listCondWords } from '../rule/operators';
 
 const OP: Record<string, string> = { '=': 'is', '!=': 'is not', '<': 'is less than', '<=': 'is at most', '>': 'is more than', '>=': 'is at least', 'IN': 'is any of', '!IN': 'is none of', 'WITHIN DAYS': 'is within the last', 'WITHIN MONTHS': 'is within the last (months)', 'SINCE DAYS >': 'is more than (days ago)', 'SINCE DAYS <': 'is less than (days ago)', 'SINCE MONTHS >=': 'is at least (months ago)', 'SINCE MONTHS <': 'is less than (months ago)', 'NULL': 'is empty', '!NULL': 'has a value', 'C IN': 'contains', '!C IN': 'does not contain', 'C TXT': 'contains', '!C TXT': 'does not contain', 'STARTS': 'starts with' };
@@ -34,7 +35,10 @@ export function rowSentence(def: any, row: any, label: (p: string) => string, la
     ...(row?.decision ? [`set outcome ${row.decision}`] : [])].join(', ') || 'nothing';
   const main = conds.join(row?.match === 'any' ? ' or ' : ' and ');
   const all = [main, ...groups].filter(Boolean);
-  return all.length ? `If ${all.length > 1 ? all.map(x => `(${x})`).join(' or ') : all[0]} then ${res}` : `${last ? 'Otherwise' : 'Always'} ${res}`;
+  const days = isDated(row) ? `, ${dateWords(row)}` : '';
+  // the "Otherwise" line of an earlier period is not the last one of the table
+  const otherwise = last || (!!days && (row?.inputs || []).some((c: any) => parseCellExpression(c).operator === 'ELSE'));
+  return all.length ? `If ${all.length > 1 ? all.map(x => `(${x})`).join(' or ') : all[0]} then ${res}${days}` : `${otherwise ? 'Otherwise' : 'Always'} ${res}${days}`;
 }
 
 export function tableSentences(def: any, label: (p: string) => string): string[] {

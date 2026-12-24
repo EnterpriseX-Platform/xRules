@@ -1,6 +1,7 @@
 // The lines of a product's rules as text: Find (a rule, a field or a number) and the list of rules in the order they run.
 // Works on the definitions the page already holds; nothing here asks the server.
 import { kindName } from './kinds';
+import { isDated } from '../components/rule/lineDates';
 import { rowSentence } from '../components/review/sentences';
 import { wordsInline } from './formulaWords';
 import { condText, isAnyCond, tableSummary, valText, type RuleTable } from './ruleTables';
@@ -20,7 +21,7 @@ export function ruleLines(d: any, label: Label): Line[] {
     return rows.map((r, i) => ({ n: i + 1, id: r?.id, text: rowSentence(def, r, label, i === rows.length - 1),
       // the columns this line really uses, by name, so a field is found by its path too; an "any" cell says nothing
       raw: { if: ins.map((c, k) => [c?.name, r?.inputs?.[k]]).filter(x => cellSet(x[1])), match: r?.match, or: r?.or, more: r?.more,
-        then: outs.map((c, k) => [c?.name, r?.outputs?.[k]]).filter(x => x[1] !== null && x[1] !== undefined && x[1] !== ''), reasons: r?.reasons, clear: r?.clear, decision: r?.decision } }));
+        then: outs.map((c, k) => [c?.name, r?.outputs?.[k]]).filter(x => x[1] !== null && x[1] !== undefined && x[1] !== ''), reasons: r?.reasons, clear: r?.clear, decision: r?.decision, ...(isDated(r) && { valid: [r.validFrom, r.validTo] }) } }));
   }
   if (kindOf(d) === 'FORMULA' && Array.isArray(def.lines)) return def.lines.map((l: any, i: number) => ({ n: i + 1, id: l?.id,
     text: `${label(String(l?.name || ''))} = ${l?.table ? tableSummary(l.table as RuleTable, label) : wordsInline(String(l?.expr ?? ''), label)}`,

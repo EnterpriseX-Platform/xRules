@@ -9,6 +9,8 @@
 // for / some / every, filters, dates/durations and other FEEL types. Each one is a report row with status "unmapped".
 import { parseXml, kids, kid, txt, all, esc, type XNode } from './xml.js';
 import type { Importer, ImportPlan, MapRow, PlanRule } from './types.js';
+import { ValidationError } from '../../utils/errors.js';
+import { hasDates, isDated } from '../../services/effective.js';
 
 export const pathOf = (name: string) => String(name || '').trim().replace(/[^\p{L}\p{M}\p{N}_.]+/gu, '_').replace(/^_+|_+$/g, '');
 
@@ -145,6 +147,9 @@ export function exportDmn(topic: { id: string; name: string }, rules: { id: stri
   const produced = new Map<string, string>(); // word → decision id
   const used: { r: typeof rules[number]; outs: string[]; ins: string[] }[] = [];
   const skipped: string[] = [];
+  // DMN has no place for the days a line holds: without them the other system would use every line on every day
+  const dated = rules.filter(r => isDated(r.definition) || hasDates(r.definition?.rules));
+  if (dated.length) throw new ValidationError(`${dated.map(r => `"${r.name}"`).join(', ')} ${dated.length === 1 ? 'has' : 'have'} dates, which DMN cannot hold: take the dates out, or move the product as a bundle`);
   for (const r of rules) {
     const d = r.definition || {};
     if (r.type === 'DECISION_TABLE' && Array.isArray(d.inputs) && Array.isArray(d.rules)) {

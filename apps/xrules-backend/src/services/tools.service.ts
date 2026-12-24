@@ -21,14 +21,15 @@ export async function duplicates(ruleId: string, version: number | undefined, us
   // Group rows by their input signature; flag any group with > 1 row.
   const groups = new Map<string, number[]>();
   rules.forEach((row, idx) => {
-    const key = JSON.stringify(row.inputs || []);
+    // the same conditions in another period are a change of the rule, not the same line twice
+    const key = JSON.stringify([row.inputs || [], row.validFrom || null, row.validTo || null]);
     const list = groups.get(key) || [];
     list.push(idx);
     groups.set(key, list);
   });
   const duplicates: { signature: any; rowIndices: number[] }[] = [];
   for (const [sig, idxs] of groups) {
-    if (idxs.length > 1) duplicates.push({ signature: JSON.parse(sig), rowIndices: idxs });
+    if (idxs.length > 1) duplicates.push({ signature: JSON.parse(sig)[0], rowIndices: idxs });
   }
 
   return { ruleId, version: version || rule.version, totalRows: rules.length, duplicateGroups: duplicates };

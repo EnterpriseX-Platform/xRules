@@ -13,6 +13,7 @@ import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { countedCalls, counting, noCalls, productOfFlow, type OutsideCalls } from './outside-calls.js';
 import { AppError } from '../utils/errors.js';
 import { PROGRAM_VERSION } from '../utils/version.js';
+import { onFlowDay } from './decision-day.js';
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
 type Artifact = { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string };
@@ -76,7 +77,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
     const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
     const { solve, callFlow } = callsFrom(run, trace);
-    const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => counting(sums, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow }))));
+    const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => counting(sums, () => onFlowDay(input, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })))));
     output = await (recordId ? underRecord(o.record!.targetType === 'test' ? null : recordId, work) : work());   // a try is no decision of a caller
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);

@@ -17,6 +17,7 @@ test('an entry that keeps only an id says the name that id has now', () => {
 });
 test('changes are said with what they were and became', () => {
   assert.equal(detail({ action: 'setting.update', details: { name: 'Max income', changes: [{ product: 'Gold', from: 10, to: 20 }, { product: 'Silver', from: null, to: 5 }, { product: 'Blue', from: 1, to: 2 }] } }), 'Gold: 10 to 20, Silver: none to 5 and 1 more');
+  assert.equal(detail({ action: 'tenant.time_zone', details: { before: '', after: 'Europe/London' } }), 'none to Europe/London');
   assert.equal(detail({ action: 'product.update', details: { name: 'Gold', changes: [{ field: 'decisionDate', from: null, to: 'today' }, { field: 'outputs', from: [{ a: 1 }], to: [] }] } }), 'decision date: none to today, outputs changed');
   assert.equal(detail({ action: 'connection.update', details: { name: 'Core', changed: ['baseUrl', 'name'] } }), 'base url, name');
   assert.equal(detail({ action: 'environment.pin', details: { environment: 'PROD', release: 'R2', from: 'R1' } }), 'PROD, was R1');

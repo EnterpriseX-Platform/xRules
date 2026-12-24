@@ -166,7 +166,7 @@ function shortDefinition(def: any): string {
       if (row.reasons?.length) acts.push(`raise ${row.reasons.join(', ')}`);
       if (row.clear?.length) acts.push(`clear ${row.clear.join(', ')}`);
       if (row.setDecision) acts.push(`outcome ${row.setDecision}`);
-      return `line ${i + 1}: if ${ins || 'always'} then ${acts.join('; ') || 'nothing'}`;
+      return `line ${i + 1}: if ${ins || 'always'} then ${acts.join('; ') || 'nothing'}${row.validFrom ? `, valid from ${row.validFrom}` : ''}${row.validTo ? `${row.validFrom ? '' : ', valid'} until ${row.validTo}` : ''}`;
     }).join(' | ');
   }
   if (Array.isArray(def.lines)) return def.lines.slice(0, 40).map((l: any) => `${l.name ?? ''} = ${String(l.expr ?? l.formula ?? '').slice(0, 160)}`).join(' | ');

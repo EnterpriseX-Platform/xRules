@@ -7,9 +7,12 @@
 import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
 import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
+import { hasDates, isDated, spanOf } from '../services/effective.js';
+import { dateWords } from '../services/date-words.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 import { asApproved } from './product-live.js';
+import { dayIn, zoneOf } from './decision-day.js';
 
 const CALC_NAMES = [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank'];
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
@@ -28,10 +31,13 @@ function labelsToPaths(text: string, words: { term: string; path: string }[]): s
   }).join('');
 }
 
+/** A step with the first and the last day it runs, as days since 1970; null = no such day. */
+const dated = (step: any, valid: [number | null, number | null] = [null, null]) => ({ kind: 'dated', name: step.name, valid, step });
+
 export interface PlanResult { plan?: any; why?: string }
 
-/** One version of a topic as an engine plan. `sample` rows give the words a formula may name (with dots or spaces). */
-export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan): Promise<PlanResult> {
+/** One version of a topic as an engine plan. day: the day every row is decided for. `sample` rows give the words a formula may name (with dots or spaces). */
+export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan, day?: string | null): Promise<PlanResult> {
   if (plan?.product) t = asApproved(t, plan.product);                          // what callers get: the approved name, steps and settings
   const set = topicSettings(t);
   const product = t.product || null;
@@ -56,10 +62,13 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
   for (const id of prep.order) {
     const r: any = byId.get(id); if (!r) continue;
     const d: any = r.definition || {};
-    if (r.settingError) { steps.push({ kind: 'fails', name: r.name }); continue; }
+    let span: ReturnType<typeof spanOf> = [null, null]; try { span = spanOf(d); } catch { steps.push({ kind: 'fails', name: r.name }); continue; }
+    // a rule with days of its own runs on these only
+    const add = (step: any) => steps.push(isDated(d) ? dated(step, span) : step);
+    if (r.settingError) { add({ kind: 'fails', name: r.name }); continue; }
     if (r.type === 'FORMULA') {
       if (!Array.isArray(d.lines)) return { why: `${r.name} is a script formula` };
-      const lines: any[] = [];
+      const lines: any[] = [], made = new Set<string>();   // a word that a line works out is what that line gives, whatever its type
       for (const l of d.lines) {
         if (l?.table && typeof l.table === 'object') return { why: `${r.name} has table lines` };
         const name = String(l?.name || '').trim(); const expr = String(l?.expr || '').trim();
@@ -68,11 +77,12 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         if (!expr) { lines.push({ name, code: null }); continue; }
         const blankExpr = expr.replace(/\bISBLANK\(\s*(@?[A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
         let code: string | null = null;
-        try { code = compileExpr(blankExpr, calcPaths, CALC_NAMES); } catch { code = null; }
+        try { code = dateWords(compileExpr(blankExpr, calcPaths, CALC_NAMES), w => !made.has(w) && types[w] === 'date'); } catch { code = null; }
+        made.add(name);
         if (code && /__(get|blank)\("@/.test(code)) return { why: `${r.name} uses a total over a list` };
         lines.push({ name, code });
       }
-      steps.push({ kind: 'calc', name: r.name, lines });
+      add({ kind: 'calc', name: r.name, lines });
       continue;
     }
     if (r.type === 'DECISION_TABLE') {
@@ -94,7 +104,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
       const compileCell = (arg: string, labels = terms) => {
         const e = labelsToPaths(String(arg), labels);
         if (/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/.test(e) || /@[A-Za-z_]/.test(e)) throw new Error('value-set columns and aggregates');
-        return compileExprWith(e, wordsSig(cellPaths, FORMULA_FUNCS), cellPaths, FORMULA_FUNCS);
+        const code = compileExprWith(e, wordsSig(cellPaths, FORMULA_FUNCS), cellPaths, FORMULA_FUNCS);
+        return dateWords(code, w => !plain && project.types?.[w] === 'date', true);   // a plain table knows no types
       };
       const scan = (cell: any) => {
         if (typeof cell !== 'string') return;
@@ -120,15 +131,17 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
           }
         }
       } catch (e: any) { return { why: `${r.name} uses ${e?.message || e}` }; }
-      steps.push({ kind: 'table', name: r.name, def, formulas, results });
+      // an engine that does not know dates on lines must refuse the table, not use every line of it
+      add({ kind: hasDates(d.rules) ? 'table_dated' : 'table', name: r.name, def, formulas, results });
       continue;
     }
     return { why: `${r.name} is a ${String(r.type).toLowerCase().replace(/_/g, ' ')} rule` };
   }
-  const n = new Date();
+  // an engine that does not know this way to find the day must refuse the plan: it passes over a key it does not know, never a kind of step
+  if ((day || set.decisionDateField) && steps[0]?.kind !== 'dated') steps.splice(0, 1, dated(steps[0] ?? { kind: 'calc', name: 'Decision date', lines: [] }));
   return { plan: {
-    product, steps, types, today: Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()),
+    product, steps, types, today: dayIn(await zoneOf(t.projectId)).getTime(), ...(day && { day }),
     catalogue: Array.from(prep.base as any[]).map((x: any) => ({ code: x.code, text: x.text ?? null, outcome: x.outcome, result: x.result ?? null, priority: x.priority })),
-    topic: { decisionDate: set.decisionDate, noReason: set.noReason, outcomes: set.outcomes, outputs: set.outputs },
+    topic: { decisionDate: set.decisionDate, ...(set.decisionDateField && { decisionDateField: set.decisionDateField }), noReason: set.noReason, outcomes: set.outcomes, outputs: set.outputs },
   } };
 }

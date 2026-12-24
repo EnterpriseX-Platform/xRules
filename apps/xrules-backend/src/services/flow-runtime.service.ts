@@ -20,6 +20,7 @@ import * as datasets from '../data/datasets-runtime.js';
 import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
 import { callerText, failedSteps, isServing, REFUSALS, StepFailedError } from '../platform/served.js';
+import { NoDecisionDateError } from '../platform/decision-day.js';
 import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
 import { assertKey, isEmptyKey } from '../platform/empty-key.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
@@ -900,7 +901,9 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
         visited.delete(cur.id); step--; continue;
       }
       // a product that could not decide: the trace keeps its steps; its half-made answer goes nowhere
-      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
+      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }),
+        // no day to decide for: no step ran, but the call is one of that product
+        ...(err instanceof NoDecisionDateError && err.topicId && { output: { topicId: err.topicId, ...((err as any).experiment && { arm: (err as any).experiment.arm }) } }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
       if (onErr && nodeById.get(onErr.target)) { opts.__calls?.failed.add(cur.id); ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }

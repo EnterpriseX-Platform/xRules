@@ -69,6 +69,13 @@ test('a product takes another version of a scorecard: it waits too', async () =>
 });
 
 // ---------------------------------------------------------------- the contract of a scorecard
+test('a scorecard called by itself is worked out on the day of the request, and refused outside its own days', async () => {
+  const definition = { lines: [{ name: 'points', expr: 'score + DAYS("2025-06-01")' }], validTo: '2025-06-30' }; card({ definition }); db('ruleVersion').at(-1).definition = definition;
+  const one = (input: any, by: any = { workspaceId: 'ws1' }, v?: string) => cards.score(contract.code, v, input, by) as Promise<any>; const inside = { score: 700, decisionDate: '2025-06-30' };
+  assert.equal((await one(inside)).score, 729); assert.equal((await one(inside, { user: P.risk }, 'draft')).score, 729);
+  for (const [by, v] of [[{ workspaceId: 'ws1' }], [{ user: P.risk }, 'draft']] as any[]) await assert.rejects(one({ score: 700 }, by, v), { code: 'NOT_IN_FORCE' });
+  assert.deepEqual((await one([inside, { score: 700, decisionDate: '2025-07-01' }])).map((r: any) => r.score ?? r.code), [729, 'NOT_IN_FORCE']);
+});
 test('the words and segments of a scorecard change with a version, not at once', async () => {
   card(); get('rule', 'card').outputSchema = { 'x-contract': { ...contract, segments: [] } }; const code = contract.code; const scored = (v?: string) => cards.score(code, v, { score: 700 }, { workspaceId: 'ws1' });
   const before = await scored(); assert.equal(before.score, 700);

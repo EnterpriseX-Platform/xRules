@@ -18,6 +18,7 @@ import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, onlySeen } f
 import type { AuthUser } from '../middleware/auth.js';
 import { closeJobs, enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLost } from './queue.js';
 import { mayRunTests } from './reach-out.js';
+import { chosenDay } from './decision-day.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -260,7 +261,7 @@ async function engineCall(key: string, body: () => Promise<string>, p: string, e
 
 // ------------------------------------------------------------------------------------------- create
 export interface CreateSim { topicId: string; dataset?: string; source?: Source; a?: Ref; b?: Ref; versions?: Ref[]; keep?: string[]; outputs?: string[]; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null; rateField?: string | null; /** loss given default */ lgd?: number | null;
-  segments?: { field: string; bands?: number[] }[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean }
+  segments?: { field: string; bands?: number[] }[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean; /** the day every row is decided for, whatever the row or the product names */ decisionDate?: string | null }
 
 const sim0line = (d: CreateSim) => d.lineField || null;
 const sim0risk = (d: CreateSim) => d.riskField || null;
@@ -285,7 +286,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
-  const lgd = lossShare(data.lgd);
+  const lgd = lossShare(data.lgd); const day = chosenDay(data.decisionDate);
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let src: any; let rows = 0; let sample: any[] = []; let mask: string[] = [];
   const limit = data.limit && data.limit > 0 ? Math.floor(data.limit) : Infinity;
@@ -326,7 +327,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
-    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments,
+    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }),
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
@@ -338,7 +339,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     const { buildPlan } = await import('./sim-plan.js');
     const { settingOverrides } = await import('./product-settings.js');
     // a candidate's live settings fill the rules as that candidate has them
-    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan)) : buildPlan(t, v.overrides, sample, v.plan))));
+    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day)) : buildPlan(t, v.overrides, sample, v.plan, day))));
     if (ps.every(p => p.plan)) {
       const plans = ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
@@ -393,7 +394,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, decisionDate: sim.decisionDate, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -584,7 +585,7 @@ function view(r: any) {
   const secs = start ? Math.max(0.001, (end - start) / 1000) : 0;
   const since = Number(sim.resumedAt || 0);
   const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
-  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField ?? null, lgd: sim.lgd ?? null,
+  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField ?? null, lgd: sim.lgd ?? null, decisionDate: sim.decisionDate ?? null,
     segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
     total: r.total, processed: r.status === 'COMPLETED' && r.summary?.rows != null ? r.summary.rows : Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
     path: sim.engine ? 'engine' : 'api', pathWhy: sim.engineWhy || null, schedule: sim.schedule || null, source: { kind: src.kind || 'dataset', name: src.datasetName || src.dataset || null, ...(src.kind === 'file' ? { fileId: src.fileId } : src.kind === 'sql' ? { connection: src.connection, sql: src.sql } : { dataset: src.dataset }) },
@@ -759,8 +760,8 @@ export async function fileDone(id: string, user: AuthUser) {
 // ------------------------------------------------------------------------------------------- row by row check
 /** The same rows decided by the API's evaluator and by the engine, one version: every word of every answer compared.
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
-export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
+export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number; decisionDate?: string | null }, user: AuthUser) {
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); const day = chosenDay(data.decisionDate);
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read'); await assertViewItem('topic', t.id, user); await assertViewQuery(t.projectId, data.source, user);
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
@@ -776,7 +777,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
     rows = rows.slice(0, n);
   }
   const { buildPlan } = await import('./sim-plan.js');
-  const p = await buildPlan(t, V.overrides, rows, V.plan);
+  const p = await buildPlan(t, V.overrides, rows, V.plan, day);
   if (!p.plan) return { version: V.label, path: 'api', why: p.why };
   const sim = { approve: ['Approve'], lineField: null, riskField: null, segments: [], mask: [] };
   // a made-up dataset: the engine makes the rows itself, and they are compared with the rows the API makes
@@ -785,7 +786,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const key = `check:${(await import('node:crypto')).createHash('sha1').update(body).digest('hex')}`;
   const r = await engineCall(key, async () => body, '/sim/decide', virt ? { side: 'a', from, to: from + rows.length } : { side: 'a', from, rows });
   const inputsSame = virt ? rows.filter((x, i) => JSON.stringify(x) === JSON.stringify(r[i]?.input)).length : null;
-  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan });
+  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan, day });
   const close = (a: any, b: any): boolean => {
     if (typeof a === 'number' && typeof b === 'number') return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => close(x, b[i]));
@@ -844,7 +845,7 @@ registerHandler('sim.rerun', async (p: any) => {
   const owner = await prisma.user.findFirst({ where: { email: sch.by } });
   const user: any = { userId: owner?.id || '__system__', email: sch.by || 'schedule', tenantId: '*', roles: ['OWNER'] };
   const source = src.kind === 'file' ? { kind: 'file', fileId: src.fileId } : src.kind === 'sql' ? { kind: 'sql', connection: src.connection, sql: src.sql } : src.kind === 'traffic' ? { kind: 'traffic', days: src.days } : { kind: 'dataset', dataset: src.dataset };
-  const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, lgd: sim.lgd, approve: sim.approve,
+  const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, lgd: sim.lgd, approve: sim.approve, decisionDate: sim.decisionDate,
     segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, sim.rateField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
   await bookNext(run.id, p.at, { last: made.id, error: null });
 });

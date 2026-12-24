@@ -49,6 +49,7 @@ export function ImportLines({ def, onDone, label, terms, toPaths, names, onAddTe
     await new Promise(r => setTimeout(r, 30));   // the press is drawn before a long table is compared
     // new data does not exist yet: its column title stands in for its path
     const r = read(sheet, mode, sides, kinds, Object.fromEntries(Object.keys(kinds).map(t => [t, t])));
+    if (r.badDates) throw new Error(`${r.badDates.slice(0, 3).join('. ')}${r.badDates.length > 3 ? ` and ${(r.badDates.length - 3).toLocaleString()} more` : ''}`);
     setFresh(null); setOnly('all'); setPlan({ def: r.def!, mode, change: importChange(def, r.def!, p => (kinds[p] ? p : label(p))), unread: r.unread || [], sheet, sides, kinds });
   };
   // the changes on screen stay until the new ones are there, so the dialog keeps its width

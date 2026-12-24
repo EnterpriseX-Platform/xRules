@@ -7,8 +7,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
+import { dateWords } from './date-words.js';
 import { tableWords } from './rule-tables.js';
 import { AppError } from '../utils/errors.js';
+import { hasDates, inForce, isDated, linesInForce } from './effective.js';
 
 /** A condition names a group or a counted word the lists in use do not hold: a run on approved content (strict) stops, never "no match".
  *  Any other run goes on with no match and notes it, so a test run says it before a caller meets it. */
@@ -21,15 +23,13 @@ export const isNoting = () => !!NOTED.getStore();
 export const notedAs = (notes: Set<string>) => [...notes].map(what => ({ line: 0, word: '', message: `${what} is not among the lists and data, so its condition never matches` }));
 function notHeld(what: string) { if (!CTX) return; if (CTX.strict) throw new NotHeldError(what); NOTED.getStore()?.add(what); }
 
-// The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
-const AS_OF = new AsyncLocalStorage<{ asOf: Date | null }>();
-export function withDecisionDate<T>(d: any, fn: () => T): T { return AS_OF.run({ asOf: d ? toDate(d) : null }, fn); }
-/** Inside a run that already has a decision date: keep it. Else the case's own date, else the topic's. */
-export async function withTopicDate<T>(input: any, topicDate: () => Promise<any>, fn: () => Promise<T>): Promise<T> {
-  if (AS_OF.getStore()) return fn();
-  const d = decisionDateIn(input) || (await topicDate());
-  return AS_OF.run({ asOf: d ? toDate(d) : null }, fn);
-}
+// The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date (platform/decision-day.ts).
+/** by: who names the day. One that is forced (a simulation) or that the case names holds for everything the run reaches. */
+export type RunDay = { asOf: Date | null; by?: 'forced' | 'case' | 'product' | 'today' };
+const AS_OF = new AsyncLocalStorage<RunDay>();
+export const runDay = (): RunDay | undefined => AS_OF.getStore();
+export const onDay = <T>(day: RunDay, fn: () => T): T => AS_OF.run(day, fn);
+export function withDecisionDate<T>(d: any, fn: () => T): T { return onDay({ asOf: d ? toDate(d) : null }, fn); }
 /** A decision date carried by the data (a "decision date" / "decisionDate" field), if any. */
 export function decisionDateIn(input: any): any {
   if (!input || typeof input !== 'object') return null;
@@ -49,7 +49,7 @@ const plainGet = (o: any, path: string) => (o && typeof o === 'object' && path i
 type Entry = { v: any; at: string[] };
 type Frame = { list: string; item: any; at: string[] };
 /** strict: approved content, so what is missing in it is an error. */
-export type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
+export type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; /** the type of each data field, by its path */ types?: Record<string, string>; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
 let CTX: ProjectCtx | null = null; let ROOT: any = null; let FRAMES: Frame[] = []; let FIRED: string[][] = [];
 const singular = (k: string) => k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
 /** Every value at a path, each with the list items it came through ("bureau account 3", "payment 5"). */
@@ -155,7 +155,7 @@ export function toDate(v: any): Date | null {
   return null;
 }
 /** The day a value names, null when it is no day of the calendar (99999999 is an amount). */
-function dayOf(v: any): number | null {
+export function dayOf(v: any): number | null {
   const d = toDate(v); if (!d || v instanceof Date) return d ? d.getTime() : null;
   const s = String(v).trim();
   const ymd = s.includes('/') ? s.split('/').reverse().map(x => x.padStart(2, '0')).join('') : s.replace(/-/g, '').slice(0, 8);
@@ -164,6 +164,8 @@ function dayOf(v: any): number | null {
 /** The day written in a condition (2024-01-01, 20240101); a date with a time stays text. */
 const cellDay = (s: string): number | null => { const t = unq(String(s)); return /^(\d{8}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(t) ? dayOf(t) : null; };
 const today = () => { const a = AS_OF.getStore()?.asOf; if (a) return new Date(a.getTime()); const n = new Date(); return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())); };
+/** The decision date of this run as a time. */
+export const currentDay = (): number => today().getTime();
 const DAY = 86400000;
 const txt = (v: any) => (v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v));
 const cnt = (n: any, d = 1) => { const x = Number(n); return n === undefined || n === null || n === '' || isNaN(x) ? d : Math.max(0, Math.floor(x)); };
@@ -214,6 +216,11 @@ export const DATE_FUNCS = {
       if ((told(x) && a !== null && none(y)) || (told(y) && b !== null && none(x))) return NaN;
     }
     return x - y;
+  },
+  /** "-" between two data fields of type date (date-words.ts): no number when either is blank, where JavaScript makes 0 of two blanks. The same in the Rust engine (src/sim/expr.rs `less`) and in the Studio (lib/expr.ts `days`). */
+  __days: (x: any, y: any): number => {
+    const none = (v: any) => v === null || v === undefined || v === ''; if (none(x) || none(y)) return NaN;
+    const a = dayOf(x), b = dayOf(y); return a !== null && b !== null ? Math.round((a - b) / DAY) : DATE_FUNCS.__minus(x, y);
   },
   ...TEXT_FUNCS,
   TEXT: (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v ?? '')),
@@ -275,14 +282,20 @@ function labelsToPathsRaw(text: string): string {
   }).join('');
 }
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
-/** must: a condition, which cannot be answered without a counted word; a result cell may hold plain text that only looks like one. */
-function formulaValue(arg: string, scope: any, must = true): any {
+/** The code of a formula in a cell, with its dates in it. */
+function formulaCode(arg: string, scope: any): string {
   const e = labelsToPaths(String(arg))
     // "margin of business_type" reads an extra column of the word's value set; @words are aggregates
     .replace(/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/g, (_m, c, w) => `__of(${JSON.stringify(w)}, ${JSON.stringify(c)})`)
     .replace(/@([A-Za-z_]\w*)/g, (_m, n) => `__agg(${JSON.stringify('@' + n)})`);
-  const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)];
-  try { return evalExpression(compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p, must) }); } catch (e) { if (e instanceof NotHeldError) throw e; return undefined; }
+  const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)]; const code = compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS);
+  const types = CTX?.types; return dateWords(code, w => types?.[w] === 'date', true);
+}
+/** A formula that names a date gives its text: a day all the same. */
+const namesDate = (arg: string, scope: any) => !!CTX?.types && formulaCode(arg, scope).includes('__date(');
+/** must: a condition, which cannot be answered without a counted word; a result cell may hold plain text that only looks like one. */
+function formulaValue(arg: string, scope: any, must = true): any {
+  try { return evalExpression(formulaCode(arg, scope), { __get: (p: string) => asWordValue(getter(scope)(p)), __date: (p: string) => getter(scope)(p), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p, must) }); } catch (e) { if (e instanceof NotHeldError) throw e; return undefined; }
 }
 const SMALL_FUNCS = {
   IF: (c: any, a: any, b: any) => (c ? a : b),
@@ -312,7 +325,8 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (blank(cell) || isElseCell(cell)) return true;
   if (typeof cell !== 'string') return actual === cell || String(actual) === String(cell);
   const s = cell.trim(); const u = s.toUpperCase();
-  const empty = actual === undefined || actual === null || actual === '' || (Array.isArray(actual) && !actual.length);
+  // what came to no number (the days between blank dates) goes to a caller as blank, and is blank here
+  const empty = actual === undefined || actual === null || actual === '' || Number.isNaN(actual) || (Array.isArray(actual) && !actual.length);
   // "contains" / "does not contain": a list (or text that lists codes, see textHas) has the value; plain text has the part.
   // "list has" (C IN) always reads ":" and "," as what stands between items
   const ci = s.match(/^(!?C IN|!?C TXT)\s*(.*)$/i);
@@ -365,14 +379,14 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
     case '!IN': return !list(arg).some(x => same(actual, x));
     default: {
       // dates: "is after 180 days ago", or a formula that works out a date
-      const rd = relDate(arg) || (isFormulaArg(arg, op) ? (() => { const x = formulaValue(arg, scope); return x instanceof Date ? x : null; })() : null);
-      const y = rd ? rd.getTime() : cellDay(arg); const x = rd ? toDate(actual)?.getTime() ?? null : y === null ? null : dayOf(actual);
+      const f = isFormulaArg(arg, op) ? formulaValue(arg, scope) : undefined; const rd = relDate(arg) || (f instanceof Date ? f : null);
+      const y = rd ? rd.getTime() : cellDay(arg) ?? (typeof f === 'string' && namesDate(arg, scope) ? dayOf(f) : null); const x = rd ? toDate(actual)?.getTime() ?? null : y === null ? null : dayOf(actual);
       if (rd && x === null) return false;
       if (x !== null && y !== null) {
         return op === '>' ? x > y : op === '>=' ? x >= y : op === '<' ? x < y : x <= y;
       }
       let a = num(arg);
-      if (isNaN(a) && isFormulaArg(arg, op)) a = num(formulaValue(arg, scope));
+      if (isNaN(a) && f !== undefined) a = num(f);
       const v = num(actual); if (isNaN(v) || isNaN(a)) return false;
       return op === '>' ? v > a : op === '>=' ? v >= a : op === '<' ? v < a : v <= a;
     }
@@ -538,6 +552,7 @@ function readHolds(c: ReadCell, input: any): boolean {
 }
 export function rowMatches(def: any, row: any, input: any): boolean {
   if (!row || typeof row !== 'object') return true;
+  if (isDated(row) && !inForce(row)) return false;
   const gs = readRow(def, row);
   if (!gs.length) return true;
   return gs.some(g => (g.any ? g.cells.some(c => readHolds(c, input)) : g.cells.every(c => readHolds(c, input))));
@@ -603,7 +618,7 @@ const engineNumber = (v: any) => (typeof v === 'number' || typeof v === 'string'
 export const LONG_TABLE = 200;
 /** Does the engine give the answer of evaluateTable for this plain table and this input? Any doubt is a no: the API works it out. */
 export function engineAnswers(def: any, input: any): boolean {
-  if (!input || typeof input !== 'object' || (def?.rules || []).length >= LONG_TABLE) return false;
+  if (!input || typeof input !== 'object' || (def?.rules || []).length >= LONG_TABLE || hasDates(def?.rules)) return false;
   const cols: any[] = def?.inputs || []; const outs: any[] = def?.outputs || [];
   // the engine reads "a.b" through objects only, not a field named "a.b"
   const sent = (name: string) => (name in input && name.includes('.') ? undefined : name.split('.').reduce((o: any, k) => (o && typeof o === 'object' && !Array.isArray(o) ? o[k] : undefined), input));
@@ -624,7 +639,7 @@ export function expandForEngine(def: any): any[] {
   const cols: any[] = def?.inputs || [];
   const out: any[] = [];
   (def?.rules || []).forEach((r: any, i: number) => {
-    if (isElseRow(r)) return;   // applied after, when nothing matched
+    if (isElseRow(r) || !inForce(r)) return;   // Else is applied after, when nothing matched
     const id = String(r.id || `row-${i + 1}`);
     const gs = groupsOf(def, r);
     if (!gs.length || (gs.length === 1 && gs[0].match !== 'any' && !(r.or || []).length)) { out.push({ id, inputs: r.inputs || [], outputs: r.outputs || [] }); return; }
@@ -652,7 +667,8 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const outs: string[] = (def?.outputs || []).map((o: any) => o.name);
   const policy = String(def?.hitPolicy || 'STANDARD').toUpperCase();
   const first = policy === 'FIRST' || policy === 'FIRST_MATCH' || policy === 'UNIQUE' || policy === 'ANY';
-  const rows: any[] = def?.rules || [];
+  // a line outside its days is not there for this run; what is said about a line counts it where it stands in the table
+  const table: any[] = def?.rules || [], rows = linesInForce(table);
   const elseRow = elseOf(rows);
   // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone);
   // in the Else row of a plain table (strict, see plainTable) it is null, as after an engine answer
@@ -662,7 +678,7 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
   const per = def?.perItem?.list ? String(def.perItem.list).replace(/(\[\])?$/, '[]') : '';
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];
-  const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${rows.indexOf(r) + 1}`);
+  const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${table.indexOf(r) + 1}`);
   const runLines = (where?: string[]) => {
     const got: any[] = [];
     for (const r of (policy !== 'EVALUATE_ALL' && !per && maybeLines(def, rows, input)) || rows) {

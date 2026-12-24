@@ -141,6 +141,11 @@ test('a label, a message or a note that holds the word is no rule that reads the
   assert.deepEqual((await kept('DECISION_TABLE', { ...table([]), outputs: [{ name: 'product_name' }] }, who, { answer: { product_name: 'Gold' }, ours: { product_name: 'Gold' } })).expected, ['product_name']);
 });
 
+test('the field the product reads its decision date from stays, though no rule reads it', async () => {
+  const who = { mobile_date: '2025-02-01', name: 'Ann' }; const day = (settings: any) => kept('DECISION_TABLE', table([]), who, { also: () => { db('topic')[0].settings = settings; } });
+  assert.deepEqual(await day({ decisionDateField: 'mobile_date' }), { input: { mobile_date: '2025-02-01', name: X }, kept: ['mobile_date'], expected: ['ok'] }); assert.deepEqual((await day({})).input, { mobile_date: X, name: X });
+});
+
 test('a field stays where a rule reads it, in whatever way', async () => {
   const who = { name: 'Ann', phone: '08', email: 'a@x', address: { city: 'BKK', street: 'Rama 4' }, contacts: [{ name: 'Bob', phone: '09', age: 5 }] }; const stays = async (type: string, d: any, rule?: any) => (await kept(type, d, who, { rule })).kept;
   assert.deepEqual(await stays('DECISION_TABLE', table([{ inputs: ['x'], outputs: ['name'], more: [{ name: 'address.city', cell: 'BKK' }], or: [{ when: { phone: '!NULL' } }] }])), ['address.city', 'name', 'phone']);
@@ -196,6 +201,11 @@ test('personal data under a Thai heading is hidden too', async () => {
   const who = { 'ชื่อ_นามสกุล': 'Ann Lee', 'เบอร์โทร': '0812', 'เลขบัตรประชาชน': 1100200300400, 'เลขที่บัญชี': '55', 'ที่อยู่ ปัจจุบัน': 'x', product: 'x', 'คะแนน': 700 };
   assert.deepEqual(await kept('DECISION_TABLE', table([]), who), { input: { ...Object.fromEntries(Object.keys(who).map(k => [k, X])), product: 'x', 'คะแนน': 700 }, kept: [], expected: ['ok'] });
   for (const k of ['มือถือ', 'อีเมล์', 'หนังสือเดินทาง', 'เลขบัญชี', 'เลขผู้เสียภาษี', 'เลขประจำตัวประชาชน', 'นามสกุล']) assert.equal(isPersonalKey(k), true, k); for (const k of ['รายได้', 'วงเงิน', 'อายุ', 'จังหวัด', 'score']) assert.equal(isPersonalKey(k), false, k);
+});
+
+test('with a time zone set, the day it was is the one of the organization', () => {
+  const day = (at: string, zone: string) => (onItsDay({ input: {}, expected: {}, at }, zone).input as any)._decisionDate;
+  assert.deepEqual(['2025-03-01T18:00:00Z', '2025-03-01'].map(x => day(x, 'Asia/Bangkok')), ['2025-03-02', '2025-03-01']); assert.deepEqual(['2025-03-01T03:00:00Z', '2025-03-01'].map(x => day(x, 'America/New_York')), ['2025-02-28', '2025-03-01']);
 });
 
 test('a case that says when it was decided is decided on the day it was here', () => {

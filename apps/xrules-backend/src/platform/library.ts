@@ -12,6 +12,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { generateSlug } from '../utils/slug.js';
+import { DATES } from '../services/effective.js';
 import { assertViewItem, mayPick, mayView, mayViewProducts } from '../services/view.js';
 import { areaOf, can } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -76,7 +77,8 @@ export function deriveDiff(type: string, baseDef: any, localDef: any): Diff {
     added.push({ after, line, ...(replaces && { replaces }) });
   });
   const props: Record<string, any> = {};
-  for (const k of Object.keys(localDef || {})) if (k !== linesKey(type) && k !== 'inputs' && k !== 'outputs' && JSON.stringify(localDef[k]) !== JSON.stringify(baseDef?.[k])) props[k] = localDef[k];
+  const none = (k: string, v: any) => ((DATES as readonly string[]).includes(k) && (v === undefined || v === '') ? null : v);   // a date taken out is null: the same as none in the library
+  for (const k of Object.keys(localDef || {})) if (k !== linesKey(type) && k !== 'inputs' && k !== 'outputs' && JSON.stringify(none(k, localDef[k])) !== JSON.stringify(none(k, baseDef?.[k]))) props[k] = localDef[k];
   return { off, added, ...(Object.keys(props).length && { props }) };
 }
 const emptyDiff = (d?: Diff) => !d || (!(d.off || []).length && !(d.added || []).length && !Object.keys(d.props || {}).length);

@@ -106,6 +106,18 @@ export const minus = (x: any, y: any): number => {
   }
   return x - y;
 };
+/** "-" between two data fields of type date, as `__days` in table-eval.ts of the API: no number when either is blank. */
+export function days(x: any, y: any): number {
+  const none = (v: any) => v === null || v === undefined || v === ''; if (none(x) || none(y)) return NaN;
+  const a = dayOf(x), b = dayOf(y); return a !== null && b !== null ? Math.round((a - b) / 86400000) : minus(x, y);
+}
+const GET = String.raw`__get\("(?:[^"\\]|\\.)*"\)`, DATE_IN = String.raw`(?:${GET}|DATE\(\s*${GET}\s*\))`;
+const PAIR = new RegExp(String.raw`(^|[(,?:[&|<>=])(\s*)(${DATE_IN})\s*-\s*(${DATE_IN})(?=\s*(?:$|[),?:\]&|<>=!+-]))`, 'g');
+/** Compiled code where "a - b" of two dates is __days(a, b), as date-words.ts of the API writes it. */
+export function dateDays(code: string, isDate: (word: string) => boolean): string {
+  const is = (x: string) => x.startsWith('DATE') || isDate(JSON.parse(x.slice('__get('.length, -1)));
+  return code.replace(PAIR, (all, before, gap, a, b) => (is(a) && is(b) ? `${before}${gap}__days(${a}, ${b})` : all));
+}
 /** Compiled code where every "a - b" is __minus(a,(b)), since the browser's own "-" knows no dates. Texts, patterns and signs stay, and so does what is wrong in it. */
 export function minusCalls(code: string): string {
   const t = code.match(/(?<=(?:^|[(,?:&|=!])\s*)\/(?:[^/\\\n]|\\.)+\/[a-z]*|"(?:[^"\\]|\\.)*"|(?:\d[\d.]*|\.\d+)(?:e[+-]?\d+)?|[\w$.]+|\?\.(?!\d)|\*\*|--|[<>!=]=?=?|&&|\|\||\s+|[^]/gi) || []; let i = 0;

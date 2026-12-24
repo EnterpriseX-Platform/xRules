@@ -1,6 +1,7 @@
 // Overlap and gap checks for a decision table, told in plain words.
 // Only claims what it can prove: cells it cannot read (text patterns, arrays) stop the check for that pair or column.
 import { date8, dateText, kindOf } from './cellText';
+import { dateSign, dateWords, isDated } from './lineDates';
 import { parseCellExpression } from './operators';
 import { setOf } from '@/lib/terms';
 
@@ -144,19 +145,28 @@ class Before {
 /** Pairs of lines compared at most: past this the check stops and says where, rather than holding up the page. */
 const MOST_PAIRS = 20_000_000, MOST_OVERLAPS = 500;
 
+/** The days a line holds, as a condition like the others: two lines that never hold on the same day do not meet. */
+function period(r: any): Cond {
+  if (!isDated(r)) return { k: 'any' }; const at = (v: any, open: number) => (v ? Number(date8(v) ?? NaN) : open); const lo = at(r.validFrom, -INF), hi = at(r.validTo, INF);
+  return isNaN(lo) || isNaN(hi) ? { k: '?' } : { k: 'num', lo, loIn: lo > -INF, hi, hiIn: hi < INF };
+}
+const DAYS = { name: '', type: 'date' };
+
 function plainChecks(def: any, label: (name: string) => string, fmt: (name: string, n: number) => string): Finding[] {
-  const cols: any[] = def?.inputs || [];
+  const asked: any[] = def?.inputs || [];
   const rows: any[] = (def?.rules || []);
-  if (!cols.length || !rows.length) return [];
+  if (!asked.length || !rows.length) return [];
+  // the days of the lines are one more column, only where a line has any
+  const dated = rows.some(isDated), cols: any[] = dated ? [...asked, DAYS] : asked;
   // the same condition stands on many lines: it is read once
   const known = new Map<string, Cond>(); const cond = (cell: any): Cond => { if (typeof cell !== 'string') return read(cell); let c = known.get(cell); if (!c) known.set(cell, c = read(cell)); return c; };
-  const grid: Cond[][] = rows.map(r => cols.map((_, i) => cond(r.inputs?.[i])));
+  const grid: Cond[][] = rows.map(r => [...asked.map((_, i) => cond(r.inputs?.[i])), ...(dated ? [period(r)] : [])]);
   // dates are kept as numbers (20240630): a column holds them by its type, or when that says nothing and every limit is a day
   const isDay = (n: number) => Math.abs(n) === INF || !!date8(n);
   const days = cols.map((c, k) => { const kind = kindOf(c.type); const xs = grid.map(r => r[k]).filter((x): x is Num => x.k === 'num'); return kind === 'date' || (kind !== 'number' && xs.some(x => x.lo !== x.hi) && xs.every(x => isDay(x.lo) && isDay(x.hi))); });
   const say = (k: number) => (n: number) => (days[k] && isDay(n) ? dateText(n) : fmt(cols[k].name, n));
   const at = (n: number) => { const d = date8(n); return d ? Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6)) : NaN; };
-  const allAny = (ri: number) => grid[ri].every(c => c.k === 'any');
+  const allAny = (ri: number) => grid[ri].every((c, k) => c.k === 'any' || k >= asked.length);
   const out: Finding[] = [];
   const first = ['FIRST', 'FIRST_MATCH'].includes(String(def?.hitPolicy || '').toUpperCase());
   const unique = String(def?.hitPolicy || '').toUpperCase() === 'UNIQUE';
@@ -167,7 +177,7 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
 
   const before = new Before(cols.length); let pairs = 0;
   const stop = (ri: number, why: string) => out.push({ kind: 'unchecked', rows: [ri + 1], text: `${why}: lines from ${(ri + 1).toLocaleString('en-US')} on are not checked for overlaps` });
-  const same = (i: number, j: number) => JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs);
+  const same = (i: number, j: number) => JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs) && dateSign(rows[i]) === dateSign(rows[j]);
 
   // first match: lines overlap on purpose (720, then 660, then 600); told is only the line that can never be reached
   if (first) for (let j = 0; j < rows.length; j++) {
@@ -189,8 +199,9 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
         pairs++; const common: Cond[] = [];
         for (let k = 0; k < cols.length; k++) { const m = meet(grid[i][k], grid[j][k]); if (!m) break; common.push(m); }
         if (common.length < cols.length) continue;
-        const where = common.map((c, k) => (c.k === 'any' ? '' : `${label(cols[k].name)} ${rangeText(c, say(k))}`)).filter(Boolean).join(' and ');
-        hits.push({ kind: 'overlap', rows: [i + 1, j + 1], text: same(i, j) ? `Lines ${i + 1} and ${j + 1} have the same conditions` : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'} · only one may match` });
+        const where = common.map((c, k) => (c.k === 'any' || k >= asked.length ? '' : `${label(cols[k].name)} ${rangeText(c, say(k))}`)).filter(Boolean).join(' and ');
+        const both = dated ? common[asked.length] : null, when = both?.k === 'num' ? ` ${dateWords({ validFrom: both.lo > -INF ? String(both.lo) : null, validTo: both.hi < INF ? String(both.hi) : null })}` : '';
+        hits.push({ kind: 'overlap', rows: [i + 1, j + 1], text: same(i, j) ? `Lines ${i + 1} and ${j + 1} have the same conditions` : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'}${when} · only one may match` });
       }
       before.add(j, grid[j]);
     }
