@@ -44,12 +44,20 @@ A line of a decision table, and a whole rule, may have a first and a last day (`
 ## Limit
 What no decision of a product, or of any product of a project, may do, for example an approved line above a fixed amount. A limit is **recorded** (counted, the decision stays) or **enforced** (the decision gets the outcome of a reason, and only a stricter one). It is approved like a rule, belongs to no release, and holds for every way a product is decided.
 
+## Segment
+A name for the requests of a project that meet a few conditions, such as "New customers". A simulation and the live decisions show their figures for it, and a data set can hold only its requests. It decides nothing itself. See [Segments](api-reference.md#segments).
+
+## Freeze
+From one day to another the rules of a project stay as they are, for instance while its answers are compared with those of the system it moves from. Named people may change them all the same. Rolling back, decisions on calls and testing go on. See [Freeze of a project](api-reference.md#freeze-of-a-project).
+
 ## Test Suite + Dataset + Test Case
 - A **Test Case** is a single input/expected pair attached to a rule.
 - A **Dataset** is a CSV/JSONL file of input rows.
 - A **Test Suite** binds {rules} × {dataset} → runs them all and aggregates pass/fail/error.
 
 A test case and a data set can be made from recorded decisions. Only people who may see the inputs of those decisions can read them, they never leave the installation in an export, and they are deleted with the decisions.
+
+A case that passed before and fails now says what is different since then, and who changed it. See [Why a test case fails](api-reference.md#why-a-test-case-fails).
 
 ## Release + Environment
 A **Release** is a manifest of `{ruleId, version}[]` (plus flows + models). Releases are immutable.

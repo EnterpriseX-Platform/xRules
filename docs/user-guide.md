@@ -3,6 +3,7 @@
 For the people who write, approve, release and explain decisions. One page for each task. Names in **bold** are the words on the screen. What you see depends on your rights: a button you may not use is not shown, and a rule, flow, product, data set or connection your team has no right to view is left out of lists. If a page says **Your team cannot view this product**, ask an administrator for the right View under **Admin**, **Teams**.
 
 - [Change a cut-off and send it for approval](#change-a-cut-off-and-send-it-for-approval) (author)
+- [See why a test case fails](#see-why-a-test-case-fails) (author)
 - [Decide on a change](#decide-on-a-change) (approver)
 - [When does a change reach callers?](#when-does-a-change-reach-callers) (everybody)
 - [Choose the day a case is decided for](#choose-the-day-a-case-is-decided-for) (author)
@@ -11,8 +12,10 @@ For the people who write, approve, release and explain decisions. One page for e
 - [Plan manual reviews](#plan-manual-reviews) (author)
 - [Put a release live](#put-a-release-live) (release manager)
 - [Put one part live at a planned time](#put-one-part-live-at-a-planned-time) (release manager)
+- [Freeze the rules of a project](#freeze-the-rules-of-a-project) (administrator of the project)
 - [Find why a decision was made](#find-why-a-decision-was-made) (reader)
 - [Work with recorded decisions](#work-with-recorded-decisions) (author)
+- [Work with segments](#work-with-segments) (author)
 - [Bring in rules from Excel](#bring-in-rules-from-excel) (author)
 - [Pair the names of a strategy file and sign off an import](#pair-the-names-of-a-strategy-file-and-sign-off-an-import) (author and approver)
 - [Run beside the old system](#run-beside-the-old-system) (author)
@@ -45,7 +48,7 @@ Example: the lowest income for a product goes from 15,000 to 18,000.
 2. On the tab **Rules**, open the rule that holds the cut-off. If another tab is open, choose **Rules** first: a product opens on the tab your team works in.
 3. On the tab **Edit** of the rule, change the value. It is saved as a draft: callers still get the live version. The list of rules then says, for example, **Draft, live v1**.
 4. Go back to the product and open the tab **Test**. Press **Run all cases**. Switch on **Failing only** to see what is left.
-   - Choose a case to see the value it expected, the value it got, and the step that set it.
+   - Choose a case to see the value it expected, the value it got, and the step that set it. A case that passed before also says [why it fails now](#see-why-a-test-case-fails).
    - Grey text on a case is a note, for example that no value came in for a data field. It is not a failure.
    - **Try your own input** runs the product on data you type.
 5. Open the tab **Approval**. **What you send** lists every changed line, the old one beside the new one.
@@ -61,6 +64,33 @@ What happens next: the product waits for an approver. You cannot approve your ow
 **Changes not approved yet.** Reasons, lists, data and settings are shared. When you change one of them, a live product keeps the content that was approved. The head of the product then says **Changes not approved yet** and what changed. Press it to open the tab **Approval** and send the product.
 
 **It cannot be deleted.** A rule that a live product or a live release uses cannot be deleted. The page names the product or the release: take the rule out of it, have that approved, then delete the rule.
+
+---
+
+## See why a test case fails
+
+A case that passed before and fails now says what is different since then.
+
+1. Open the product, then the tab **Test**, and choose the failed case.
+2. Under the values that failed, read the cause. Each line names one thing, for example "Rule Affordability" or "Setting max DSR", with the person who changed it last and the time.
+3. Choose the person and time to open that change in **Change history**. "2 earlier changes" beside it says that there were more since the case passed.
+
+The heading says how sure it is:
+
+- **Certain cause**: everything the answer can depend on was compared, only this is different, and the case reads nothing that it did not read when it passed. Or only the expected values of the case were edited, and the old ones would still pass.
+- **Likely cause**: anything else. Several things changed, an edit made the case read something new, a step failed, the case ended in an error or took too long, something was edited or a new day began while the cases ran, or another version of XRules ran. It is also the word where something takes part that cannot be compared completely: scripts, flows, models, and plain decision tables without groups, reasons or formulas.
+- **Nothing it is compared by changed**: look at the case itself, and at systems outside XRules.
+
+Know this when you read it:
+
+- The first cause appears after the case has passed once with this version of XRules. Until then nothing is said.
+- After an update of XRules the cause is a likely one, until the case has passed once more.
+- A line without a person means that nobody changed it (a line with dates or a limit started, or it is decided for another day), that no change was found, or that you may not read the change history of that project. **Not recorded** stands for a change without a name.
+- The change shown is the last one that fits. It is not always the edit that made the value wrong.
+- "Rule you may not open" stands for something in a project or an area that is closed to you.
+- When you add an expected value for a result that somebody's edit changed as well, only the expected value is named.
+- For a case of an API operation the rules and flows behind it are not compared. Only the input, the expected values and the version of the program are.
+- A case made from a recorded decision shows a cause only to people who may read that decision.
 
 ---
 
@@ -209,11 +239,53 @@ One product, scorecard, model or shared rule can go live by itself, now or at a 
 3. Open **More options** and set **Live from**. Left empty, it goes live as soon as it is approved. A time that has passed is refused.
 4. Send it. Somebody else approves it, before the time you chose.
 
-When the time comes, XRules looks again: the release is not revoked, the environment is not frozen that day, the release was not rolled back in the stage before, and every value it needs is there. If one of these fails, or if the time was missed by more than an hour, it does not go live. The project gets a note that says why. Test cases and the go-live checks are not run again at that moment.
+When the time comes, XRules looks again: the release is not revoked, the environment is not frozen that day, the release was not rolled back in the stage before, and every value it needs is there. If one of these fails, or if the time was missed by more than an hour, it does not go live. The project gets a note that says why. Test cases and the go-live checks are not run again at that moment. While the [rules of the project are frozen](#freeze-the-rules-of-a-project) it waits, and goes live after the last day.
 
 To stop a planned go-live, choose **Cancel the go-live of …** in the menu of the row. A roll back, another release or a new plan for the same part takes the place of a plan that waits, and the row says so.
 
 After a go-live the calls are watched for 30 minutes. **Roll back by itself on an alert in the first 30 minutes** puts the earlier release back; the project gets a note about that too. Notes about a part are shown only to people who may view it, or who may release.
+
+---
+
+## Freeze the rules of a project
+
+While a project moves from another system, its answers are compared with the old ones. That says something only as long as the rules stay the same. A freeze keeps them as they are for some days. Only administrators of the project set, change and end it.
+
+1. Open the app **Decision**, then **More**, **Project settings**. In the menu **…** choose **Freeze rules**.
+2. Fill in **First day**, **Last day** and **Reason**. Both days count, on the clock of the installation. A freeze lasts at most 366 days, and a project has one at a time.
+3. Under **Who may change rules all the same**, press **Add person** for everybody who has to go on, and write **Why**. They need the role of an editor in the project. At most 20 people can be named.
+4. Press **Freeze**.
+
+**Products** and **Project settings** then say from when to when the rules are frozen, why, who set it and who may change them. To change it, choose **Change the freeze** in the same menu. **End freeze** ends it at once, without asking again. **Change history** keeps every change of it.
+
+**What waits:**
+
+- Changes of rules, decision flows, products, shared rules, scorecards, reasons, lists, data fields that are there, settings, limits and models. Drafts wait too, because they are compared as well. This also holds for an import, for git and for the assistant.
+- Another data field for data that already has one, and the plain values of an environment. References to secrets can still be changed.
+- Approvals that would put a change live. You can still ask, comment, sign off, send back and take a request back.
+- Putting a new release live, in every environment. You can make one, and plan its go-live for a day after the freeze.
+- A roll back of the whole project to a release that is newer than the one that runs and never ran there.
+- A go-live that was planned before. It waits, and **Release units** says until when.
+- A partial rollout. It keeps its share of the calls until the freeze is over.
+- A change of a live setting that was approved before. When somebody named in the freeze put a newer value there meanwhile, the newer one stays.
+- New versions of a shared rule of another project. The steps here keep the version they have.
+
+**What goes on:**
+
+- Decisions on calls, monitoring, alerts, test cases, data sets, segments, simulations and [running beside the old system](#run-beside-the-old-system).
+- Rolling back one part or the whole project, the automatic roll back, stopping a challenger, and putting a model version live again that was live before.
+- New data fields, tags, notes and folders, and the flows that bring data in, send it out or answer an address. An import with nothing but such flows, APIs and test cases goes through.
+
+**Who may change rules all the same.** The people you named, and what they ask for can be approved. A person with a fix session, for the time of the session.
+
+**After the last day** the go-lives and the live settings that waited are made by themselves, within a few minutes. Look at **Release units** and **Live settings** before, and cancel a go-live you no longer want. A step takes the new version of a shared rule at the next approval of that rule, or when you set the step to the latest version again.
+
+Know this:
+
+- A rule, a line or a limit with dates of its own still starts and ends on its days.
+- An adaptive model goes on learning. A new snapshot of it does not go live.
+- When a rule already reads data that has no data field yet, the type you give the new field can change how drafts are worked out.
+- The **Freeze dates** of a stage, in the **Promotion path**, are something else. They hold back go-lives to that stage only, and a planned go-live that falls on one does not wait: it does not happen.
 
 ---
 
@@ -247,7 +319,7 @@ Decisions that were made can be kept as a data set, for a simulation, or as test
 1. Open the app **Audit**, then **Decision traces**, in a project.
 2. Choose the time, and filter by outcome or reason.
 3. In the menu **…** choose one of these. They are there when the list holds answered calls of a product, and you may edit data or the product.
-   - **Save as data set** takes the decisions of one product in the time, with the outcomes and reasons of the filter. Other filters and the search are not used. Choose **Most rows** (5,000 unless you change it, 20,000 at most) and **Latest** or **Random**.
+   - **Save as data set** takes the decisions of one product in the time, with the outcomes and reasons of the filter. Other filters and the search are not used. Choose **Most rows** (5,000 unless you change it, 20,000 at most) and **Latest** or **Random**. When the project has [segments](#work-with-segments), **Segment** takes only the decisions of one.
    - **Save as test cases** lists the decisions of the page. Tick up to 200. Each becomes a case that passes as long as the product answers the same.
 
 The time may be up to 366 days, and the newest 100,000 decisions of it are looked at. The same random pick is taken again for the same time.
@@ -263,6 +335,41 @@ Only calls of the product itself can be saved, not those through a flow or a pub
 **How long they stay.** The copies go when the decisions go: see [Choose how long decisions are kept](#choose-how-long-decisions-are-kept).
 
 A case you change and save as a new one is no longer a copy. It is not hidden, it can be exported, and it stays when the decision is deleted. Do not put real personal data into it.
+
+---
+
+## Work with segments
+
+A segment is a name for the requests that meet a few conditions, such as "New customers" or "Large loans". Give it once, and use it in simulations, in data sets and in the live decisions.
+
+1. Open the app **Decision**, then **Data**, and choose the tab **Segments**.
+2. Press **Add segment** and give it a **Name**.
+3. Choose a **Field** and a **Condition**, and write the **Value**. **Add condition** adds another one. All of them have to hold.
+4. Press **Save**.
+
+A project has up to 20 segments, each with up to 20 conditions. Whoever may change the data of the project may change them. Everybody who may view its data, models or products reads their names, conditions and values, so do not write the name of a person into one.
+
+How a condition is read:
+
+- Numbers are compared as numbers. A day is written as 2026-02-01. Capitals make no difference.
+- "from ... up to" holds from the first value on. The last one is not in it.
+- A request without the field is in the segment only for "is not", "is none of" and "is blank".
+- A field is something that comes in with the request, not a result of the product. A name that is typed wrong is not refused: no request has that field.
+
+**In a simulation.** On the step **Measures**, open **More options** and choose the segments under **Break down by**: up to 4, and 8 together with the fields. The results have a table **Segments** with the rows, the approval rate and the average limit of each version, in the segment and not in it. A run keeps the conditions it was started with. A scheduled simulation takes those of the day it runs, and leaves out segments that were deleted.
+
+**In a data set.** **Save as data set**, in [Work with recorded decisions](#work-with-recorded-decisions), has a **Segment** too. To take rows from a data set that is there, open it and choose **Take a sample** in the menu **…**. For a file, press **Take a sample** below it in a new simulation. Choose the segment or all rows, **Most rows** (5,000 unless you change it, 20,000 at most), and **Random** or **First**. The first 1,000,000 rows of the source are looked at, and the same random pick is taken again.
+
+**In the live decisions.** The tab **Compared** of **Live decisions** has a table **Segments** with the share, the approval rate and the average limit of each, now and before. A segment counts from the moment it was added or its conditions were changed:
+
+- **Not counted yet**: no decision came in since then.
+- **Since ...**: the figures start at that hour, not at the start of the period.
+
+Older decisions are not counted again. Only when you change the score, the limit, the approved outcomes or the watched fields in the **Monitoring settings**, the last 30 days are counted anew, with the segments of now. Beside **Expected (test cases or backtest)** the columns of the time before stay empty.
+
+**Too few to show** stands where a segment reads personal data, fewer than 20 requests are in it or outside it, and you may not see the inputs of decisions. A sample is refused for the same reason. In the live decisions personal data is known by the name of the field only.
+
+Segments stay in their project. They are not part of an exported file.
 
 ---
 
@@ -319,6 +426,8 @@ Before a product takes over from another system, let both decide the same reques
 5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**. A test case made from a request stays when the request is removed, and everybody who can open the project sees it. Personal data that no rule reads is hidden in it, and the page names what stays.
 
 **Where the differences are.** **By result** shows how often each result is the same, **By rule** how often the rule that gave it agrees, the most differences first. Press a result to see its requests. In an open request, **Show steps** runs it once more and shows every step. Nothing of that run is kept, and the page says when XRules gives another answer now than the one that was compared.
+
+**While you compare**, an administrator can [freeze the rules](#freeze-the-rules-of-a-project), so that the answers stay comparable.
 
 **After an approval** the go-live check counts only answers of what is approved now, and the two tables still show the answers that were compared before. Choose **Run every request again** in the menu to bring both up to date. The same brings in requests that were compared before this version of XRules.
 
@@ -379,7 +488,7 @@ What stays: the counts per hour in **Monitor**, outcomes that came in before, th
 
 A simulation on live traffic that is running or paused holds the decisions of the time it reads, in every project, until it ends or is cancelled. Older and newer ones are deleted as usual. **Safety** names the simulation, so you can cancel one that was forgotten. One that was cancelled or failed cannot be resumed after decisions it reads were deleted: start a new one.
 
-Test cases and data sets made from decisions, in [Work with recorded decisions](#work-with-recorded-decisions), are deleted with them, counted from the day of the decision and not of the copy. A data set that was prepared or made up from decisions goes as a whole when its oldest decision is due. One that a run still reads waits until the run has ended. When an administrator deletes single decisions, their copies go at once.
+Test cases and data sets made from decisions, in [Work with recorded decisions](#work-with-recorded-decisions), are deleted with them, counted from the day of the decision and not of the copy. A sample of such a data set is deleted in the same way. A data set that was prepared or made up from decisions, or a sample of one, goes as a whole when its oldest decision is due. One that a run still reads waits until the run has ended. When an administrator deletes single decisions, their copies go at once.
 
 These copies are not deleted with the decision:
 

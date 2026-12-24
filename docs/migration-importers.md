@@ -103,6 +103,7 @@ A strategy XML added to a project that has words shows a **Fields** table on the
 - Once inputs are paired only those are read, so pair every input the strategy needs, or none; an input left out is blank. The same goes for answers.
 - To translate values (`existing` to `E`), join a list or stop early, drop a JSON field map. What it says stays with the pairs that keep both names.
 - Importing with pairs needs the right to edit data as well as products.
+- While the rules of a project are [frozen](user-guide.md#freeze-the-rules-of-a-project), an import into it is refused with 409 `PROJECT_FROZEN`. An import that makes a new project is not.
 - A new project has no words to pair yet. DMN and Excel files give no list of names.
 
 ## Report and sign-off

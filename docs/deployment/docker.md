@@ -128,7 +128,7 @@ Old copies in `backups/` are yours to remove.
 the script did. The new version stops at such a database, and the API is down until `./install.sh`, or the baseline by hand, has run.
 
 With several copies, release the engine before the backend or together with it. Wait until every copy of the backend runs the new version before you
-approve a first limit or save decisions as test data. The whole list is in
+approve a first limit, save decisions as test data, freeze a project or add a first segment. The whole list is in
 [Upgrading to this version](../self-hosting.md#upgrading-to-this-version).
 
 ## Copies of the database

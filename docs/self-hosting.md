@@ -28,8 +28,8 @@ Before:
 
 During:
 
-4. **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with dates on lines or
-   rules, or with date fields in formulas. Such a run then takes the slower way through the API, or does not start when it has one, three
+4. **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with segments, with dates on
+   lines or rules, or with date fields in formulas. Such a run then takes the slower way through the API, or does not start when it has one, three
    or four versions, recorded answers or other values of live settings. Answers to callers do not depend on this order.
 
 After, once **every** copy of the server runs the new version, and not before:
@@ -38,10 +38,16 @@ After, once **every** copy of the server runs the new version, and not before:
 6. Save decisions as a data set or as test cases. A copy on the older version shows them to everybody who may open the project, and does
    not leave them out of exports. The same holds after going back to the older version.
 7. Turn on "The body may be flat or nested" for an API. A copy on the older version may answer a flat body with 400.
+8. Freeze the rules of a project for the first time. A copy on the older version knows no freeze: it takes changes, and makes planned go-lives
+   and approved changes of live settings on frozen days.
+9. Add the first segment. A copy on the older version counts live decisions and finishes simulations without segments. A simulation with segments that ran
+   during the update has to be started again.
 
 What you will see once:
 
 - Saved results of test cases of decision tables that read a date field count as old. Run the cases again; the page of a request does it by itself.
+- A test case that fails says why only after it has passed once on the new version. Run the test cases once after the upgrade. A pass on a copy
+  of the older version does not count for this.
 - Requests compared beside an old system count in the totals only, until **Run every request again** is used.
 - People sign in again where `JWT_REFRESH_SECRET` was not set.
 - A roll back switches the environment that calls are answered from, also where its short name differs from `XRULES_ENV`, such as
@@ -90,6 +96,9 @@ every decision record as `programVersion`, shown as **Program** in the Studio, a
 and the engine. Without it both say the version of their package with `-dev` at the end. The evidence pack lists the versions that made the
 decisions of its period; records from before have none.
 
+Give every build a version of its own. A test case that fails says **Certain cause** only when the same version ran before and now, and never for a
+version that ends in `-dev`, apart from edited expected values.
+
 `/health` answers without a sign-in. Where the version should not be seen from outside, keep that path away from the public address.
 
 ## Time zones
@@ -98,7 +107,7 @@ decisions of its period; records from before have none.
 |---|---|
 | Time zone of an organization (Admin › Organization) | Which day "today" is for a decision. Other copies of the server read a change within a minute |
 | `TZ` of the server | "Today" for an organization without a time zone of its own |
-| `DISPLAY_TZ` | How times are written, how a date or time without a zone is read (a planned go-live, the start of a live setting), and the days in the figures of manual review. Not used for the decision date |
+| `DISPLAY_TZ` | How times are written, how a date or time without a zone is read (a planned go-live, the start of a live setting), the first and last day of a freeze, and the days in the figures of manual review. Not used for the decision date |
 
 With Compose, `XRULES_TZ` sets both `TZ` and `DISPLAY_TZ`. When it is not set they differ: `TZ` is UTC and `DISPLAY_TZ` is Asia/Bangkok. The Helm chart sets both from
 `timeZone`. Set the one you use before the first decision, and the time zone of each organization.
@@ -188,6 +197,11 @@ comes. With `XRULES_BACKGROUND=off` on every copy none of this happens.
 
 - A planned go-live looks again when its time comes, and does not happen when the release was revoked, the environment is frozen, the release was
   rolled back in the stage before, something it needs is missing, or it is more than 60 minutes late. Test cases and the go-live checks are not run again.
+- While the rules of a project are frozen, a planned go-live and an approved change of a live setting wait. They are made at the first look after the last day,
+  within a few minutes after midnight in `DISPLAY_TZ`, or after the freeze was ended. The change history says once that they wait
+  (`unit.activate.held`, `live_param.waits`), and a planned go-live leaves a note as well.
+- A go-live that waited is late when no copy of the server looked at it for more than 60 minutes across the end of the freeze. Then it does not happen, and is
+  reported like any other that was missed. Keep the server running when a freeze ends.
 - The 30 minutes after a go-live are judged on their own calls, also when the server stood still when they ended. When they are read more than 60 minutes
   after their end there is an alert and no automatic roll back.
 - Each change of live settings is made once, all its values together or none, in the order of the dates. One that fails is tried again
@@ -208,8 +222,8 @@ pause between, for at most 10 minutes. A first clean-up of a large table therefo
 The number of days is kept in `system_settings` (`decisions-keep:<organization id>`), and nothing is deleted unless the newest
 entry of the change history about it says the same number. Set it on the Safety page or with `PUT /tenant`, not in the database.
 
-Copies go with the decisions, counted from the day of the decision: test cases and rows of data sets made from recorded decisions, and
-the snapshots that were prepared or made up from such rows. A data set that a run still reads waits for the next pass. The change history
+Copies go with the decisions, counted from the day of the decision: test cases and rows of data sets made from recorded decisions, samples of
+such data sets, and the snapshots that were prepared or made up from such rows. A data set that a run still reads waits for the next pass. The change history
 has `dataset.clean` and `case.clean`, and `decisions.delete` says how many copies went when an administrator deleted decisions. What is not
 followed is listed under [Known limits](#known-limits).
 
@@ -236,12 +250,9 @@ trigger of the whole installation has that short name; otherwise it answers 404.
 - a webhook message that was not received: it is kept encrypted for up to 30 days, and may still be sent by a later try for about 21 hours;
 - rows of bulk and simulation runs, and what a model learned from a data set;
 - a test case that somebody changed and saved as a new one: it has no mark of the decision, so it is not hidden and can be exported;
-- outcome, line, score and reasons in kept backtests and go-live checks;
-- a decision that was deleted while a data set was being made up from it: it stays in that set until the period of the organization removes
-  the set, and for good where no period is set.
+- outcome, line, score and reasons in kept backtests and go-live checks.
 
-A flow or a rule that reads a data set of decisions does not ask for the rights of a person. A server that stops at the very moment a
-made-up data set is finished can leave that set readable for everybody with View on data: delete it and make it again. The impact of a change
+A flow or a rule that reads a data set of decisions does not ask for the rights of a person. The impact of a change
 shows the outcome, line and reasons of a copied case also to people who may not open that case.
 
 **Limits.** A limit that is approved while a batch runs does not apply to the rest of it. A flow or a rule of the gateway that changes the
@@ -249,6 +260,30 @@ answer after the product is not held against the limits again. The page for limi
 part of a release. A simulation with a limit over a total of a list always takes the way through the API, and does not start then with one, three
 or four versions, recorded answers or other values of live settings. For a draft version, an enforced limit that cannot be worked out
 is an error row when the engine runs the simulation, and a decision when the API does.
+
+**Freeze of a project.** It holds for the days on the clock of the installation (`DISPLAY_TZ`), also for an organization with another time zone.
+
+- Rules, lines and limits with dates of their own still start and end during it.
+- A data field for data that had none can be added. When a rule reads that data already, the type of the new field can change what drafts give, and what
+  callers get in an organization that works without approval.
+- Whether a release ran in an environment is read from the change history. Where old entries were removed, a release that ran long ago and is newer than the one
+  that runs counts as new. Somebody named in the freeze, or with a fix session, can still go back to it.
+- A step that skipped a new version of a shared rule does not take it by itself when the freeze ends, only at the next approval of that rule.
+- An ended freeze leaves its entries in the change history and nothing else.
+
+**Segments.** Another copy of the server counts live decisions by the earlier conditions for up to 30 seconds after a change. Those figures are kept apart and do not
+mix with the new ones.
+
+- Fewer than 20 requests in a segment, or outside it, are not shown for personal data to people who may not see inputs. This protects one figure. Somebody who may
+  add segments can still compare two that differ by one person, or two periods.
+- The break-down of a simulation by a field has no such count: it lists the values of a personal field with small numbers too.
+- In live decisions personal data is known by the name of a field. One with an unusual name, or one that only a data set marks as personal, is not noticed.
+- Names, conditions and the values in them are readable for everybody who may view data, models or products of the project.
+- There is no alert by segment, and a segment is no column of the result dashboards.
+
+**Why a test case fails.** The person and time come from the change history, from at most the newest 1,000 entries since the case passed. A change that the system made by itself has no entry there. It has no
+person, and when it was made while the cases ran, "Certain cause" can be said although it is only likely. An import of test cases does not say which ones it changed, so it can be named for a case it left alone.
+Each result keeps one short mark for everything the case read, and a case that passes keeps them twice.
 
 **Dates.** The go-live checks take earlier results again as long as nothing was changed; that a line starts or ends in between does not
 make them old. Lines of tables inside a calculation have no dates. When the database fails before the time zone of an organization was

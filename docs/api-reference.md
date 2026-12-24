@@ -270,11 +270,12 @@ These power Studio. Auth via `Authorization: Bearer <jwt>`. Not intended for pro
 | Group | Routes |
 |---|---|
 | Auth | `POST /auth/login`, `POST /auth/signup`, `GET /auth/me` |
-| Projects | `/projects`, `/projects/:id` |
+| Projects | `/projects`, `/projects/:id`, `/projects/:id/freeze`: see [Freeze of a project](#freeze-of-a-project) |
 | Rules | `/rules`, `/rules/:id`, `/rules/:id/publish`, `/rules/:id/versions`, `/rules/:id/test-cases` |
 | Flows | `/flows`, `/flows/:id` |
 | Limits | `/limits`, `/limits/try`, `/limits/:id/submit`: see [Limits](#limits) |
-| Test | `/test-suites`, `/test-suites/:id/run`, `/datasets`, `/scenarios` |
+| Segments | `/platform/segments`: see [Segments](#segments) |
+| Test | `/test-suites`, `/test-suites/:id/run`, `/datasets`, `/scenarios`, `/platform/tests/:id/cause`: see [Why a test case fails](#why-a-test-case-fails) |
 | Sim | `/platform/sim-runs`, `/simulations/diff`, `/simulations/replay`, `/simulations/sweep` |
 | Deploy | `/releases`, `/environments`, `/environments/:id/pin`, `/platform/units` |
 | Beside the old system | `/api/v1/shadow`: see [Compare with the old system](#compare-with-the-old-system) |
@@ -316,9 +317,60 @@ A limit is a condition that no decision of a product, or of any product of a pro
 
 `when` is written as in a calculation, for example `approved_line > 500000` or `DSR > 0.6`. It cannot read a product setting, nor a total that is itself worked out from other data, and a text or date field has to be compared with a value. Another copy of the server uses a newly approved limit within about 10 seconds.
 
+### Freeze of a project
+
+From one day to another the rules of a project stay as they are.
+
+| Call | What it does |
+|---|---|
+| `GET /projects/:id/freeze` | `{ from, to, reason, exceptions: [{ userId, why, name }], setBy, setAt, active }`, or `null` when there is none or it is over. `active` is `false` while it is still to come. For everybody who may open the project |
+| `PUT /projects/:id/freeze` | Sets one, or changes the one there is: `{ "from": "2027-03-01", "to": "2027-03-15", "reason": "Compared with the old system", "exceptions": [{ "userId": "...", "why": "does the move" }] }`. Administrators of the project |
+| `DELETE /projects/:id/freeze` | Ends it. 404 when there is none. Administrators of the project |
+
+- Both days count, on the clock of the installation (`DISPLAY_TZ`), not in the time zone of the organization. At most 366 days and 20 `exceptions`, each a person with at least the role of an editor in the project.
+- A write that has to wait answers 409 `PROJECT_FROZEN`, with the days, the reason and who may change rules. The rights are checked first: who may not do it gets 403. Scripts, git and MCP get the same answer.
+- `POST /platform/units/activate` is refused for now and for a frozen day, not for an `at` after the freeze. `/platform/units/rollback` always works. A roll back of the whole project is refused only when it goes to a release that is newer than the one that runs and never ran there.
+- A planned go-live that waits has `waitsUntil` in the overview of the units. The change history has `project.freeze`, `project.unfreeze`, `unit.activate.held` and `live_param.waits`.
+
+What waits and what goes on: [Freeze the rules of a project](user-guide.md#freeze-the-rules-of-a-project).
+
+### Segments
+
+A segment is a name for the requests of a project that meet a few conditions.
+
+| Call | What it does |
+|---|---|
+| `GET /platform/segments?project_id=` | `[{ id, name, rules, updatedAt }]`, for people who may view data, models or products |
+| `POST /platform/segments` | `{ projectId, name, rules: [{ field, op, value }] }`, answers 201 with the segment. Needs the right to edit data, as the three below do |
+| `PATCH /platform/segments/:id` | `{ name?, rules? }`. Only what is sent is written |
+| `DELETE /platform/segments/:id` | Its name is free again. Runs that used it keep their figures |
+| `POST /platform/segments/sample` | `{ projectId, name, dataset or fileId, segment?, rows?, pick?: "first" or "random", seed? }` makes a data set from rows of another one (`dataset` is its slug) or of an uploaded file. `rows` is 5,000 when left out and 20,000 at most, `pick` is `first`. Answers 201 with `{ id, slug, name, projectId, rows, found, looked, more }`. `more`: the source was not read to its end, so `found` counts what was found so far |
+
+- `op` is `eq`, `ne`, `gt`, `gte`, `lt` or `lte` with one value, `in` or `notin` with a list of up to 200, `between` with `[from, up to]` (the second is not in it), `filled` or `empty` without a value. `gt`, `gte`, `lt`, `lte` and `between` take a number or a day (`YYYY-MM-DD`). All conditions of a segment hold; there are 1 to 20.
+- A request without the field meets only `ne`, `notin` and `empty`. A `field` that no request has is not refused.
+- 400 for a condition that cannot be read and for the 21st segment of a project, 409 for a name that is taken.
+- A sample answers 400 when no row matches, 403 when the segment reads personal data, fewer than 20 rows are in it or outside it and the person may not see the inputs of decisions, and 409 when a decision behind the rows was deleted meanwhile: send the call again.
+- A sample of recorded decisions is open to the same people as the data set it was taken from, and goes when the decisions go.
+
+### Why a test case fails
+
+`GET /platform/tests/:id/cause` says what is different since a case passed. 404 when the case does not exist, was removed, or belongs to a project the person cannot open. `{ "cause": null }` when the case does not fail, has not passed since results keep what they ran on, or holds a recorded decision the person may not read. Else:
+
+```json
+{ "cause": { "since": "2026-12-12T08:00:00.000Z", "certain": true, "more": 0,
+  "items": [ { "kind": "rule", "how": "changed", "name": "Affordability",
+    "change": { "action": "rule.update", "by": "ann@example.com", "at": "2026-12-20T09:00:00.000Z", "projectId": "...", "item": "...", "entry": "...", "more": 1 } } ] } }
+```
+
+- `kind` is `input`, `expected`, `rule`, `flow`, `product`, `limit`, `lines`, `setting`, `list`, `word`, `reason`, `reasons`, `model`, `dataset`, `missing`, `day`, `program` or `other`. `how` is `changed`, `new` or `gone`.
+- `aspect`: of a product `steps`, `settings` or `day`; of a missing name `rule`, `flow` or `dataset`. `names`: the paths of the expected values. `from` and `to`: of a day and of the program. `startsAt`: a limit whose first day came in between. `hidden`: the person may not open the item, so it has no name.
+- `change` is the last change that fits, for people who may read the change history of its project; `change.more` counts the earlier ones since the case passed. `entry` opens that entry of the change history in the Studio (`?entry=`).
+- At most 10 items; `cause.more` counts the rest. `certain` is `false` whenever something else can be the reason, and always, except for edited expected values, for a program whose version ends in `-dev`.
+
 ### Monitoring and alerts
 
 - `GET /platform/monitor/live?topic=<id>` also gives `limits: { any, rows: [{ id, name, effect, n, share, before }] }` and `review: { outcomes, capacity, n, share, before, days: [{ day, n, over }] }`.
+- It gives `segments: [{ id, name, n, share, approvalRate, avgLimit, errors, base, since, few }]` as well. `n: null` means not counted yet or, with `few`, too few to show. `since` is the first hour that was counted, when earlier decisions of the period were not. `base` holds the same figures for the time before, or `null`.
 - `PUT /platform/monitor/live/:topicId/settings` also takes `reviewOutcomes` (a list) and `reviewCapacity` (a whole number above 0, or `null`).
 - `POST /platform/alerts/decision` has two more metrics: `decision_limit_breaches`, with an optional `limitId` and a number of decisions as threshold, and `decision_review_load`, whose threshold is a percentage of the daily capacity.
 
@@ -326,13 +378,14 @@ A limit is a condition that no decision of a product, or of any product of a pro
 
 - `POST /platform/sim-runs` takes `decisionDate`: every row is decided for this day, whatever the row or the product names.
 - A simulation gives `limits: [{ id, name, effect }]`, and for each version `limits` (id to count), `turned` and `review: { cases, share, perDay, over }`. It keeps the limits that were in force when it was made.
+- `POST /platform/sim-runs` takes `named`, the ids of up to 4 [segments](#segments). In the run, `summary.segments` then has `{ field: "segment:<id>", name, rows: [{ value, n, rates, avgLines, losses }], few? }` beside the fields: `value` is the name of the segment or `All others`, and the lists have one entry for each version. With `few` the rows are left out. A segment whose figures would cover only a part of the rows is not there, and `summary.notPerformed` names it.
 - `source.stats: { score, bad }` of a backtest or a bulk run names the fields that hold the score and the outcome that came later. Where the rows say who turned bad, the summary has `stats: { badField, scoreField, known, bads, badRate, approved, badApproved, badRateApproved, scored, ks, auc, gini, expected, gap }`; a value that cannot be worked out is `null`. A comparison of two runs has `stats: { now, before, badRateGap }`.
 
 ### Copies of recorded decisions
 
 | Call | What it does |
 |---|---|
-| `POST /platform/explore/decisions/data-set` `{ topicId, name, from, to, outcomes?, reasons?, rows?, pick?: "latest" or "random", seed? }` | 201 with `{ id, slug, name, projectId, rows, found, more, hidden, kept }`. At most 366 days and 20,000 `rows` (5,000 when left out). `more`: others may fit beyond the newest 100,000 that were looked at |
+| `POST /platform/explore/decisions/data-set` `{ topicId, name, from, to, outcomes?, reasons?, segment?, rows?, pick?: "latest" or "random", seed? }` | 201 with `{ id, slug, name, projectId, rows, found, more, hidden, kept }`. At most 366 days and 20,000 `rows` (5,000 when left out). `more`: others may fit beyond the newest 100,000 that were looked at. `segment` is the id of a [segment](#segments) |
 | `POST /platform/explore/decisions/cases` `{ topicId, ids, expect?: "all" or "decision" }` | 201 with `{ created, updated, skipped: [{ id, why }], hidden, kept }`, for 1 to 200 ids. `decision` compares only the outcome, the reasons and the result code |
 
 Only answered calls of the product itself can be copied. `hidden` names the personal data that was taken out, `kept` what stayed because a rule reads it. Both answer 403 to a person who may not see the inputs of the decisions, 400 when nothing fits, and 409 when decisions were deleted while they were being copied: send the call again. A case has `inputHidden: true` when its values are left out for the person who asks.
@@ -354,7 +407,7 @@ The thresholds `shadowMatchMin` (0.95) and `shadowRequestsMin` (100) belong to t
 ### Release of single units
 
 - `POST /platform/units/activate` and `/platform/units/rollback` take a `note`. Promote and change of release of a project take one too.
-- `at` with a zone (`2026-01-31T09:00+07:00` or `...Z`) is that moment. Without one it is the time in `DISPLAY_TZ`, and a date alone is the start of that day. A time more than 5 minutes ago is refused, when it is asked for and when it is approved. A plan that is found more than 60 minutes late does not go live.
+- `at` with a zone (`2026-01-31T09:00+07:00` or `...Z`) is that moment. Without one it is the time in `DISPLAY_TZ`, and a date alone is the start of that day. A time more than 5 minutes ago is refused, when it is asked for and when it is approved. A plan that is found more than 60 minutes late does not go live. One that waited for the end of a [freeze](#freeze-of-a-project) is measured from then on.
 - `POST /platform/units/plan/cancel` with `{ projectId, env, unit, note? }` takes a planned go-live back. It needs the release right, also works on a frozen day, and answers 409 while the switch is being made.
 
 ### Change history
