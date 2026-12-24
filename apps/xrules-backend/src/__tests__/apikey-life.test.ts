@@ -57,7 +57,9 @@ test('replacing: how long the new key lasts', async () => {
 test('a key is replaced once, also when two people press it at the same time; again when the new one is gone', async () => {
   key('k'); const two = await Promise.allSettled([rotateApiKey('k', {}, admin, 'ws1'), rotateApiKey('k', {}, admin, 'ws1')]);
   assert.deepEqual(two.map(x => x.status).sort(), ['fulfilled', 'rejected']); assert.equal(db('apiKey').length, 2); await assert.rejects(rotateApiKey('k', {}, admin, 'ws1'), /replaced already/);
-  await keys.deleteApiKey(db('apiKey')[1].id, admin, 'ws1'); await rotateApiKey('k', {}, admin, 'ws1'); assert.equal(db('apiKey').length, 2);
+  const listed = async () => (await keys.listApiKeys('demo', admin) as any[]).find(k => k.id === 'k').replacedById; assert.ok(await listed());
+  await keys.deleteApiKey(db('apiKey')[1].id, admin, 'ws1'); assert.equal(await listed(), null, 'the list offers Replace again'); assert.equal((await endingKeys('ws1', 14)).length, 1, 'and it warns before it ends');
+  await rotateApiKey('k', {}, admin, 'ws1'); assert.equal(db('apiKey').length, 2);
 });
 test('who may replace: as for changing a key', async () => {
   key('k'); key('off', { active: false }); key('theirs', { workspaceId: 'ws2' });
@@ -70,6 +72,6 @@ test('the key that took the place reads what the old ones decided, no other key 
 });
 test('the alert before a key ends: not for one that ended, nor for a replaced one that nobody uses any more', async () => {
   key('soon', { expiresAt: inDays(5) }); key('later', { expiresAt: inDays(50) }); key('ended', { expiresAt: inDays(-1) }); key('off', { expiresAt: inDays(5), active: false });
-  key('done', { expiresAt: inDays(5), replacedById: 'n', lastUsedAt: inDays(-2) }); key('used', { expiresAt: inDays(5), replacedById: 'n', lastUsedAt: new Date() }); const at = inDays(5).toISOString().slice(0, 10);
+  key('n'); key('done', { expiresAt: inDays(5), replacedById: 'n', lastUsedAt: inDays(-2) }); key('used', { expiresAt: inDays(5), replacedById: 'n', lastUsedAt: new Date() }); const at = inDays(5).toISOString().slice(0, 10);
   assert.deepEqual(await endingKeys('ws1', 14), [`Key soon expires ${at}`, `Key used expires ${at} (replaced, still in use)`]);
 });
