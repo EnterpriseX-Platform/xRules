@@ -19,29 +19,41 @@ Before:
 
 1. Run the test cases of products that work with date fields. An approved rule answers the corrected way at once, without a new
    approval: two dates of eight digits are subtracted as days, and two blank dates give blank and not 0. The changelog has the list.
-2. An installation made with `prisma db push` needs its list of migrations written once. `./install.sh` does it. With
+2. With Docker Compose, look at `.env`. `./install.sh` adds what is needed there, except `XRULES_TZ`.
+   - `XRULES_TZ`: without it, times and dates without a zone are read and written in UTC; before, they were in Asia/Bangkok. Set it to keep
+     them. It then also moves the day that counts as today, which was the day in UTC: see [Time zones](#time-zones).
+   - `POSTGRES_PASSWORD` is needed now. An installation that never had it uses `xrules_secret`: put that in, then change it.
+   - `XRULES_BIND=0.0.0.0` keeps the ports open to other machines. Without it they answer on this machine only.
+3. [Make a copy of the database](deployment/docker.md#copies-of-the-database). `./install.sh` makes one by itself. It is the only way back:
+   see "Going back" below.
+4. An installation made with `prisma db push` needs its list of migrations written once. `./install.sh` does it. With
    `docker compose up -d --build` alone the new version stops, and **the API is down until it is done**: see
    [From db push to migrations](deployment/docker.md#from-db-push-to-migrations). With Helm and the manifests in `k8s/` the old pods keep
    running until then.
-3. Check that each PostgreSQL database that flows read or write allows 10 connections for each copy of the API, and more where batches
+5. Check that each PostgreSQL database that flows read or write allows 10 connections for each copy of the API, and more where batches
    run: see [Connections to PostgreSQL](#connections-to-postgresql).
 
 During:
 
-4. **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with segments, with dates on
+6. **Migrate at a quiet time.** One migration needs the table of decisions (`executions`) for itself for a moment. Where another query reads that
+   table for long, it waits, and new decisions wait behind it until that query has ended. Another one makes an index on the change history, and
+   nothing is written there meanwhile. `./install.sh` stops the API for the migrations, so there callers wait in any case.
+7. **Release the engine before the backend, or both together.** An older engine refuses a simulation with limits, with segments, with dates on
    lines or rules, or with date fields in formulas. Such a run then takes the slower way through the API, or does not start when it has one, three
    or four versions, recorded answers or other values of live settings. Answers to callers do not depend on this order.
 
 After, once **every** copy of the server runs the new version, and not before:
 
-5. Approve the first limit. A copy on the older version decides without it.
-6. Save decisions as a data set or as test cases. A copy on the older version shows them to everybody who may open the project, and does
-   not leave them out of exports. The same holds after going back to the older version.
-7. Turn on "The body may be flat or nested" for an API. A copy on the older version may answer a flat body with 400.
-8. Freeze the rules of a project for the first time. A copy on the older version knows no freeze: it takes changes, and makes planned go-lives
-   and approved changes of live settings on frozen days.
-9. Add the first segment. A copy on the older version counts live decisions and finishes simulations without segments. A simulation with segments that ran
-   during the update has to be started again.
+8. Give lines or rules their dates, and let products read their decision date from a field. A copy on the older version knows neither: it decides
+   with every line and rule, and does not look at the field.
+9. Approve the first limit. A copy on the older version decides without it.
+10. Save decisions as a data set or as test cases. A copy on the older version shows them to everybody who may open the project, and does
+    not leave them out of exports.
+11. Turn on "The body may be flat or nested" for an API. A copy on the older version may answer a flat body with 400.
+12. Freeze the rules of a project for the first time. A copy on the older version knows no freeze: it takes changes, and makes planned go-lives
+    and approved changes of live settings on frozen days.
+13. Add the first segment. A copy on the older version counts live decisions and finishes simulations without segments. A simulation with segments
+    that ran during the update has to be started again.
 
 What you will see once:
 
@@ -52,6 +64,10 @@ What you will see once:
 - People sign in again where `JWT_REFRESH_SECRET` was not set.
 - A roll back switches the environment that calls are answered from, also where its short name differs from `XRULES_ENV`, such as
   `production` for `PROD`. Before, it could switch nothing there.
+
+**Going back** means putting back the copy of the database from before the upgrade, then starting the older version. Do not start the older version on
+the new database: it answers, but without the limits, the dates of lines and rules and the decision date from a field, and it gives no
+sign of it. What was decided and changed since the copy was made is lost.
 
 ## Secrets
 
@@ -82,6 +98,10 @@ installation is not made with a missing or published one: the step that makes th
 container of its own, and copies that start together wait for each other. The API itself changes no tables. For a database made with
 `prisma db push` see [From db push to migrations](deployment/docker.md#from-db-push-to-migrations).
 
+Where the migrations run in the container of the API instead, give that container a startup probe that allows 10 minutes. Otherwise the liveness
+probe can stop a long migration half way. The manifests in `deploy/qa` and `deploy/uat` are made like this. With `COMPONENT=all` the jobs there
+release the engine before the API; `both` is the API and the Studio, and leaves the engine as it is.
+
 `prisma db push` is for development only: it can drop a column with its data to make the tables match.
 
 ## Who can make an account
@@ -105,12 +125,12 @@ version that ends in `-dev`, apart from edited expected values.
 
 | Setting | What it decides |
 |---|---|
-| Time zone of an organization (Admin › Organization) | Which day "today" is for a decision. Other copies of the server read a change within a minute |
-| `TZ` of the server | "Today" for an organization without a time zone of its own |
+| Time zone of an organization (Admin › Organization) | Which day "today" is for a decision, and the days in the overview of **Beside the old system**. Other copies of the server read a change within a minute |
+| `TZ` of the server | The same two, for an organization without a time zone of its own |
 | `DISPLAY_TZ` | How times are written, how a date or time without a zone is read (a planned go-live, the start of a live setting), the first and last day of a freeze, and the days in the figures of manual review. Not used for the decision date |
 
-With Compose, `XRULES_TZ` sets both `TZ` and `DISPLAY_TZ`. When it is not set they differ: `TZ` is UTC and `DISPLAY_TZ` is Asia/Bangkok. The Helm chart sets both from
-`timeZone`. Set the one you use before the first decision, and the time zone of each organization.
+With Compose, `XRULES_TZ` sets both `TZ` and `DISPLAY_TZ`. When it is not set, both are UTC. The Helm chart sets both from `timeZone`, the manifests in
+`k8s/` in the ConfigMap `xrules-config`; there it is Asia/Bangkok unless you change it. Set the one you use before the first decision, and the time zone of each organization.
 
 ## Calls to outside addresses
 
@@ -152,9 +172,8 @@ An idle connection is closed after 30 seconds, every connection after 30 minutes
 transaction (`BEGIN READ ONLY` ... `ROLLBACK` for a lookup), so a pooler in transaction mode works. A batch with more lookups at the same
 time than connections waits, and may fail with `DATABASE_BUSY`: raise `XRULES_DB_POOL_MAX` where that happens. Oracle connections have no pool.
 
-`docker-compose.production.yml` does not hand these two settings on from `.env`: write them under `x-backend-environment` in that file. The
-same goes for `XRULES_BACKGROUND` and `XRULES_LOKI_URL` below. With Helm they go into `backend.extraEnv`, with the manifests in `k8s/` into
-the ConfigMap `xrules-config`.
+With Compose, write these two settings into `.env`, and `XRULES_BACKGROUND` and `XRULES_LOKI_URL` below as well. With Helm they go into
+`backend.extraEnv`, with the manifests in `k8s/` into the ConfigMap `xrules-config`.
 
 ## Certificates of a connection
 
@@ -183,6 +202,10 @@ or `verifyCert: true` is set beside it: then `ssl...` parts of the address are i
 Every message to a webhook is a row of `webhook_deliveries`. The body is kept, encrypted, only while it was not received. Rows of received
 messages go after 7 days, others after 30. A webhook that asks for `execute.success` adds a row for each call: with heavy traffic this is
 the fastest growing of the new tables.
+
+A receiver that is away for long cannot fill the table. For each webhook up to 10,000 messages wait for a later try, and up to 10,000 that failed are
+kept; once an hour the failed ones are cut down to the newest 5,000. A message beyond that is still sent once. When it is not received it is
+not kept: there is no later try, and **Deliveries** does not show it. Only the server log says so (`[webhook] ... more that do not arrive are not kept`).
 
 `WEBHOOK_DELIVERY_TIMEOUT_MS` (default 10000) is how long one try may take. A server that is stopped waits for the messages it is sending;
 later tries go on after a restart, on any copy. Received messages are written once a second, so a crash can lose up to a second of the
@@ -252,19 +275,17 @@ trigger of the whole installation has that short name; otherwise it answers 404.
 - a test case that somebody changed and saved as a new one: it has no mark of the decision, so it is not hidden and can be exported;
 - outcome, line, score and reasons in kept backtests and go-live checks.
 
-A flow or a rule that reads a data set of decisions does not ask for the rights of a person. The impact of a change
-shows the outcome, line and reasons of a copied case also to people who may not open that case.
+A flow or a rule that reads a data set of decisions does not ask for the rights of a person.
 
 **Limits.** A limit that is approved while a batch runs does not apply to the rest of it. A flow or a rule of the gateway that changes the
 answer after the product is not held against the limits again. The page for limits can be edited in production too, because limits are not
 part of a release. A simulation with a limit over a total of a list always takes the way through the API, and does not start then with one, three
-or four versions, recorded answers or other values of live settings. For a draft version, an enforced limit that cannot be worked out
-is an error row when the engine runs the simulation, and a decision when the API does.
+or four versions, recorded answers or other values of live settings.
 
 **Freeze of a project.** It holds for the days on the clock of the installation (`DISPLAY_TZ`), also for an organization with another time zone.
 
 - Rules, lines and limits with dates of their own still start and end during it.
-- A data field for data that had none can be added. When a rule reads that data already, the type of the new field can change what drafts give, and what
+- Data fields for data that had none can be added, also as a list. When a rule reads that data already, the type of a new field can change what drafts give, and what
   callers get in an organization that works without approval.
 - Whether a release ran in an environment is read from the change history. Where old entries were removed, a release that ran long ago and is newer than the one
   that runs counts as new. Somebody named in the freeze, or with a fix session, can still go back to it.
@@ -295,14 +316,6 @@ and it does not see a change of a rule in another project that a script calls by
 
 **Files of a project release** hold the values of the environments with the history of the units: notes, and who asked and approved. Look at
 who gets such a file.
-
-**Checks of a promotion.** The go-live checks kept with a request to promote are shown with the release after the move, not on the page of the request.
-
-**Change history.** A server that stops between making a planned change of live settings and writing it down leaves the change without its
-entry `live_param.apply`.
-
-**API keys.** When the new key of a replaced key was deleted, the Studio still says Replaced. The old key can be replaced again through the
-API only.
 
 **Helm.** Turning `postgres.enabled` off in an upgrade without `postgres.externalUrl` leaves the old address in the Secret, which leads to
 the database that was removed. The new pods wait and fail while the old ones stay: give the new address.

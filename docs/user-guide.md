@@ -103,7 +103,7 @@ Know this when you read it:
    - A new version of a model or a scorecard shows its figures or lines beside the live version.
    - **Model change** holds new offers, or new names of the data a model reads. Callers get it when it is approved.
    - A roll back names both releases over the two columns.
-3. In the panel **Checks and discussion**, read **Why**, the test cases and any simulation. A red line **Cannot be approved yet** says what is missing.
+3. In the panel **Checks and discussion**, read **Why**, the test cases and any simulation. A request to promote a release or to put a unit live also shows the go-live checks as they stood when it was asked for. A red line **Cannot be approved yet** says what is missing.
 4. Decide with the buttons at the top right:
    - **Approve**. The button says when approving does more: **Approve and go live** when callers get the change at once, **Approve and put live** for a release.
    - **Send back**. Write the reason first, in **Reason or comment**.
@@ -121,7 +121,7 @@ The person who asked can take a request back with **Withdraw**. A rule or produc
 Every case is decided for one day, the decision date. "Today", "days since", "within the last ... days" and the dates of lines and rules are read against it. The first of these that is there counts:
 
 1. The day chosen for a simulation.
-2. The decision date in the case itself, in a field named "decisionDate", "decision date" or "_decisionDate".
+2. The decision date in the case itself, in a field named "decisionDate", "decision date" or "_decisionDate". A call to a published API has it in its body or in its address.
 3. The data field the product names under **Decision date from**.
 4. The fixed date of the product, **Decision date (blank = today)**.
 5. The day of the run this one is part of, for a product or a rule that a flow calls.
@@ -162,7 +162,7 @@ Both days are included, and either can be left empty. A line outside its days is
 
 **Before a line starts or ends**, run the test cases with a decision date after that day. Results of the go-live checks are not run again only because a day passed.
 
-**Dates in formulas.** Give a data field the type date to work with it as a day. "paid date - due date" is the number of days between the two, however they are sent: 20250301, 2025-03-01 or 1/3/2025. If either is blank the result is blank, and "is empty" holds for it. A result that copies such a field gives the text as it was sent. Do not add a number to a date: the result is no later day, and "1 + IF(late, due date, 0)" in a table joins the two as text. A field of another type keeps its value: 20250301 is a number there. A plain table, one without formulas, reasons and "or" groups, does not look at the type.
+**Dates in formulas.** Give a data field the type date to work with it as a day. "paid date - due date" is the number of days between the two, however they are sent: 20250301, 2025-03-01 or 1/3/2025. If either is blank the result is blank. Only ISBLANK, in the same calculation or in the condition of a limit, holds for it: "is empty" in a table or a tree does not, so ask there whether the dates themselves are empty. A result that copies such a field gives the text as it was sent. Do not add a number to a date: the result is no later day, and "1 + IF(late, due date, 0)" in a table joins the two as text. A field of another type keeps its value: 20250301 is a number there. A plain table, one without formulas, reasons and "or" groups, does not look at the type.
 
 ---
 
@@ -174,7 +174,7 @@ A limit says what no decision may do, for one product or for all products of the
 2. Press **Add a limit**, give it a name, and choose the product or **All products**.
 3. Under **Broken when**, write the condition as in a calculation, with the names of data fields and results: "approved_line > 500000" or "DSR > 0.6".
 4. Under **When it is broken**, choose **Record it** or **Change the decision**. For the second, choose the **Reason** the decision gets. It has to be one that declines or sends the case to a person.
-5. Press **Try on live decisions** to see how many decisions of the last 30 days would have broken it.
+5. Press **Try on live decisions** to see how many decisions of the last 30 days would have broken it. If you may not see the inputs of decisions, only a condition on results can be tried, and a request you send for another one goes without these figures.
 6. Save, then choose **Send for approval** in the menu of the row. The limit counts once somebody else has approved it, or from the time under **Starts**.
 
 A limit that changes decisions can only make them stricter. An approval can become a review or a decline, a decline never becomes an approval. The caller gets the decision and its reason; that a limit made it is in the record of the decision only.
@@ -261,7 +261,7 @@ While a project moves from another system, its answers are compared with the old
 **What waits:**
 
 - Changes of rules, decision flows, products, shared rules, scorecards, reasons, lists, data fields that are there, settings, limits and models. Drafts wait too, because they are compared as well. This also holds for an import, for git and for the assistant.
-- Another data field for data that already has one, and every list of data fields that is brought in at once: **Import Excel** on the page **Data**, and a sheet of test cases with columns that are no data field yet.
+- Another data field for data that already has one. A list of data fields waits as a whole when it holds a name that is taken, or data that has a field already.
 - The plain values of an environment. References to secrets can still be changed.
 - Approvals that would put a change live. You can still ask, comment, sign off, send back and take a request back.
 - Putting a new release live, in every environment. You can make one, and plan its go-live for a day after the freeze.
@@ -275,7 +275,7 @@ While a project moves from another system, its answers are compared with the old
 
 - Decisions on calls, monitoring, alerts, test cases, data sets, segments, simulations and [running beside the old system](#run-beside-the-old-system).
 - Rolling back one part or the whole project, the automatic roll back, stopping a challenger, and putting a model version live again that was live before.
-- New data fields one at a time, tags, notes and folders, and the flows that bring data in, send it out or answer an address. An import with nothing but such flows, APIs and test cases goes through.
+- New data fields, one at a time or as a list, also those that a sheet of test cases brings along. Tags, notes and folders, and the flows that bring data in, send it out or answer an address. An import with nothing but such flows, APIs and test cases goes through.
 
 **Who may change rules all the same.** The people you named, and what they ask for can be approved. A person with a fix session, for the time of the session.
 
@@ -329,7 +329,7 @@ Only calls of the product itself can be saved, not those through a flow or a pub
 
 **Personal data** is hidden in the copy, unless a rule reads it.
 
-**Who may read the copies.** To save and to read them, a person needs the right View on the product and the right to see the data of its decisions. Others see that a case is there, whether it passes and which value differs, but no value of it. They can still rename the case. Such a data set is not listed for them. After a run of many cases a copied case shows which value differs, not what came out: run that case by itself to see it.
+**Who may read the copies.** To save and to read them, a person needs the right View on the product and the right to see the data of its decisions. Others see that a case is there, whether it passes and which value differs, but no value of it. They can still rename the case. Such a data set is not listed for them. After a run of many cases a copied case shows which value differs, not what came out: run that case by itself to see it. Where the effect of a change is shown, they see only whether the answer of such a case changes; the figures leave it out and say how many were left out.
 
 **What leaves the installation.** Test cases made from decisions are not part of an exported file, a release or a copy of a product, so such a file can hold fewer cases than the product has.
 
@@ -449,7 +449,7 @@ Give a caller a new key while the old one still works.
 3. **Days the old key still works** is 7 unless you change it, from 0 to 30. **New key ends after (days)** says how long the new one lasts.
 4. Copy the new key: it is shown once. Give it to the caller before the old one ends.
 
-The new key may do the same as the old one, and reads back the decisions the old one made. An old key that ends sooner by itself keeps its own end. Left empty, **New key ends after (days)** makes a key that does not end, which is refused where the organization has a limit. A key can be replaced once. With 0 days the old key can still be taken for a few seconds.
+The new key may do the same as the old one, and reads back the decisions the old one made. An old key that ends sooner by itself keeps its own end. Left empty, **New key ends after (days)** makes a key that does not end, which is refused where the organization has a limit. A key can be replaced once, and again when its new key was deleted. With 0 days the old key can still be taken for a few seconds.
 
 An administrator can set how long a new key may last, under **Admin**, **Safety**, **API keys**. Keys that are there already keep their end. Creating, changing and replacing a key are in **Change history**.
 
@@ -461,7 +461,7 @@ An administrator can set how long a new key may last, under **Admin**, **Safety*
 2. Choose **Deliveries** in the menu of the webhook to see what was sent, how it went and when the next try is.
 3. **Send a test** sends one message that says it is a test. **Send again** repeats one that was not received, while the webhook is on. For a test, send a new one.
 
-A message that was not received is tried 8 times over about 21 hours. When the other system answers that the message itself is wrong, it is not tried again. Received messages stay in the list for 7 days, others for 30.
+A message that was not received is tried 8 times over about 21 hours. When the other system answers that the message itself is wrong, it is not tried again. Received messages stay in the list for 7 days, others for 30. When a system is away for so long that 10,000 messages wait for it, more of them are sent only once, and those that do not arrive are not in the list.
 
 ---
 

@@ -76,6 +76,7 @@ The key is checked before the id is looked up, the same way as for a rule:
 Every case is decided for one day. For a product the first of these counts: the day chosen for a simulation; `decisionDate`, `decision date` or `_decisionDate` in the input; the data field the product names; the fixed date of the product; the day of the run it is part of; today in the time zone of the organization, else of the server. Callers get the approved settings of the product, also for one of its rules that is called by its own name.
 
 - A date is `YYYY-MM-DD`, `YYYYMMDD` or `D/M/YYYY`.
+- A call to a published API names its day in the body; when the body names none, the query counts.
 - A product that reads the day from a field refuses a request with `NO_DECISION_DATE` when the field holds something that is no date, or when it is missing or blank and the product has no fixed date. This also holds when a flow calls the product and does not send the field, unless the request itself names a decision date: a flow hands that on to what it calls.
 - A day in the input that nobody can read is taken as today, unless the product reads its day from a field.
 - A rule or a scorecard called by itself outside its own dates answers `NOT_IN_FORCE`. In a list only the item concerned gets the error. A product goes on without such a rule: the trace has the step as skipped, with `Starts on 2026-04-01` or `Ended on 2026-03-31`.
@@ -158,8 +159,8 @@ When a decision cannot be given, the answer is an error and never an outcome:
 | 500 | `UNKNOWN_REFERENCE` | A script or a step names a rule, flow, product or offer set that this organization does not have. The answer is the same when another organization has it |
 | 500 | `CALL_LOOP` | A rule, flow or product ends up calling itself. The message names the chain: `The rule "Limit" ends up calling itself: Limit → Score → Limit` |
 | 500 | `CALL_TOO_DEEP` | More than 20 rules, flows and products call one another in a row. The message names them |
-| 500 | `NO_DECISION_DATE` | The product reads its [decision date](#the-decision-date) from a field that is missing or blank, without a fixed date, or that holds no date. 422 where the product, rule, scorecard or flow is called by its own address under `/api/v1`, or the scorecard at `/{tenant}/v{n}/scores/{name}` |
-| 500 | `NOT_IN_FORCE` | A published API or a sub-flow calls a rule outside its dates. 409 where the rule, scorecard or flow is called by its own address. A script or a step of a product that calls such a rule fails like any other step |
+| 422 | `NO_DECISION_DATE` | The product reads its [decision date](#the-decision-date) from a field that is missing or blank, without a fixed date, or that holds no date. On every address, published APIs too |
+| 409 | `NOT_IN_FORCE` | A rule or a scorecard is called outside its dates, by itself, by a flow, a sub-flow or a script. On every address, published APIs too. Inside a step of a product it is `STEP_FAILED` with 500 |
 | 400 or 500 | `EMPTY_KEY` | A Write to database step that refuses an empty key got one, and wrote nothing. 400 when the key came with the request; 500 when the flow worked it out, or when the step is in a flow that this one calls. Empty is no value or only blanks; 0 and false are values |
 | 500 | `FLOW_ERROR` | Another part of the flow failed, for example a connection that is not set up on this server (it was a 404 or 400 on `/api/v1/flows/{slug}/execute`) |
 | 400 | `NOT_PUBLISHED` | A rule or a flow called by its own name has no published version |
@@ -213,6 +214,7 @@ FROM (
 - A name in a script (`DR.solve`), a rule flow or a flow is looked up in the project of the rule or flow that makes the call, then in the rest of its organization, never outside it. A name that two other projects use is refused: write `<project>/<name>`.
 - A rule, flow or product may not lead back to itself, not even under a condition that would end it: a For each inside such a circle multiplies long before it is deep. Work through a list with For each or a loop in the script. Inside a product the failed step is reported as `STEP_FAILED`, with the chain in its message.
 - A script may work for 5 seconds (its `timeoutMs`, at most 30 seconds) and may take 2 minutes with the calls it waits for. A formula with a loop in it may take 1 second. A failing step is tried again 10 times at most, and a flow has at most 200 steps in a row.
+- A script that catches the error of a call can read the code of a refusal as `e.code`, for example `NOT_IN_FORCE`.
 
 ### Batch execute
 
@@ -253,13 +255,13 @@ XRules sends a `POST` with a JSON body to the address of a webhook when one of i
 | `X-XRules-Signature` | `sha256=` and the HMAC-SHA256 of the body, as before |
 | `X-XRules-Delivery` | As before |
 
-A message is received when the answer is 2xx. Otherwise it is tried again after 10 seconds, 1, 5 and 30 minutes, 2, 6 and 12 hours: 8 tries, also over a restart of the server. Any 4xx except 408, 425 and 429, and an address that may not be called, ends it at once. With more than 50 receivers failing at the same moment a later try can come later than that.
+A message is received when the answer is 2xx. Otherwise it is tried again after 10 seconds, 1, 5 and 30 minutes, 2, 6 and 12 hours: 8 tries, also over a restart of the server. Any 4xx except 408, 425 and 429, and an address that may not be called, ends it at once. With more than 50 receivers failing at the same moment a later try can come later than that. When 10,000 messages of a webhook wait already, another one is sent once only: see [Webhook deliveries](self-hosting.md#webhook-deliveries).
 
 These are for signed-in people who may change the webhook:
 
 | Call | What it does |
 |---|---|
-| `GET /webhooks/:id/deliveries?before=<time>` | The newest 50 deliveries before that time, without the message. Received ones stay for 7 days, others for 30 |
+| `GET /webhooks/:id/deliveries?before=<time>` | The newest 50 deliveries before that time, without the message. Received ones stay for 7 days, others for 30; of many that failed only the newest 5,000 |
 | `POST /webhooks/:id/test` | Sends one message that says it is a test, once, also when the webhook is off |
 | `POST /webhooks/:id/deliveries/:deliveryId/retry` | Sends one again that was not received. The webhook has to be on; a test is not sent again, send a new one |
 
@@ -293,7 +295,7 @@ These power Studio. Auth via `Authorization: Bearer <jwt>`. Not intended for pro
 
 ### API keys
 
-`POST /api-keys/:id/rotate` with `{ "overlapDays": 7, "expiresInDays": 365 }`, both optional, puts a new key in the place of one. It answers 201 with the new key, shown once, and `replaces: { id, prefix, endsAt }`: until `endsAt` both keys work. `overlapDays` is 0 to 30; an old key that ends sooner by itself keeps its own end. Without `expiresInDays` the new key lasts as many days as the old one was made for, or as many as the organization allows when that is less. `null` makes a key without an end, which is refused where the organization has a limit. A key that is off cannot be replaced. The new key reads back the decisions of the old one. A key can be replaced once. With `overlapDays: 0`, another copy of the server may take the old key for up to 15 seconds more.
+`POST /api-keys/:id/rotate` with `{ "overlapDays": 7, "expiresInDays": 365 }`, both optional, puts a new key in the place of one. It answers 201 with the new key, shown once, and `replaces: { id, prefix, endsAt }`: until `endsAt` both keys work. `overlapDays` is 0 to 30; an old key that ends sooner by itself keeps its own end. Without `expiresInDays` the new key lasts as many days as the old one was made for, or as many as the organization allows when that is less. `null` makes a key without an end, which is refused where the organization has a limit. A key that is off cannot be replaced. The new key reads back the decisions of the old one. A key can be replaced once, and again when its new key was deleted. With `overlapDays: 0`, another copy of the server may take the old key for up to 15 seconds more.
 
 `PUT /tenant` with `{ "apiKeyMaxDays": 365 }` sets the most days a new key may last, 1 to 3650, and `null` turns it off. Keys that exist are not changed. Without a limit the API still makes a key without an end when none is asked for.
 
@@ -309,9 +311,9 @@ A limit is a condition that no decision of a product, or of any product of a pro
 |---|---|
 | `GET /limits?project_id=&topic=` | `{ rows: [{ id, projectId, topicId, product, state, live, draft, version, ownerName, mayEdit, reviewId, updatedAt }] }`. `state` is Draft, Waiting, Live, Starts later, Live with changes or Ended. With `topic`: the limits that reach this product |
 | `POST /limits` | `{ projectId, topicId, name, when, effect: "record" or "enforce", reasonCode, startsAt, owner }`. `topicId: null` is every product; `enforce` needs a `reasonCode` that declines or refers. Answers with the row and `warnings` |
-| `PATCH /limits/:id` | The same fields, all optional, except `projectId` and `topicId`: a limit stays with its product, and these two are passed over without an error. 409 while a request is waiting. A live limit cannot be given a later start |
-| `POST /limits/try` | The fields of a limit, not saved: `{ checked, over, turned, failed, products, warnings }` for the live decisions of the last 30 days, at most 1,000 a product and 5,000 in all. `failed` counts those that would get no decision |
-| `POST /limits/:id/submit` `{ note }` | `{ reviewId }`, or `{ live: true }` where no approval is needed |
+| `PATCH /limits/:id` | The same fields, all optional. A limit stays with its product: another `projectId` or `topicId` is refused with 400, its own may be sent along. 409 while a request is waiting. A live limit cannot be given a later start |
+| `POST /limits/try` | The fields of a limit, not saved: `{ checked, over, turned, failed, products, warnings }` for the live decisions of the last 30 days, at most 1,000 a product and 5,000 in all. `failed` counts those that would get no decision. 403 when the condition reads request data and the person may not see the inputs of those decisions; a condition on results only can be tried |
+| `POST /limits/:id/submit` `{ note }` | `{ reviewId }`, or `{ live: true }` where no approval is needed. The request holds the figures of `/limits/try`, unless they are refused to its sender |
 | `POST /limits/:id/discard` | Takes a change back |
 | `DELETE /limits/:id` | `{ removed: true }` for one that was never live or has ended; else its end is sent for approval: `{ removed: false, reviewId }`, or `{ removed: false, live: true }` where no approval is needed |
 

@@ -51,8 +51,11 @@ Compose stops before it starts anything when `JWT_SECRET`, `CONNECTION_ENC_KEY` 
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Written into the database when it is first made. Letters and digits only in the password: it becomes part of an address |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The first administrator, made at a start when the address has no account |
 | `XRULES_ENV` | What kind of place this is, `UAT` by default. A name that starts with `prod` makes the Studio read-only: changes then come in as releases |
-| `XRULES_TZ` | Time zone, for example `Asia/Bangkok`. See [Time zones](../self-hosting.md#time-zones) |
+| `XRULES_TZ` | Time zone, for example `Asia/Bangkok`. UTC when it is not set. See [Time zones](../self-hosting.md#time-zones) |
 | `XRULES_BIND` | `127.0.0.1` (only this machine) or `0.0.0.0` |
+| `XRULES_DB_POOL_MAX`, `XRULES_DB_POOL_WAIT_MS` | Connections to each database that flows read or write, and how long a call waits for one. See [Connections to PostgreSQL](../self-hosting.md#connections-to-postgresql) |
+| `XRULES_BACKGROUND` | `off` makes the API answer calls only: jobs, schedules, planned changes, later tries of webhooks and the removal of old decisions stand still |
+| `XRULES_LOKI_URL` | Address of a Loki server that gets a line for each decision as well |
 | `STUDIO_PORT`, `BACKEND_PORT`, `IDENTITY_PORT` | Ports on this machine: 3000, 4000, 4700 |
 | `PUBLIC_APP_URL`, `PUBLIC_BACKEND_URL` | Public addresses of the Studio and of its API. The second is written into the pages: build again after changing it |
 | `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_LABEL`, `SSO_SCOPES`, `SSO_GROUPS_CLAIM` | Sign-in through an OpenID Connect provider |
@@ -128,7 +131,7 @@ Old copies in `backups/` are yours to remove.
 the script did. The new version stops at such a database, and the API is down until `./install.sh`, or the baseline by hand, has run.
 
 With several copies, release the engine before the backend or together with it. Wait until every copy of the backend runs the new version before you
-approve a first limit, save decisions as test data, freeze a project or add a first segment. The whole list is in
+use what is new. What to do before, during and after, and how to go back, is in
 [Upgrading to this version](../self-hosting.md#upgrading-to-this-version).
 
 ## Copies of the database
