@@ -12,6 +12,7 @@ import { rehearsing } from './reach-out.js';
 import { memoryOf } from './fresh.js';
 import { dayFor, NoDecisionDateError } from './decision-day.js';
 import { recordUnder } from './decision-record.js';
+import { applyLimits, type Limit } from './limits-run.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -64,7 +65,8 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
 /** What a check puts in the place of a rule, whatever its type: the values it gives, or the error it ends with. */
 export type StandIn = { gives?: Record<string, any>; fails?: string };
 export const standIn = (s: StandIn) => ({ __standIn: s });
-type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan; /** The day of a simulation: it counts for every case, whatever the case or the product names. */ day?: string | null };
+type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan; /** The day of a simulation: it counts for every case, whatever the case or the product names. */ day?: string | null;
+  /** The limits a simulation was started with, in the place of the ones in force now. */ limits?: Limit[] };
 
 /** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
 async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
@@ -89,7 +91,7 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
   // a caller gets the approved steps and settings, the Studio the ones being worked on
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   const day = await dayFor(t.projectId, input, set, opts).catch((e: any) => { throw e instanceof NoDecisionDateError ? Object.assign(e, { topicId: t.id }) : e; });
-  const res: any = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
+  const res: any = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run, opts.limits)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
   if (opts.serve && plan && opts.scorecards !== false && !rehearsing() && recordUnder() !== null) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
@@ -112,7 +114,7 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   const preps = new Map<string, Promise<PreparedSteps>>();
   const prepFor = (product: string | null) => {
-    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
+    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan, opts.limits); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
     return p;
   };
   return {
@@ -137,15 +139,15 @@ function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> 
   return v;
 }
 
-async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, plan: ServedPlan | null = null, run?: Run) {
+async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, plan: ServedPlan | null = null, run?: Run, given?: Limit[]) {
   const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input, plan), input, set, { run });
+  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input, plan, given), input, set, { run });
 }
 
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
-export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; called?: string[]; plan?: ServedPlan | null };
-export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
+export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; called?: string[]; plan?: ServedPlan | null; /** what every decision must keep, and the words the steps work out */ limits?: Limit[]; made?: string[] };
+export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null, given?: Limit[]): Promise<PreparedSteps> {
   const approved = plan?.product ?? null; const t = approved ? asApproved(row, approved) : row;
   const topicId = t.id;
   const { OF_THIS, withSettings } = await import('./product-settings.js');
@@ -188,7 +190,10 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
   const own = approved && catalogueOf(approved, beside);
   const [base, words] = own ? [own.base, own.words] : await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
-  return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan };
+  // approved limits count for every run: a served one, one of an older release, a challenger, a draft. Without them there is no decision
+  const loadLimits = async () => (await import('./limits.js')).limitsFor(t.projectId, topicId);
+  const limits = given ?? await (useCache ? cached(`l|${t.projectId}|${topicId}`, cacheMs, loadLimits) : loadLimits());
+  return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan, limits, ...(limits.length && { made: madeBy(rules, flows) }) };
 }
 /** What a served answer depends on, one part each; whatever else can change the answer is added at the end. The steps that a live
  *  release holds have no version here ("id@", "id@release"): then only the first part, the release, says what they hold. */
@@ -209,7 +214,7 @@ export const execSteps = (prep: PreparedSteps, input: any, set: ReturnType<typeo
 async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean; run?: Run }) {
   const { t, rules, flows, order, base, words, plan } = prep;
   const by = deeper({ projectId: t.projectId as string, userId: opts.run?.userId, depth: opts.run?.depth });
-  const [{ executeRule }, { evaluateTable, notedAs, noting, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
+  const [{ executeRule, runCalc }, { evaluateTable, notedAs, noting, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
   const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
   const ctx: any = JSON.parse(JSON.stringify(input || {}));
@@ -301,7 +306,8 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
   if (set.outputs.decision) final[set.outputs.decision] = final.outcome;
   if (set.outputs.reasons) final[set.outputs.reasons] = codes;
   if (set.outputs.reasonText) final[set.outputs.reasonText] = final.reasonText;
-  return { output: final, trace };
+  const judged = applyLimits(prep.limits || [], { ctx, final, set, made: prep.made }, { runCalc, sentAs }); if (judged.trace) trace.push(judged.trace);
+  return { output: judged.output, trace };
 }
 
 /** Bring in many cases at once: each row has input words and expected results (by data path).
@@ -343,6 +349,8 @@ export function makes(r: any): string[] {
   if (Array.isArray(d.lines)) return d.lines.flatMap((l: any) => [String(l?.name || ''), ...(l?.table?.kind === 'lookup' ? (l.table.outputs || []).map(String) : [])]).filter(Boolean);
   return (d.outputs || []).map((o: any) => String(o?.name || '')).filter(Boolean);
 }
+/** The words the steps of a product work out. */
+export const madeBy = (rules: any[], flows: any[]): string[] => [...new Set([...rules.flatMap(makes), ...flows.flatMap(f => Object.keys(f?.outputSchema?.properties || {}))])];
 function reads(r: any): string { const d: any = r?.definition || {}; return JSON.stringify({ i: d.inputs, r: d.rules, l: (d.lines || []).map((l: any) => (l?.table ? tableWords(l.table).join(' ') : l?.expr)) }); }
 /** For each of these rules, those among them that work out a word it reads. */
 export function needsOf(ids: string[], rules: any[]): Map<string, Set<string>> {

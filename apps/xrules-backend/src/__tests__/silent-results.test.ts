@@ -59,7 +59,7 @@ test('a total that cannot be worked out is an error of its line, never 0; a fiel
 });
 test('the simulation in the engine leaves a calculation with a total to the API', async () => {
   const stub = (model: string, method: string, value: any) => Object.defineProperty((prisma as any)[model], method, { value: async () => value, configurable: true });
-  for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting']) if ((prisma as any)[m]) stub(m, 'findMany', []);
+  for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting', 'decisionLimit']) if ((prisma as any)[m]) stub(m, 'findMany', []);
   stub('vocabularyTerm', 'findMany', [{ term: 'total debt', path: '@debt', type: 'number', aggregate: aggs['@debt'] }]);
   for (const expr of ['@debt * 2', 'IF(ISBLANK(@debt), 1, 2)']) {
     stub('rule', 'findMany', [{ id: 'r1', name: 'Ratio', type: 'FORMULA', projectId: 'p', status: 'DRAFT', definition: { lines: [{ name: 'a', expr }] } }]);

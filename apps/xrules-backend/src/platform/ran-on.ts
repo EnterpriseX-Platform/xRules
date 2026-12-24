@@ -13,6 +13,8 @@ import type { Catalogue as Content } from './product-live.js';
 import { fillSettings, OF_THIS } from './product-settings.js';
 import { raisesNamedOnly } from './raised.js';
 import { makes, topicSettings } from './topic-run.js';
+import { enforcedMark } from './limits-run.js';
+import { limitsFor } from './limits.js';
 
 export type Marks = Record<string, string>;
 /** marks: for a case with this input. asks: the input matters (it may name the product whose settings are read, or its own day). */
@@ -193,6 +195,8 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
     if (!steps.has(b) && free) return k.forAny(null); return Promise.all((steps.has(b) ? [first ?? mine] : [...new Set([...named, mine])]).map(k.forOne));
   };
   const others = once(answersFor);
+  // in the mark of a product only when there are any: without them every result keeps the mark it has
+  const limitsOn = once(async (t: any) => enforcedMark(await limitsFor(t.projectId, t.id)));
   const done = new Map<string, Promise<Marks>>(), hash = once((text: string) => markOf(text));
   const work = async (first: string | null, named: string[], dated: boolean): Promise<Marks> => {
     const out: Marks = {}; for (const k of missing) out[`missing:${k}`] = 'none';
@@ -200,8 +204,8 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
     for (const { topic, items } of products) {
       const { decisionDate: _d, decisionDateField: _f, noReason, ...set } = topicSettings(topic); const placed = new Set<string>();
       const order = (Array.isArray(topic.stages) ? topic.stages : []).map((s: any) => ((s?.items || []) as any[]).map(String).filter(i => items.includes(i) && !placed.has(i) && placed.add(i))).filter((s: string[]) => s.length);
-      const code = noReason.code ? (await listsOf(topic.projectId, of?.reads?.product(topic.id))).reasons.find(x => x.code === noReason.code) : null;
-      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : dayOf(topic)]);
+      const limits = await limitsOn(topic); const code = noReason.code ? (await listsOf(topic.projectId, of?.reads?.product(topic.id))).reasons.find(x => x.code === noReason.code) : null;
+      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : dayOf(topic), ...(limits.length ? [limits] : [])]);
     }
     return out;
   };

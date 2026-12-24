@@ -30,6 +30,7 @@ import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
 import { isFresh } from '../platform/fresh.js';
 import { keepValue, keptValue } from '../platform/kept-values.js';
 import { bought, tallied, type Tally } from '../platform/outside-calls.js';
+import { limitsIn } from '../platform/limits-run.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -383,7 +384,7 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
-        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}), ...releaseIn(r.release) };
+        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}), ...releaseIn(r.release), ...limitsIn(r.trace) };
         break;
       }
 

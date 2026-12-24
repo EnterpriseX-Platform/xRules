@@ -326,6 +326,8 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
     const of = Array.from(new Set(((snapshot?.changes || []) as any[]).map(c => String(c?.product || '')).filter(Boolean)));
     return { area: 'live_params', projectId: targetId, product: of.length === 1 ? of[0] : null };
   }
+  // a limit of a whole project is asked about for each of its products (governance.service.ts placesOf)
+  if (targetType === 'limit') { const l = await prisma.decisionLimit.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true } }); return l?.topicId ? areaOf('topic', l.topicId) : { area: 'products', projectId: l?.projectId, product: null }; }
   if (['rollback', 'release', 'release_promote'].includes(targetType)) { const r = await prisma.release.findUnique({ where: { id: targetId }, select: { projectId: true } }); return { area: 'release', projectId: r?.projectId }; }
   return { area: 'products' };
 }

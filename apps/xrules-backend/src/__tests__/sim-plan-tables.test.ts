@@ -10,7 +10,7 @@ const rules = [{ id: 'r1', name: 'Band', type: 'DECISION_TABLE', projectId: 'p',
 const stub = (model: string, method: string, value: any) => Object.defineProperty((prisma as any)[model], method, { value: async () => value, configurable: true });
 
 test('a plain table travels with its columns, its hit policy and the refusals of the API', async () => {
-  for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting']) if ((prisma as any)[m]) stub(m, 'findMany', []);
+  for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting', 'decisionLimit']) if ((prisma as any)[m]) stub(m, 'findMany', []);
   stub('rule', 'findMany', rules); stub('vocabularyTerm', 'findMany', [{ term: 'High', path: 'risk.high', type: 'text' }]);
   const { plan, why } = await buildPlan({ id: 't', projectId: 'p', stages: [], settings: {} }, {}, [{ score: 25, region: 'North' }]);
   assert.equal(why, undefined);
