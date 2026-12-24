@@ -17,9 +17,10 @@ import { currentEnvironment } from '../modules/index.js';
 import { localStamp } from '../utils/stamp';
 import { noteOf, said } from './move-notes.js';
 import { servingEnvironment } from './serving-env.js';
-import { carryOutDue, dueInOrder } from './due-changes.js';
+import { carryOutDue, dueInOrder, markWaiting } from './due-changes.js';
 import { parseWhen } from '../utils/when.js';
 import { withoutDecisions } from './decision-cases.js';
+import { assertNotFrozen, frozenChange } from '../services/freeze.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -491,6 +492,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     for (const k of await lockedHere(p.id, bundle, user)) if (todo.delete(k)) locked.push(k);
     const no = await notAllowed(p, bundle, todo, user);
     if (no.length) throw new ForbiddenError(`Nothing was imported. You may not change: ${no.map(x => `${KIND_NAME[x.kind]} (${x.keys.length}): ${x.why}`).join('; ')}. Leave these parts out, or ask someone with the release right to import the bundle`);
+    if (Array.from(todo).some(k => !/^(testCases|apis):/.test(k))) await assertNotFrozen(p.id, user);   // test cases and addresses decide nothing
   }
   if (held) {
     const types = (await typeChangesOf(p.id, bundle)).filter(x => todo.has(`rules:${x.key}`));
@@ -737,7 +739,7 @@ export async function liveParams(projectId: string, user: AuthUser) {
 }
 
 export async function markTunable(data: { projectId: string; ids: string[]; tunable: boolean }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'admin');
+  const p = await assertProjectAccess(data.projectId, user, 'admin'); await assertNotFrozen(p.id, user);
   const { keepLive } = await import('./product-live.js'); await keepLive(p.id);
   await prisma.productSetting.updateMany({ where: { projectId: p.id, id: { in: data.ids || [] } }, data: { tunable: !!data.tunable } as any });
   await keepLive(p.id);                                                        // the approved copies follow the mark
@@ -804,12 +806,15 @@ async function logParam(projectId: string, user: AuthUser | { email?: string | n
 }
 
 /** Put approved changes live once their effective time has come. Called on approval and every minute. One request that cannot be carried
- *  out does not hold up the others; it is tried again the next minute. On approval (`onlyId`) the approver is told. */
-export async function applyDueChanges(onlyId?: string) {
+ *  out does not hold up the others; it is tried again the next minute. On approval (`onlyId`, `approver`) the approver is told. In a
+ *  project that is frozen a change waits, and is made at the first look after the freeze. */
+export async function applyDueChanges(onlyId?: string, approver?: AuthUser) {
   const due = await prisma.reviewRequest.findMany({ where: { targetType: 'param_change', status: 'APPROVED', ...(onlyId ? { id: onlyId } : {}) } });
   let n = 0;
   for (const r of dueInOrder(due)) {
     try {
+      const freeze = await frozenChange(r, approver);
+      if (freeze) { if (await markWaiting(r.id, freeze.to)) await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.waits', { request: r.id, changes: (r.snapshot as any)?.changes, until: freeze.to, reason: freeze.reason }); continue; }
       const made = await carryOutDue(r.id);
       const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();   // also when another copy of the server made it
       if (!made) continue;

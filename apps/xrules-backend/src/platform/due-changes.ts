@@ -30,10 +30,28 @@ export async function carryOutDue(id: string): Promise<{ changes: any[]; skipped
   return prisma.$transaction(async tx => {
     const { count } = await tx.reviewRequest.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'APPROVED' } }); if (!count) return null;   // writing the row holds it
     const s: any = (await tx.reviewRequest.findUnique({ where: { id }, select: { snapshot: true } }))?.snapshot || {}; if (s.applied) return null;
-    const changes: any[] = [], skipped: any[] = [];
-    for (const c of s.changes || []) ((await writeValue(c, tx)) ? changes : skipped).push(c);
-    // a setting that is gone: what was not changed is said
+    const changes: any[] = [], skipped: any[] = []; const newer = s.waited ? await putThereSince(tx, id, s.waited.since) : new Set<string>();
+    for (const c of s.changes || []) (!newer.has(cell(c)) && (await writeValue(c, tx)) ? changes : skipped).push(c);
+    // a setting that is gone, or got a newer value while this one waited: what was not changed is said
     await tx.reviewRequest.update({ where: { id }, data: { snapshot: { ...s, applied: true, appliedAt: new Date().toISOString(), ...(skipped.length && { skipped }) } } });
     return { changes, skipped };
+  });
+}
+
+const cell = (c: { settingId: string; product: string }) => `${c.settingId}|${c.product}`;
+/** The values that other requests changed since this one began to wait: somebody named in the freeze may go on. The later one stands. */
+async function putThereSince(tx: Prisma.TransactionClient, id: string, since: string): Promise<Set<string>> {
+  const me = await tx.reviewRequest.findUnique({ where: { id }, select: { projectId: true } }); if (!me) return new Set();
+  const others = await tx.reviewRequest.findMany({ where: { projectId: me.projectId, targetType: 'param_change', status: 'APPROVED', id: { not: id } }, select: { snapshot: true } });
+  // one that waited as well was made in the order of the dates, and says nothing about which is newer
+  return new Set(others.map(o => (o.snapshot as any) || {}).filter(s => s.applied && !s.waited && String(s.appliedAt || '') >= since).flatMap(s => ((s.changes || []) as any[]).map(cell)));
+}
+/** The project is frozen on the day of an approved change: the request says until when it waits. True the first time. */
+export async function markWaiting(id: string, until: string): Promise<boolean> {
+  return prisma.$transaction(async tx => {
+    const { count } = await tx.reviewRequest.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'APPROVED' } }); if (!count) return false;   // holds the row, as above
+    const s: any = (await tx.reviewRequest.findUnique({ where: { id }, select: { snapshot: true } }))?.snapshot || {}; if (s.applied || s.waited?.until === until) return false;
+    await tx.reviewRequest.update({ where: { id }, data: { snapshot: { ...s, waited: { since: s.waited?.since ?? new Date().toISOString(), until } } } });
+    return !s.waited;
   });
 }

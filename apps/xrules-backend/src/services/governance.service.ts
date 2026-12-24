@@ -9,6 +9,7 @@ import type { Area, AreaRef } from './access.service.js';
 import { isVersion } from '../platform/version-requests.js';
 import { servingEnvironment } from '../platform/serving-env.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { frozenApproval } from './freeze.js';
 
 // Approval before going live is on unless the organization turns it off (Organization settings › General).
 export async function reviewRequired(projectId: string) {
@@ -267,7 +268,7 @@ async function carryOut(r: any, approved: boolean, user: AuthUser, note?: string
   if (r.targetType === 'api_spec') await (await import('./apispecs.service.js')).publish(r.targetId, actor, by, approvedNow);
   if (r.targetType === 'rollback') return { rollback: await (await import('../platform/ops.js')).performRollback(r.targetId, actor, { note: r.note, requestedBy: r.submittedBy, approvedBy: user.email || user.userId }) };
   if (r.targetType === 'release_promote') return { promoted: await (await import('../platform/promotion.js')).move(r, user) };
-  if (r.targetType === 'param_change') return { applied: await (await import('../platform/ops.js')).applyDueChanges(r.id) };
+  if (r.targetType === 'param_change') return { applied: await (await import('../platform/ops.js')).applyDueChanges(r.id, user) };
   if (r.targetType === 'limit') await (await limits()).putLive(r.targetId, r.snapshot?.definition, user);
   return {};
 }
@@ -426,6 +427,7 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   }
   if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
   const gone = await archived(r.targetType, r.targetId); if (gone) blocks.push(gone);
+  const frozen = await frozenApproval(r, user); if (frozen) blocks.push(frozen);
   if (r.targetType === 'experiment') {
     const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, settings: true, deletedAt: true } });
     if (!e || e.deletedAt) blocks.push('the challenger was removed');
