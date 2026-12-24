@@ -43,7 +43,7 @@ test('the answered calls of the product itself in that time, the newest first, w
   assert.deepEqual(rows[1].data, { Score: 700, applicant: { full_name: X, age: 30 }, _decisionDate: '2025-03-05' }); assert.deepEqual(rows[1].answer, { outcome: 'Approve', reason: '—', reasons: [], Approved: true });
   assert.equal(ds.activeSnapshotId, db('datasetSnapshot')[0].id); assert.deepEqual([ds.rowCount, ds.createdBy, db('datasetSnapshot')[0].status, db('datasetSnapshot')[0].rowCount], [2, 'ann@x', 'ACTIVE', 2]);
   assert.deepEqual([ds.origin.kind, ds.origin.topicId, ds.origin.oldest, ds.origin.newest, ds.origin.snapshotId], ['decisions', 't1', day(5).toISOString(), day(7).toISOString(), ds.activeSnapshotId]);
-  const [e] = db('auditLog').filter(x => x.action === 'dataset.from_decisions'); assert.deepEqual([e.userId, e.resourceId, e.details.rows, e.details.topicId], ['ann', ds.id, 2, 't1']); assert.doesNotMatch(JSON.stringify([e, ds]), /Ann Lee|700/);
+  const [e] = db('auditLog').filter(x => x.action === 'dataset.from_decisions'); assert.deepEqual([e.userId, e.resourceId, e.details.rows, e.details.topicId], ['ann', ds.id, 2, 't1']); assert.doesNotMatch(JSON.stringify([e, ds]), /Ann Lee|Score/);
 });
 
 test('by outcome and by reason; nothing that fits makes nothing', async () => {
