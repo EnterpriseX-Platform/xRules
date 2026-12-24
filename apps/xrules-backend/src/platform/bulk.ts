@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { enqueue, onLost, registerHandler } from './queue.js';
+import { closeJobs, enqueue, onLost, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
 import { UnknownReferenceError } from './call-chain.js';
 import { inMode, servedRule, StepFailedError } from './served.js';
@@ -284,8 +284,10 @@ async function steer(id: string, action: RunAction, user: AuthUser): Promise<unk
   if ((action === 'resume' || action === 'retry_errors') && (run.source as any)?.writeBack) await assertEdit(run.projectId, user, 'integration');
   if (action === 'pause' && run.status === 'RUNNING') return prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'cancel' && !['COMPLETED', 'CANCELLED'].includes(run.status)) return prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
+  if (action === 'resume' && run.status === 'FAILED' && run.processed && (run.source as any)?.batch && (run.source as any).writeBack && !(run.source as any).writeBack.key?.length)
+    throw new ValidationError('This run would start at its first row again, and its results table has no key columns: the rows written so far would be there twice. Remove them and start a new run');
   // a product batch starts at its first row each time, so it is not tried again by itself (as when it was created)
-  if (action === 'resume' && ['PAUSED', 'FAILED'].includes(run.status)) { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } }); return enqueue('bulk.run', { runId: id }, (run.source as any)?.batch ? { maxAttempts: 1 } : {}); }
+  if (action === 'resume' && ['PAUSED', 'FAILED'].includes(run.status)) { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } }); await closeJobs('bulk.run', id); return enqueue('bulk.run', { runId: id }, (run.source as any)?.batch ? { maxAttempts: 1 } : {}); }
   if (action === 'retry_errors') {
     await prisma.bulkRunRow.updateMany({ where: { runId: id, status: 'ERROR' }, data: { status: 'PENDING', error: null } });
     await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } });

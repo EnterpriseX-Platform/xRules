@@ -46,6 +46,19 @@ test('a job whose server stopped each time ends its run, its simulation and its 
 test('a run somebody paused or cancelled keeps its state', async () => {
   run({ status: 'PAUSED' }); const j = add('bulk.run', { runId: 'b1' }, 5, 5); dead.push(j); timers[60_000](); await until(() => stateOf(j.id).status === 'FAILED'); assert.equal(row().status, 'PAUSED');
 });
+test('a run that goes on closes the job it had before, so that this one does not end it later', async () => {
+  run({ status: 'PAUSED' }); const old = add('bulk.run', { runId: 'b1' }, 5, 5), other = add('bulk.run', { runId: 'b2' }, 5, 5);
+  await bulk.setStatus('b1', 'resume', person('ann', 'OWNER')); assert.deepEqual([stateOf(old.id).status, stateOf(other.id).status, row().status], ['DONE', 'RUNNING', 'RUNNING']);
+  assert.equal(db('queueJob').filter(j => j.payload.runId === 'b1' && j.status !== 'DONE').length, 1);
+});
+test('a failed batch that writes to a table without a key does not start again: its rows would be there twice', async () => {
+  const at = (key?: string[]) => ({ status: 'FAILED', targetType: 'topic', targetId: 't1', processed: 5000, source: { kind: 'sql', batch: {}, writeBack: { connection: 'c', table: 'results', columns: {}, ...(key && { key }) } } });
+  run(at()); await assert.rejects(bulk.setStatus('b1', 'resume', person('ann', 'OWNER')), /no key columns/); assert.deepEqual([row().status, db('queueJob').length], ['FAILED', 0]);
+});
+test('what people read names no host and no user; the job keeps the whole error', async () => {
+  const t = prisma.bulkRunRow as any, find = t.findMany; t.findMany = async () => { throw Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432'), { code: 'ECONNREFUSED' }); };
+  try { run(); const j = await work('bulk.run', { runId: 'b1' }, 5, 5); assert.match(j.lastError, /10\.0\.0\.5/); assert.equal(row().summary.error, 'a service or database this step uses did not answer'); } finally { t.findMany = find; }
+});
 test('a product batch that goes on is not tried again by itself: each try starts at its first row', async () => {
   run({ status: 'FAILED', targetType: 'topic', targetId: 't1', source: { kind: 'sql', batch: {} } }); await bulk.setStatus('b1', 'resume', person('ann', 'OWNER'));
   assert.equal(row().status, 'RUNNING'); assert.deepEqual(db('queueJob').map(j => [j.queue, j.maxAttempts]), [['bulk.run', 1]]);

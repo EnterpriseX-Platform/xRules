@@ -16,7 +16,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLost } from './queue.js';
+import { closeJobs, enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLost } from './queue.js';
 import { mayRunTests } from './reach-out.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
@@ -545,7 +545,7 @@ async function simTick() {
       catch (e: any) {
         const message = String(e?.message || e);
         try {
-          if (j.attempts >= j.maxAttempts) await giveUp({ id: j.id, queue: 'sim.chunk', payload: j.payload }, message);
+          if (j.attempts >= j.maxAttempts) await giveUp({ id: j.id, queue: 'sim.chunk', payload: j.payload }, message, (await import('./served.js')).callerText(e));
           else await prisma.queueJob.update({ where: { id: j.id }, data: { status: 'READY', lastError: message.slice(0, 2000), lockedAt: null, runAt: new Date(Date.now() + 10_000 * j.attempts) } });
         } catch (x: any) { console.error('[simulation]', j.id, x?.message || x); }
       } finally { rest(); simBusy--; }
@@ -626,6 +626,7 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
     const already = doneParts.reduce((s, p: any) => s + (p.input.to - p.input.from), 0);
     // speed and time left count from the resume: the rows already done and the paused time are left out
     await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null, processed: already, startedAt: new Date(), source: { ...(r.source as any), sim: { ...sim, resumedAt: already } } as any } });
+    await closeJobs('sim.chunk', id);
     await enqueueChunks(id, sim, doneSet, Date.now());
     if (!sim.stream) await finishIfDone(id);
   }

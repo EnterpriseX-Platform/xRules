@@ -41,14 +41,17 @@ async function claim(queues: string[], limit: number) {
 }
 
 async function finish(id: string) { await prisma.queueJob.update({ where: { id }, data: { status: 'DONE', doneAt: new Date(), lockedAt: null } }); }
-/** Not tried again. The record people look at is ended first: if that fails, the job stays as it is and is looked at again. */
-export async function giveUp(job: { id: string; queue: string; payload: any }, message: string) {
-  await lost.get(job.queue)?.(job.payload, message, { id: job.id });
+/** Before a run goes on with new jobs: an old one, whose server stopped, must not end the run later. */
+export const closeJobs = (queue: string, runId: string) => prisma.queueJob.updateMany({ where: { queue, status: { in: ['READY', 'RUNNING'] }, payload: { path: ['runId'], equals: runId } }, data: { status: 'DONE', doneAt: new Date(), lockedAt: null } });
+/** Not tried again. The record people look at is ended first: if that fails, the job stays as it is and is looked at again.
+ * said: the words for people; the job itself keeps the whole error. */
+export async function giveUp(job: { id: string; queue: string; payload: any }, message: string, said = message) {
+  await lost.get(job.queue)?.(job.payload, said, { id: job.id });
   await prisma.queueJob.update({ where: { id: job.id }, data: { status: 'FAILED', lastError: message.slice(0, 2000), lockedAt: null, runAt: new Date() } });
 }
 async function fail(job: any, err: any) {
   const message = String(err?.message || err);
-  if (job.attempts >= job.maxAttempts) return giveUp(job, message);
+  if (job.attempts >= job.maxAttempts) return giveUp(job, message, (await import('./served.js')).callerText(err));
   await prisma.queueJob.update({ where: { id: job.id }, data: { status: 'READY', lastError: message.slice(0, 2000), lockedAt: null,
     runAt: new Date(Date.now() + Math.min(60_000 * 2 ** job.attempts, 30 * 60_000)) } });
 }

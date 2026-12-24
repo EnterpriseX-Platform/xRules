@@ -146,6 +146,7 @@ export default function SimulationPage() {
           <div className="text-[16px] text-[#161616]">{STATUS[run.status] || run.status} · {progressText(run)}</div>
           <div className="text-[13px] text-[#525252] mt-1">{dev && <>{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · </>}{(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
           {act.error && <div className="mt-3"><Notice kind="error">{String((act.error as any).message)}</Notice></div>}
+          {run.status === 'FAILED' && run.summary?.error && <div className="mt-3"><Notice kind="error">{String(run.summary.error)}</Notice></div>}
         </>}
       </section>}
 
