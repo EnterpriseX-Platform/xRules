@@ -584,7 +584,7 @@ export async function list(projectIdOrSlug: string, user: AuthUser, status?: str
   const rows = await prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, ...(status ? { status } : {}) }, orderBy: { createdAt: 'desc' }, take: 200 });
   const projects = await prisma.project.findMany({ where: { id: { in: Array.from(new Set(rows.map(r => r.projectId))) } }, select: { id: true, workspace: { select: { settings: true } } } });
   const days = new Map(projects.map(p => [p.id, Number((p.workspace?.settings as any)?.approvalDays) || 0]));
-  const timed = <T extends typeof rows[number]>(r: T) => { const n = days.get(r.projectId), due = n && r.status === 'PENDING' ? new Date(+r.createdAt + n * 864e5) : null; return { ...r, due, overdue: !!due && +due < Date.now(), hasEvidence: Object.entries((r.evidence as any) || {}).some(([k, v]) => k !== 'product' && v != null) }; };
+  const timed = <T extends typeof rows[number]>(r: T) => { const n = days.get(r.projectId), due = n && r.status === 'PENDING' ? new Date(+r.createdAt + n * 864e5) : null; return { ...r, due, overdue: !!due && +due < Date.now(), hasEvidence: Object.entries((r.evidence as any) || {}).some(([k, v]) => !['product', 'checks'].includes(k) && v != null) }; };
   // a rollback that was asked for without its list of changes gets it here, for as long as it waits
   return Promise.all(rows.map(async r => { const s: any = r.snapshot || {}; if (r.status !== 'PENDING' || s.changes || !['rollback', 'unit_rollback'].includes(r.targetType)) return timed(r);
     const changes = await rollbackChanges(r).catch(() => null); return timed(changes ? { ...r, snapshot: { ...s, changes } as any } : r); }));

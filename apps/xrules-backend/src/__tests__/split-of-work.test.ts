@@ -252,9 +252,9 @@ test('a change of team rights says which rights, before and after', async () => 
 });
 test('a request is due after the days set for the organization, and says whether evidence is attached', async () => {
   const q = (id: string, days: number, o: any = {}) => db('reviewRequest').push({ id, projectId: 'p1', targetType: 'topic', targetId: id, title: id, status: 'PENDING', submittedBy: 'cp@x', createdAt: new Date(Date.now() - days * 864e5), ...o });
-  q('old', 5, { evidence: { tests: { total: 1, passed: 1 } } }); q('new', 1, { evidence: { product: 'Gold Card' } }); q('done', 9, { status: 'APPROVED' }); const seen = async () => Object.fromEntries((await gov.list('p1', P.pa) as any[]).map(r => [r.id, [r.due && Math.round((+r.due - +r.createdAt) / 864e5), r.overdue, r.hasEvidence]]));
-  assert.deepEqual(await seen(), { old: [null, false, true], new: [null, false, false], done: [null, false, false] });
+  q('old', 5, { evidence: { tests: { total: 1, passed: 1 } } }); q('new', 1, { evidence: { product: 'Gold Card' } }); q('move', 1, { targetType: 'release_promote', evidence: { checks: { gate: 'none' } } }); q('done', 9, { status: 'APPROVED' }); const seen = async () => Object.fromEntries((await gov.list('p1', P.pa) as any[]).map(r => [r.id, [r.due && Math.round((+r.due - +r.createdAt) / 864e5), r.overdue, r.hasEvidence]]));
+  assert.deepEqual(await seen(), { old: [null, false, true], new: [null, false, false], move: [null, false, false], done: [null, false, false] });
   await refused(call('put', '/', P.admin, { approvalDays: 0 }), /1 to 90 days/, 400); ORG(); await call('put', '/', P.admin, { approvalDays: 3 }); assert.equal((await call('get', '/', P.admin)).approvalDays, 3);
-  assert.deepEqual(await seen(), { old: [3, true, true], new: [3, false, false], done: [null, false, false] }); const a = db('auditLog').find(x => x.action === 'tenant.approval_days'); assert.deepEqual([a.details.before, a.details.after], [null, 3]);
+  assert.deepEqual(await seen(), { old: [3, true, true], new: [3, false, false], move: [3, false, false], done: [null, false, false] }); const a = db('auditLog').find(x => x.action === 'tenant.approval_days'); assert.deepEqual([a.details.before, a.details.after], [null, 3]);
   await call('put', '/', P.admin, { approvalDays: null }); assert.equal((await call('get', '/', P.admin)).approvalDays, null);
 });
