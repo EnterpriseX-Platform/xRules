@@ -6,10 +6,14 @@ API (tenant-scoped, signed in): `/migrate/...`.
 | Call | What it does |
 |---|---|
 | `GET /migrate/importers` | Importers, whether each is built, and its format assumptions |
-| `POST /migrate/preview` `{ base64 \| text, fileName, importer?, fieldMap? }` | Reads the file; returns the mapping report and what would be made. Creates nothing. Not for viewers; a person may have one file read and three waiting, the next answers 429 |
+| `POST /migrate/preview` `{ base64 \| text, fileName, importer?, fieldMap? }` | Reads the file; returns the mapping report and what would be made. For a strategy XML also `fields: [{ path, type }]`, at most 2,000, and `fieldsLeft`, how many more names the file has. Creates nothing. Not for viewers; a person may have one file read and three waiting, the next answers 429 |
 | `POST /migrate/import` (same body, `name?`) | Creates a project: words, reason codes, a steps topic, reference tables. The report is kept on the topic. A file without a decision table makes no project |
 | `POST /migrate/topics/:id/compare` `{ cases: [{ name, input, expected, at? }] }` | Runs every case through the topic, compares with the expected values, saves the cases as topic test cases, returns the match rate by case group and field. A case with `at` is decided on that day, unless its input names a decision date |
-| `GET /migrate/topics/:id/dmn` | The topic's decision tables and calculations as DMN 1.3 (download) |
+| `POST /migrate/pairs` `{ projectId, fields }` | The words of the project and suggested pairs: `{ words, pairs: [{ word, legacy, score }] }`. By name only, no AI model. Needs the right to edit products |
+| `GET /migrate/projects/:projectId` | The imported products of a project; per product also `signoff` (the last one; `current` is false when the results changed since) and `canSign` |
+| `POST /migrate/topics/:id/signoff` `{ decision: "accepted" \| "returned", note? }` | Accepts the import or returns it; `returned` needs a note. Needs the right to approve products, and somebody other than the person who imported it. Written to the audit log as `migration.signoff` |
+| `GET /migrate/topics/:id/report.xlsx` | The conversion report as a workbook. Needs the right to export data |
+| `GET /migrate/topics/:id/dmn` | The topic's decision tables and calculations as DMN 1.3 (download). Refused for a product with dates on lines or rules, and the message names them: DMN has no place for dates |
 | `GET /migrate/ai` · `POST /migrate/ai/suggest` | AI-assisted field mapping through the workspace's configured model only. Hosted cloud models are refused; with no in-house model the answer is "No AI model connected" |
 | `GET /migrate/templates` · `POST /migrate/templates/:key/create` | Template gallery; creates a project from a template, runs its tests and adds its decision API |
 
@@ -89,6 +93,23 @@ Importers never write to the database; `applyPlan` does.
 - An exported archive or XML with `Rule-Declare-DecisionTable`, `Rule-Declare-DecisionTree`, `Rule-Obj-When`, `Rule-Decision-Scorecard` (`pxObjClass`).
 - Decision table: `pyColumns` inputs (`.Prop`), `pyRows` conditions, `pyReturn` results; "Evaluate all rows" → COLLECT, else FIRST. Trees flatten to ordered tables; when rules become rule lines; scorecards keep their cut-offs.
 - Out of scope: strategies (Next-Best-Action canvases), data pages and activities.
+
+## Pair the names of a strategy file
+
+A strategy XML added to a project that has words shows a **Fields** table on the import page (`pairing.ts`; in the Studio `projects/import/Pairing.tsx`).
+
+- Names written alike are suggested: `monthly_income` with `App.MonthlyIncome`. A pair of a number with a text is weaker, and two names that are equally near get no suggestion.
+- A person chooses the legacy name, and **Input** for what is sent or **Answer** for what comes back. Every suggestion starts as Input, because the file does not say reliably which names it sets. **Use these pairs** reads the file again with that field map, and the import sends the same one.
+- Once inputs are paired only those are read, so pair every input the strategy needs, or none; an input left out is blank. The same goes for answers.
+- To translate values (`existing` to `E`), join a list or stop early, drop a JSON field map. What it says stays with the pairs that keep both names.
+- Importing with pairs needs the right to edit data as well as products.
+- A new project has no words to pair yet. DMN and Excel files give no list of names.
+
+## Report and sign-off
+
+**Download report** gives a workbook with the sheets Summary, Elements, Skipped, By result, By rule, By reason, Differences, Beside the old system (when there is one) and Sign-off. Differences holds at most the 500 cases that are stored; the summary says so when there are more.
+
+An approver who did not import the file accepts the import, or returns it with a reason. The sign-off belongs to the results at that moment: after another comparison the page says that the results changed since. It covers the mapping and the last comparison only. A rule changed afterwards does not make it out of date, and it can be given before anything was compared. For a product imported before this version, who imported it is looked up in the audit log; where nobody is found, any approver can sign.
 
 ## Reference templates
 

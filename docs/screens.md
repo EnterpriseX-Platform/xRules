@@ -28,13 +28,15 @@ Rules for all of them:
 | Product: Approval | author and approver | send it, or decide on it | what changed and whether cases pass | Send for approval / Approve |
 | Product: Go live | Ops / Release | put what is approved in front of callers | which version answers where | Create release |
 | Rules | Credit Policy, Risk Modeling | find a rule and open it | names with type, product and status | New rule |
-| A rule | its author | read it, change it, try it | the rule itself, full width; it saves by itself and says so | Test, then Send for approval |
+| A rule | its author | read it, change it, try it, give a line or the whole rule its dates | the rule itself, full width; it saves by itself and says so. Dates are in the menu of a line and in Details, Settings | Test, then Send for approval |
 | Shared rules | whoever keeps a common rule | change it once and know who is affected | rules with the number of products using them | Send for approval |
 | Data | author; Integration for what was asked for | find a field, add one, see what uses it | names with type, source and uses | Add data |
 | Test results | author, Validation | find what is broken | failing first, with how many | none (Fix cases is on the row) |
-| Simulations | Credit Policy, Risk Modeling | know the effect of a change before asking for approval | earlier runs with their result | New simulation |
+| Simulations | Credit Policy, Risk Modeling | know the effect of a change before asking for approval, also for a chosen day | earlier runs with their result; in a run also broken limits and manual reviews | New simulation |
+| Beside the old system | Credit Policy | find and settle where the product and the system it replaces differ | how much is the same, by result and by rule, most differences first; then the requests that differ | Start, then Upload old decisions |
 | Compare products | Credit Policy | see where two products differ | rows that differ | none |
 | Settings | Credit Policy | read or change a product's cut-offs | the values, a column per product | Save |
+| Settings: Limits | Credit Policy | say what no decision may do, and see which limits hold | each limit with its product, what it does and its state | Add a limit |
 | Data sets | author, Risk Modeling | get past applications in for a test or a simulation | name, rows, how fresh | Upload file |
 | Next best offer | marketing, policy | rank offers and test on one customer | the offers in order | Test |
 | Strategy optimiser | Risk Modeling | find better cut-offs within limits | the question in three parts: from what, towards what, within which limits | Optimise |
@@ -63,30 +65,30 @@ Rules for all of them:
 | Screen | Who comes | To do what | Sees first | Filled button |
 |---|---|---|---|---|
 | Decision APIs | Integration | publish an address, give it to a caller | name, address to copy, state, calls today | New API |
-| An API | Integration | add an operation, try it, publish | operations with state | Publish |
+| An API | Integration | add an operation, say how it takes its body, try it, publish | operations with state | Publish |
 | Flows | Integration | find a flow, change it | name, state, last run | New flow |
 | Data flows | Integration | keep a data set filled | name, schedule, last run and whether it worked | New data flow |
-| Connections | Integration | connect a system, see that it answers | name, last test and its answer | New connection |
+| Connections | Integration | connect a system, see that it answers | name, last test and its answer, and whether the certificate of the server is not checked | New connection |
 | Triggers | Integration | run a flow on an event or a time | what starts it, on or off, last run | New trigger |
 | API keys | Integration | give a caller access, replace a key before it ends | who uses it, what it may call, when it ends | New key |
-| Webhooks | Integration | tell another system what happened | address, events, last delivery | New webhook |
+| Webhooks | Integration | tell another system what happened, see whether it got the message, send a test | address, events, when the last message was sent and how it went | New webhook |
 | Case files | author, Integration | keep files of cases to test with | name, rows, which tests use it | Upload file |
 | Jobs | Integration | find out why something in the background failed | failed first, with what went wrong | none |
 
 ## Release Center
 | Screen | Who comes | To do what | Sees first | Filled button |
 |---|---|---|---|---|
-| Releases | Ops / Release | move what is approved along the path, roll back | each stage with what is live and what can move | New release |
+| Releases | Ops / Release | move what is approved along the path with a note, roll back | each stage with what is live and what can move; in a release its moves, with who asked, who approved and the note | New release |
 | Live settings | Ops, policy | change a value now, with approval | values with who may change them | Ask to change |
 | Ready to go live? | Ops / Release | be sure before the date | what stops it, each with who fixes it | Run all checks |
-| Release units | Ops / Release | release one part on its own | units with their latest and live versions | New release |
+| Release units | Ops / Release | release one part on its own, now or at a time, or cancel a planned go-live | units with their latest and live versions, and what is planned | New release |
 | Export / Import | Ops / Release | carry a project to another installation | two tasks: Export, Import | Export / Import N as drafts |
 
 ## Monitor
 | Screen | Who comes | To do what | Sees first | Filled button |
 |---|---|---|---|---|
 | Overview | Ops / Release | know whether anything is wrong now | what needs attention, worst first | none |
-| Live decisions | Credit Policy, Risk Modeling | see whether decisions moved | approval rate and score now against before, then what moved most | none |
+| Live decisions | Credit Policy, Risk Modeling | see whether decisions moved, broke a limit or fill the day of the reviewers | approval rate and score now against before, then what moved most, broken limits and manual reviews | none |
 | Dashboards | whoever reports | open or build a view | dashboards | New dashboard |
 | Data health | Integration | see whether data is fresh | stale data first | none |
 | Alerts | on call | take an alert and close it | what fires, since when, who has it | Add alert |
@@ -95,8 +97,8 @@ Rules for all of them:
 ## Audit
 | Screen | Who comes | To do what | Sees first | Filled button |
 |---|---|---|---|---|
-| Change history | auditor | answer "who changed what, when and why" | what changed in words, who, when, reason | none |
-| Decision traces | auditor, support | find one decision and explain it | the search; then outcome, reason, version | none |
+| Change history | auditor | answer "who changed what, when and why", for one person or one item | what changed in words, who, when, reason | none |
+| Decision traces | auditor, support; author | find one decision and explain it; keep decisions as a data set or as test cases | the search; then outcome, reason, version | none (Save as data set and Save as test cases are in the ⋮ menu) |
 | Evidence pack | auditor | hand over proof for a period | the period; then what the pack holds | Export PDF |
 | All calls | support | find one call by time, product or id | when, what was called, outcome, how long | none |
 
@@ -104,11 +106,12 @@ Rules for all of them:
 | Screen | Who comes | To do what | Sees first | Filled button |
 |---|---|---|---|---|
 | Projects | organization admin | open a project, start one | projects with their purpose and size | New project |
+| Import rules | author; approver for the sign-off | bring in rules of another system, pair the names, compare with old answers, accept or return the import | what could not be read; then the fields, the parts and the differences | Create project |
 | People | organization admin | add someone, change what they may do, remove them | name, teams | Add person |
 | Teams | organization admin | say what a team may do | the chosen team's rights as a table; the same in words | Save |
 | Sign-in | organization admin with IT | connect the company's sign-in | on or off, then the values to exchange | Save |
-| Safety | organization admin | decide how strict the rules are | the switches with what they mean now | Save |
+| Safety | organization admin | decide how strict the rules are, how long an API key may last and how long decisions are kept | the switches with what they mean now | Save |
 | AI models | organization admin | connect a model, choose which job uses which | connections and whether they answer | Add connection |
-| Organization | organization admin | name, language, currency | the form | Save |
+| Organization | organization admin | name, language, currency, time zone | the form | Save |
 | Apps | organization admin | decide who sees which app | apps with who sees them | Save |
 | Deleted items | organization admin | bring something back | what was deleted, by whom, until when it is kept | none (Restore is on the row) |

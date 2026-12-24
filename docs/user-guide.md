@@ -5,10 +5,19 @@ For the people who write, approve, release and explain decisions. One page for e
 - [Change a cut-off and send it for approval](#change-a-cut-off-and-send-it-for-approval) (author)
 - [Decide on a change](#decide-on-a-change) (approver)
 - [When does a change reach callers?](#when-does-a-change-reach-callers) (everybody)
+- [Choose the day a case is decided for](#choose-the-day-a-case-is-decided-for) (author)
+- [Give a line or a rule its dates](#give-a-line-or-a-rule-its-dates) (author)
+- [Set limits for decisions](#set-limits-for-decisions) (author)
+- [Plan manual reviews](#plan-manual-reviews) (author)
 - [Put a release live](#put-a-release-live) (release manager)
+- [Put one part live at a planned time](#put-one-part-live-at-a-planned-time) (release manager)
 - [Find why a decision was made](#find-why-a-decision-was-made) (reader)
+- [Work with recorded decisions](#work-with-recorded-decisions) (author)
 - [Bring in rules from Excel](#bring-in-rules-from-excel) (author)
+- [Pair the names of a strategy file and sign off an import](#pair-the-names-of-a-strategy-file-and-sign-off-an-import) (author and approver)
 - [Run beside the old system](#run-beside-the-old-system) (author)
+- [Replace an API key](#replace-an-api-key) (integration)
+- [See what a webhook sent](#see-what-a-webhook-sent) (integration)
 - [Choose how long decisions are kept](#choose-how-long-decisions-are-kept) (administrator)
 
 The number beside **Approvals** in the side menu and the number on the bell are the same: the changes that wait for you.
@@ -45,6 +54,8 @@ Example: the lowest income for a product goes from 15,000 to 18,000.
 
 What happens next: the product waits for an approver. You cannot approve your own change. If it is sent back, the reason is on the request and you change the draft and submit it again.
 
+**Several steps at once.** A step that calls a rule you sent as well, or reads a value that another of your steps works out in a calculation or a table, waits until that one is approved. The request says which. Steps that need each other can be approved in any order.
+
 **The cut-off is not in a rule.** It may be a value per product, on **More**, **Settings**, or a live setting, in the app **Release Center** under **Live settings**. A live setting has its own approval.
 
 **Changes not approved yet.** Reasons, lists, data and settings are shared. When you change one of them, a live product keeps the content that was approved. The head of the product then says **Changes not approved yet** and what changed. Press it to open the tab **Approval** and send the product.
@@ -75,14 +86,108 @@ The person who asked can take a request back with **Withdraw**. A rule or produc
 
 ---
 
+## Choose the day a case is decided for
+
+Every case is decided for one day, the decision date. "Today", "days since", "within the last ... days" and the dates of lines and rules are read against it. The first of these that is there counts:
+
+1. The day chosen for a simulation.
+2. The decision date in the case itself, in a field named "decisionDate", "decision date" or "_decisionDate".
+3. The data field the product names under **Decision date from**.
+4. The fixed date of the product, **Decision date (blank = today)**.
+5. The day of the run this one is part of, for a product or a rule that a flow calls.
+6. Today, in the time zone of the organization.
+
+To read the day from the request, open the product, then **…**, **Set up**, **Product details**, and choose a data field under **Decision date from**. The field has the type date or text, holds one value and is no total. The choice is approved with the product: until then callers get the old one.
+
+- When the field is blank, the fixed date of the product counts. Without a fixed date the request is refused.
+- When the field holds something that is no date, the request is always refused.
+- A flow that calls such a product has to send the field too, unless the request names its own decision date: that one is handed on.
+
+A case that names a day nobody can read is decided for today, unless the product reads its day from a field: then the field counts.
+
+**A simulation for another day.** In a new simulation, open **More options** on the step **Data** and fill in **Decision date**. Every row is then decided for that day. Left empty, each row has its own.
+
+**Which day is today?** An administrator sets the **Time zone** under **Admin**, **Organization**, for example Europe/London. Left empty, it is the time zone of the server.
+
+---
+
+## Give a line or a rule its dates
+
+Example: a rate changes on 1 April.
+
+1. Open the decision table. In the menu of the line with the old rate choose **Dates**, set **Valid until** to 31 March and save.
+2. Choose **Duplicate line** in the same menu, and change the rate in the copy.
+3. Choose **Dates** in the menu of the copy, set **Valid from** to 1 April and empty **Valid until**.
+4. Run the test cases, with a case for each period, and [send the product for approval](#change-a-cut-off-and-send-it-for-approval).
+
+Both days are included, and either can be left empty. A line outside its days is as if it were not in the table: it does not match, it is not the line for everything else, and it is no second match where only one line may match. Each period can have its own line for everything else. Line numbers always count the lines as they stand in the table.
+
+- **Checks** compare two lines only where their periods meet. Gaps are not reported for a table with dates.
+- **Excel and CSV** get the columns "Valid from" and "Valid until" when a line has dates. Columns with these titles are read as the dates of the line, and a cell in them that is no date stops the import and is named.
+- **Versions and approvals** say the period in the sentence of the line.
+- **Test coverage** asks for no case for a line that is over. For a line that starts later, give the case a decision date in its period.
+- **DMN** has no place for dates. An export of a product with dates is refused and names the rules. Use **Export / Import** in the **Release Center** instead.
+
+**A whole rule.** Open the details of the rule, tab **Settings**, fill in **Valid from** and **Valid until** and press **Save dates**. On other days its product goes on without the rule, and the step says "Starts on ..." or "Ended on ...". A rule or a scorecard that is called by itself, by a caller, a flow or a script, is refused outside its days.
+
+**Before a line starts or ends**, run the test cases with a decision date after that day. Results of the go-live checks are not run again only because a day passed.
+
+**Dates in formulas.** Give a data field the type date to work with it as a day. "paid date - due date" is the number of days between the two, however they are sent: 20250301, 2025-03-01 or 1/3/2025. If either is blank the result is blank, and "is empty" holds for it. A result that copies such a field gives the text as it was sent. Do not add a number to a date: the result is no later day, and "1 + IF(late, due date, 0)" in a table joins the two as text. A field of another type keeps its value: 20250301 is a number there. A plain table, one without formulas, reasons and "or" groups, does not look at the type.
+
+---
+
+## Set limits for decisions
+
+A limit says what no decision may do, for one product or for all products of the project. It holds for every way a product is decided, also in older releases and in challengers.
+
+1. Open the app **Decision**, then **More**, **Settings**, and choose the tab **Limits**.
+2. Press **Add a limit**, give it a name, and choose the product or **All products**.
+3. Under **Broken when**, write the condition as in a calculation, with the names of data fields and results: "approved_line > 500000" or "DSR > 0.6".
+4. Under **When it is broken**, choose **Record it** or **Change the decision**. For the second, choose the **Reason** the decision gets. It has to be one that declines or sends the case to a person.
+5. Press **Try on live decisions** to see how many decisions of the last 30 days would have broken it.
+6. Save, then choose **Send for approval** in the menu of the row. The limit counts once somebody else has approved it, or from the time under **Starts**.
+
+A limit that changes decisions can only make them stricter. An approval can become a review or a decline, a decline never becomes an approval. The caller gets the decision and its reason; that a limit made it is in the record of the decision only.
+
+To change a limit, edit it and send it again: the approved one goes on until the new one is approved. To stop it, choose **End** in the menu of the row; this is approved too. A limit that is live cannot be given a later start, because nothing would count until then. Add a new one that starts on that day, and end the old one after it has started.
+
+**Live decisions**, in **Monitor**, shows how many decisions broke each limit. To be told at once, add an alert there for **Limits broken (decisions)**. A simulation shows for each version how many decisions broke a limit and how many a limit changed.
+
+Know this before you write one:
+
+- A number that did not come in counts as 0, as in a rule. A result that no step worked out means that the limit is not looked at.
+- A limit that changes decisions and cannot be worked out for a case means that the case gets no decision. **Try on live decisions** counts those cases. Compare numbers with numbers, and look at the count before you send it.
+- A limit for all products also holds for products that are added later.
+- An outcome that is not known as an approval, a review or a decline can be changed by a limit, also when it means a decline. The page warns about it when you save.
+- A run over many rows, a simulation or an optimiser search keeps the limits it began with. When a new limit has to count at once, cancel the run and start it again.
+- What a flow or a rule after the product changes in the answer is not held against the limits again.
+- After an approved limit that changes decisions, earlier test results of its products count as old: run the cases once more.
+
+---
+
+## Plan manual reviews
+
+Say which outcomes a person looks at and how many are possible a day. **Monitor** and a simulation then show whether that is enough.
+
+1. Open the app **Monitor**, then **Live decisions**, choose the product, and in the menu **…** choose **Monitoring settings**.
+2. Under **Outcomes for manual review**, write the outcomes, with a comma between them. Left empty, Refer, Referred, Review, Manual, Manual review and Pending count.
+3. Under **Manual reviews possible a day**, write the number, and save.
+
+**Live decisions** shows the share of decisions for manual review and the busiest day. An alert on **Manual reviews today (% of the daily capacity)** tells you when a day fills up. A simulation shows for each version the share, the cases on a usual day and how many are over the capacity. It takes the number set here and the live decisions a day of the product.
+
+A day here is a day on the clock of the installation. When the time you look at starts or ends within a day, only that part of the day is counted.
+
+---
+
 ## Put a release live
 
 1. Open the app **Release Center**, then **Releases**.
 2. **Ready to release** lists what is approved and in no release yet. Press **New release**, check the name, and press **Make release**.
 3. In the table of stages, find the stage to fill, for example UAT. Press **Promote** in its row (**See move** when somebody else has to promote there).
 4. Read what changes there and the **Checks**. A check marked **Blocks** has to be solved first. A link on a check opens the product. **Promotion path** says what each stage checks: **No checks**, **Test cases** or **All checks**.
-5. Press **Promote to …**. Where the stage has **Approval** ticked on the promotion path, the button says **Ask to promote to …**: somebody else decides under **Approvals**, and the release goes live there when it is approved.
-6. Do the same for the next stage, up to production. Production asks you to confirm.
+5. Under **Note**, write what others should know about this move. It is kept with the release and in **Change history**, with the checks that were passed, who asked and who approved.
+6. Press **Promote to …**. Where the stage has **Approval** ticked on the promotion path, the button says **Ask to promote to …**: somebody else decides under **Approvals**, and the release goes live there when it is approved.
+7. Do the same for the next stage, up to production. Production asks you to confirm.
 
 The state **Up to date** says that a stage has the newest release of the stage before it, **Behind** that a newer one can move there.
 
@@ -91,6 +196,23 @@ To see one product only, open it and choose the tab **Go live**: **What callers 
 **Going back.** On **Releases**, open the menu **…** in the row of the environment, choose **Roll back to …**, write **Why**, and press **Send for approval**. An approver decides. The older release answers callers after that.
 
 **From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings. Tick **Leave out** on a row you do not want. A red line on a row says why it cannot be imported. Values of products that are not in the file stay. **Export** gives a complete file: when your team cannot view part of the project, it says what is missing, and you export a release or one product instead, or ask an administrator for the right.
+
+---
+
+## Put one part live at a planned time
+
+One product, scorecard, model or shared rule can go live by itself, now or at a time you choose.
+
+1. Open the app **Release Center**, then **More**, **Release units**. Choose **New release** in the menu of the row, if there is no approved one yet.
+2. Press **Put live**, choose the environment and write a **Note**.
+3. Open **More options** and set **Live from**. Left empty, it goes live as soon as it is approved. A time that has passed is refused.
+4. Send it. Somebody else approves it, before the time you chose.
+
+When the time comes, XRules looks again: the release is not revoked, the environment is not frozen that day, the release was not rolled back in the stage before, and every value it needs is there. If one of these fails, or if the time was missed by more than an hour, it does not go live. The project gets a note that says why. Test cases and the go-live checks are not run again at that moment.
+
+To stop a planned go-live, choose **Cancel the go-live of …** in the menu of the row. A roll back, another release or a new plan for the same part takes the place of a plan that waits, and the row says so.
+
+After a go-live the calls are watched for 30 minutes. **Roll back by itself on an alert in the first 30 minutes** puts the earlier release back; the project gets a note about that too. Notes about a part are shown only to people who may view it, or who may release.
 
 ---
 
@@ -111,7 +233,35 @@ To repeat a decision with the same data:
 
 This runs the rules as they are in the Studio now. For what a caller really got on that day, use **Decision traces**.
 
-To see who changed a rule and who approved it, open **Audit**, **Change history**. For an auditor, **Evidence pack** gathers a period in one file: choose the dates, press **Show period**, then **Export PDF** or **Export XLSX**.
+To see who changed a rule and who approved it, open **Audit**, **Change history**. The filter **Who** keeps the changes of one person. Open a change and press **All changes of this item** to see the history of one rule or product; **Show every item**, in the menu, goes back.
+
+The full trace names the **Program**, the version of XRules that made the decision, and the record says when a limit was broken or changed the decision. For an auditor, **Evidence pack** gathers a period in one file: choose the dates, press **Show period**, then **Export PDF** or **Export XLSX**.
+
+---
+
+## Work with recorded decisions
+
+Decisions that were made can be kept as a data set, for a simulation, or as test cases that expect what was answered.
+
+1. Open the app **Audit**, then **Decision traces**, in a project.
+2. Choose the time, and filter by outcome or reason.
+3. In the menu **…** choose one of these. They are there when the list holds answered calls of a product, and you may edit data or the product.
+   - **Save as data set** takes the decisions of one product in the time, with the outcomes and reasons of the filter. Other filters and the search are not used. Choose **Most rows** (5,000 unless you change it, 20,000 at most) and **Latest** or **Random**.
+   - **Save as test cases** lists the decisions of the page. Tick up to 200. Each becomes a case that passes as long as the product answers the same.
+
+The time may be up to 366 days, and the newest 100,000 decisions of it are looked at. The same random pick is taken again for the same time.
+
+Only calls of the product itself can be saved, not those through a flow or a published API. A decision that the challenger of an experiment answered cannot be a test case. What is left out is named, with the reason. Saving a decision again updates its case, also when the case was renamed. If decisions are deleted while you save them, the page says so: save them again.
+
+**Personal data** is hidden in the copy, unless a rule reads it.
+
+**Who may read the copies.** To save and to read them, a person needs the right View on the product and the right to see the data of its decisions. Others see that a case is there, whether it passes and which value differs, but no value of it. Such a data set is not listed for them. After a run of many cases a copied case shows which value differs, not what came out: run that case by itself to see it.
+
+**What leaves the installation.** Test cases made from decisions are not part of an exported file, a release or a copy of a product, so such a file can hold fewer cases than the product has.
+
+**How long they stay.** The copies go when the decisions go: see [Choose how long decisions are kept](#choose-how-long-decisions-are-kept).
+
+A case you change and save as a new one is no longer a copy. It is not hidden, it can be exported, and it stays when the decision is deleted. Do not put real personal data into it.
 
 ---
 
@@ -137,6 +287,26 @@ What a condition cell may say:
 
 ---
 
+## Pair the names of a strategy file and sign off an import
+
+A strategy file in XML uses the names of the system it comes from. When you add it to a project that has data fields, pair the names on the page.
+
+1. Open **Projects**, then **Import rules**, choose the project and drop the file.
+2. The table **Fields** shows each **Word** of the project and the **Legacy name** beside it. Names written alike are filled in and marked **Suggested**. Two names that are equally near get no suggestion.
+3. Look at every pair. Under **Used as**, choose **Input** for what is sent and **Answer** for what comes back. Every suggestion starts as **Input**.
+4. Press **Use these pairs**. The file is read again with them, and the report shows what changed.
+
+Once inputs are paired, only those are read. Pair every input the strategy needs, or none; an input you leave out is blank. The same goes for answers. To translate values, such as "existing" to "E", drop a field map as a JSON file as well.
+
+After the import, drop the old test cases on the page to compare the answers. Then:
+
+- **Download report** gives a workbook: the parts of the file and what became of them, the results by field, rule and reason, the differences, and every sign-off.
+- **Sign off** is for somebody who may approve products and did not import the file. Choose **Accepted**, or **Returned** and write what has to change.
+
+A sign-off stands for the comparison it was given for. After another comparison the page says **The results changed since the sign-off**. A change of the rules alone does not say so: compare again after you change them.
+
+---
+
 ## Run beside the old system
 
 Before a product takes over from another system, let both decide the same requests. The old system goes on deciding; what XRules answers is only compared, sends nothing and is not counted as a live decision.
@@ -147,7 +317,40 @@ Before a product takes over from another system, let both decide the same reques
 4. Say who is right, for one request or for all with the same difference: **XRules is right**, **The old system is right** (it stays under **To fix**) or **Accept the difference**, with the reason.
 5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**. A test case made from a request stays when the request is removed, and everybody who can open the project sees it. Personal data that no rule reads is hidden in it, and the page names what stays.
 
-**Download differences** gives the list as a workbook, without the data of the requests. Requests are kept for 90 days after they came in, unless you choose another number under **Names and words**.
+**Where the differences are.** **By result** shows how often each result is the same, **By rule** how often the rule that gave it agrees, the most differences first. Press a result to see its requests. In an open request, **Show steps** runs it once more and shows every step. Nothing of that run is kept, and the page says when XRules gives another answer now than the one that was compared.
+
+**After an approval** the two tables and the go-live check count only answers of what is approved now. Choose **Run every request again** in the menu. The same brings in requests that were compared before this version of XRules.
+
+**When the old system changes its answer.** Choose **Set baseline** in the menu to keep what it has answered by now. If it later sends another answer for the same request, the request stands under **Old answer changed**, with both values. This needs a number for each request; one that came without a number is never listed there.
+
+**Before you go live**, **Ready to go live?** has the check **Match with the old system**: at least 100 requests, and at least 95% of them the same or accepted by a person. The team that owns the check can change both numbers and decide whether it blocks; at first it does not. It measures what is live now, not a release that still waits, and it cannot see changes in services and databases outside XRules.
+
+**Download differences** gives the list as a workbook, without the data of the requests. After **Set baseline** it has a second sheet with the answers that changed. Requests are kept for 90 days after they came in, unless you choose another number under **Names and words**. Their baseline goes with them.
+
+---
+
+## Replace an API key
+
+Give a caller a new key while the old one still works.
+
+1. Open the app **Integration**, then **API keys**.
+2. In the menu of the key choose **Replace**.
+3. **Days the old key still works** is 7 unless you change it, from 0 to 30. **New key ends after (days)** says how long the new one lasts.
+4. Copy the new key: it is shown once. Give it to the caller before the old one ends.
+
+The new key may do the same as the old one, and reads back the decisions the old one made. A key can be replaced once. With 0 days the old key can still be taken for a few seconds.
+
+An administrator can set how long a new key may last, under **Admin**, **Safety**, **API keys**. Keys that are there already keep their end. Creating, changing and replacing a key are in **Change history**.
+
+---
+
+## See what a webhook sent
+
+1. Open the app **Integration**, then **Webhooks**. **Last sent** shows how the last message went.
+2. Choose **Deliveries** in the menu of the webhook to see what was sent, how it went and when the next try is.
+3. **Send a test** sends one message that says it is a test. **Send again** repeats one that was not received.
+
+A message that was not received is tried 8 times over about 21 hours. When the other system answers that the message itself is wrong, it is not tried again. Received messages stay in the list for 7 days, others for 30.
 
 ---
 
@@ -175,6 +378,14 @@ What stays: the counts per hour in **Monitor**, outcomes that came in before, th
 
 A simulation on live traffic that is running or paused holds the decisions of the time it reads, in every project, until it ends or is cancelled. Older and newer ones are deleted as usual. **Safety** names the simulation, so you can cancel one that was forgotten. One that was cancelled or failed cannot be resumed after decisions it reads were deleted: start a new one.
 
-Copies are not deleted with the decision: the rows of bulk runs and simulations, saved test cases, uploaded files and the requests of [Run beside the old system](#run-beside-the-old-system).
+Test cases and data sets made from decisions, in [Work with recorded decisions](#work-with-recorded-decisions), are deleted with them, counted from the day of the decision and not of the copy. A data set that was prepared or made up from decisions goes as a whole when its oldest decision is due. One that a run still reads waits until the run has ended. When an administrator deletes single decisions, their copies go at once.
+
+These copies are not deleted with the decision:
+
+- The rows of bulk runs and simulations, and what a model learned from a data set.
+- Test cases that somebody changed and saved as new ones, or typed.
+- Uploaded files, and the requests of [Run beside the old system](#run-beside-the-old-system).
+- The outcome, line, score and reasons in the results of backtests and go-live checks.
+- A webhook message that was not received yet. It can still be sent for about 21 hours and is kept for up to 30 days.
 
 Deleting a rule, a flow, an operation or an API deletes its decisions at once, whatever the number of days. Restoring it does not bring them back. The results of an experiment on a product stay, without the customer key. **Change history** says how many went.

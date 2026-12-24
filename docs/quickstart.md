@@ -1,28 +1,28 @@
 # Quickstart
 
-Get a self-hosted XRules instance running locally in under 5 minutes.
+Get a self-hosted XRules instance running on your machine.
 
 ## Prerequisites
 
-- Docker + Docker Compose (recommended), OR
+- Docker Engine 24 + Docker Compose 2.20, `git` and `openssl` (recommended), OR
 - Node.js 20+, Rust 1.93.1 (rustup takes it from `apps/xrules-engine/rust-toolchain.toml`), PostgreSQL 15+ for source install
 
 ## Option A — Docker Compose (recommended)
 
 ```bash
-git clone https://github.com/your-org/xrules.git
+git clone https://github.com/EnterpriseX-Platform/xRules.git xrules
 cd xrules
-cp .env.example .env
-# (edit .env — set JWT_SECRET, CONNECTION_ENC_KEY)
-docker compose -f docker-compose.production.yml up -d
+./install.sh
 ```
 
-Open Studio at http://localhost:3000. First-run will prompt you to create the admin account.
+The script asks for the e-mail address of the first administrator, makes the secrets, builds and starts everything. The first time takes 10 to 20 minutes. Open the Studio at http://localhost:3000 and sign in with that address; the password is the line `ADMIN_PASSWORD` in `.env`. Change it after the first sign-in.
+
+For a try with demo data on your own machine: `./install.sh --demo`. Its accounts (`admin@example.com` / `admin123`, `editor@example.com` / `editor123`, `viewer@example.com` / `viewer123`) have published passwords. If you made `admin@example.com` your first administrator, it keeps the password in `.env`.
 
 ## Option B — From source
 
 ```bash
-git clone https://github.com/your-org/xrules.git
+git clone https://github.com/EnterpriseX-Platform/xRules.git xrules
 cd xrules
 ./scripts/setup.sh   # once: packages, database (5461), tables, demo data
 ./scripts/dev.sh     # database, engine (50051/50060), backend (4000), Studio (3000); Ctrl+C ends them
@@ -56,7 +56,8 @@ curl -X POST http://localhost:4000/api/v1/rules/<rule-slug>/execute \
 
 - [Concepts](concepts.md) — projects, rules, flows, releases, environments
 - [Architecture](architecture/overview.md) — service boundaries
-- [Deployment](deployment/docker.md) — production deployment guide
+- [Installing](deployment/docker.md) — one machine or Kubernetes, upgrades, reverse proxy
+- [User guide](user-guide.md) — one page for each task
 
 ## Configuration
 
