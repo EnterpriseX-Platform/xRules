@@ -197,7 +197,8 @@ const OPEN: [string, (u: any) => Promise<any>][] = [
 ];
 for (const [what, run] of OPEN) test(`goes on: ${what}`, async () => { frozen(); await run(['alerts', 'flows that decide nothing', 'a bundle of flows that decide nothing'].includes(what) ? P.boss : P.ann); });   // integration is no work of an editor
 test('goes on: decisions on calls', async () => {
-  frozen(); db('experiment').length = 0; const { output }: any = await runTopic('t1', { score: 700 }, { serve: true, scorecards: false } as any); assert.equal(output.approved, true);
+  frozen(); db('experiment').length = 0; get('flow', 'f1').topicId = null;   // its flow is empty: a step that fails gives no decision
+  const { output }: any = await runTopic('t1', { score: 700 }, { serve: true, scorecards: false } as any); assert.equal(output.approved, true);
 });
 
 // ---------------------------------------------------------------- approvals
