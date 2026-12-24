@@ -48,6 +48,11 @@ test('a segment is added, changed and removed, and the history says which fields
   await add('Large loans'); const log = db('auditLog').filter(a => a.action.startsWith('segment.'));
   assert.deepEqual(log.map(a => a.action), ['segment.create', 'segment.create', 'segment.update', 'segment.update', 'segment.delete', 'segment.create']); assert.deepEqual(log[0].details.fields, ['amount']); assert.doesNotMatch(JSON.stringify(log), /1000|2000/);
 });
+test('two people change a segment at the same moment: neither writes over the other, and a deleted one is not changed', async () => {
+  const s = await add(), rules = [{ field: 'amount', op: 'gt', value: 7 }]; await Promise.all([segments.update(s.id, { name: 'Big' }, ann), segments.update(s.id, { rules }, ann)]);
+  assert.deepEqual([db('segment')[0].name, db('segment')[0].rules], ['Big', rules]);
+  const [gone, late] = await Promise.allSettled([segments.remove(s.id, ann), segments.update(s.id, { name: 'Late' }, ann)]); assert.equal(gone.status, 'fulfilled'); assert.equal((late as any).reason?.statusCode, 404); assert.equal(db('segment')[0].name, 'Big');
+});
 test('a name is given once in a project, and there are at most 20', async () => {
   await add('Young'); await refused(add('YOUNG'), 409, /already a segment "Young"/); await refused(add('all others'), 400, /what is not in a segment/); for (const x of ['', ' ', 'x'.repeat(81)]) await refused(add(x), 400, /up to 80/); await refused(add('constructor'), 400, /another name/);
   await refused(add('Empty', []), 400, /Add a condition/); assert.equal((await segments.create({ projectId: 'p2', name: 'Young', rules: LARGE }, ann)).name, 'Young'); for (let i = 1; i < 20; i++) await add(`S${i}`); await refused(add('One more'), 400, /at most 20/);

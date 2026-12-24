@@ -23,7 +23,7 @@ import { chosenDay } from './decision-day.js';
 import { inForce } from './limits-run.js';
 import { reviewOf, reviewSetting } from './review-load.js';
 import { named as namedOf, seenFigures, still } from './segments.js';
-import { segmentsStep, withNames } from './segment-match.js';
+import { namedKey, partly, segmentsStep, withNames } from './segment-match.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -533,8 +533,9 @@ async function finishIfDone(runId: string) {
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
   const s = summarise(g, !!sim.riskField, !!sim.rateField, sim.lgd ?? 1);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
+  const some = partly(g.seg, sim.named || [], g.n), whole = s.segments.filter(f => !some.some(x => namedKey(x) === f.field));
   const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v, ...(sim.review && { review: reviewOf(v.outcomes, g.n, sim.review) }) })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
-    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), segments: withNames(s.segments, sim.named || []), notPerformed: [...left], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
+    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), segments: withNames(whole, sim.named || []), notPerformed: [...left, ...some.map(x => `the figures of segment "${x.name}"`)], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
     speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
@@ -714,10 +715,12 @@ export async function scaleDataset(data: { projectId: string; name: string; rows
     await (await import('../data/datasets-runtime.js')).activate(ds.id, snap.id);
     return { dataset: ds.slug, snapshotId: snap.id, rows: n, seeds: seeds.length };
   } catch (e) {
-    // none is left by half: a data set made here goes, one that was there keeps the rows it had
-    const snapshotId = made;
-    if (!had) await prisma.dataset.deleteMany({ where: { id: ds.id } }).catch(() => {});
-    else if (snapshotId) await prisma.$transaction(async tx => { await marks?.off(tx, ds.id, snapshotId); await tx.datasetSnapshot.deleteMany({ where: { id: snapshotId } }); }).catch(() => {});
+    // none is left by half: a data set made here goes, unless somebody else put rows into it meanwhile; one that was there keeps the rows it had
+    const snapshotId = made; const gone = had ? 0 : (await prisma.dataset.deleteMany({ where: { id: ds.id, activeSnapshotId: null } }).catch(() => ({ count: 0 }))).count;
+    if (!gone && snapshotId) await prisma.$transaction(async tx => {
+      if (await tx.dataset.count({ where: { id: ds.id, activeSnapshotId: snapshotId } })) return;   // in use already (only older rows could not be removed): it stays, with its mark
+      await marks?.off(tx, ds.id, snapshotId); await tx.datasetSnapshot.deleteMany({ where: { id: snapshotId } });
+    }).catch(() => {});
     throw e;
   }
 }

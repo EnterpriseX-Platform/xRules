@@ -22,6 +22,8 @@ export const segmentsStep = (named: NamedSegment[]) => ({ kind: 'segments', name
 export function withNames(figures: { field: string; rows: any[] }[], named: NamedSegment[]): any[] {
   return figures.map(f => { const s = named.find(x => namedKey(x) === f.field); return s ? { ...f, name: s.name, rows: [...f.rows].sort((a, b) => Number(a.value === OTHERS) - Number(b.value === OTHERS)) } : f; });
 }
+/** The segments that were not asked about every row of a run: a copy of the server from before them decided a part of it. Their figures would be too low without saying so. */
+export const partly = (seg: Record<string, Record<string, { n: number }>>, named: NamedSegment[], rows: number) => named.filter(s => Object.values(seg[namedKey(s)] || {}).reduce((n, c) => n + c.n, 0) !== rows);
 
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 /** The first day a text starts with ("2026-02-01T10:00:00Z"), as text; days compare as text. */
@@ -65,7 +67,8 @@ function valueOf(input: any, field: string): any {
   const whole = own(input, field); if (whole !== undefined) return whole;
   return field.split('.').reduce<any>(own, input);
 }
-const blank = (v: any): boolean => v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && v.every(blank));
+/** Also a number that is none (a file may hold NaN): on its way to the rules engine it is null. */
+const blank = (v: any): boolean => v === undefined || v === null || (typeof v === 'number' && !Number.isFinite(v)) || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && v.every(blank));
 const single = (v: any) => v !== null && v !== undefined && typeof v !== 'object';
 const yesNo = (v: any): boolean | null => { const s = String(v).trim().toLowerCase(); return ['true', 'yes', '1'].includes(s) ? true : ['false', 'no', '0'].includes(s) ? false : null; };
 /** A number, or a text that is one; "007" is a code. */

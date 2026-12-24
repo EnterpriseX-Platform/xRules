@@ -1,5 +1,6 @@
 // Segments of a project: a name for the requests that meet a few conditions ("New customers", "Large loans"). A simulation breaks its figures down
 // by them, a data set can be a sample of one, and the monitoring of live decisions counts them by the hour. What a condition means: segment-match.ts.
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { assertEdit } from '../services/_access.js';
@@ -51,27 +52,33 @@ async function load(id: string, user: AuthUser) {
 async function log(s: { id: string; projectId: string; name: string }, user: AuthUser, action: string, rules: SegRule[]) {
   await (await import('../services/governance.service.js')).audit(s.projectId, user, action, 'segment', s.id, { name: s.name, fields: [...new Set(rules.map(r => r.field))] });
 }
-async function nameFor(projectId: string, v: unknown, id?: string): Promise<string> {
+/** One change of a project's names at a time, whichever copy of the server makes it: two at once would both find a name free. */
+const alone = <T>(projectId: string, act: (tx: Prisma.TransactionClient) => Promise<T>) => prisma.$transaction(async tx => { await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `segments:${projectId}`); return act(tx); });
+async function nameFor(tx: Prisma.TransactionClient, projectId: string, v: unknown, id?: string): Promise<string> {
   const name = String(v ?? '').trim(); if (!name || name.length > NAME) throw new ValidationError(`Give the segment a name of up to ${NAME} characters`);
   if (name.toLowerCase() === OTHERS.toLowerCase()) throw new ValidationError(`"${OTHERS}" is what is not in a segment. Choose another name`);
   if (name in {}) throw new ValidationError('Choose another name');   // the figures of a run are kept by it
-  const live = await prisma.segment.findMany({ where: { projectId, deletedAt: null }, select: { id: true, name: true } });
+  const live = await tx.segment.findMany({ where: { projectId, deletedAt: null }, select: { id: true, name: true } });
   const twin = live.find(s => s.id !== id && s.name.toLowerCase() === name.toLowerCase()); if (twin) throw new AppError('CONFLICT', `There is already a segment "${twin.name}"`, 409);
   if (!id && live.length >= MOST) throw new ValidationError(`A project has at most ${MOST} segments`);
   return name;
 }
 export async function create(body: any, user: AuthUser) {
   const p = await assertEdit(String(body?.projectId || ''), user, 'data');
-  const name = await nameFor(p.id, body?.name), rules = checkRules(body?.rules);
-  const s = await prisma.segment.create({ data: { projectId: p.id, name, rules: rules as any, createdBy: user.email || user.userId, deletedAt: null } });
+  const rules = checkRules(body?.rules);
+  const s = await alone(p.id, async tx => tx.segment.create({ data: { projectId: p.id, name: await nameFor(tx, p.id, body?.name), rules: rules as any, createdBy: user.email || user.userId, deletedAt: null } }));
   kept.delete(p.id); await log(s, user, 'segment.create', rules);
   return shown(s);
 }
 export async function update(id: string, body: any, user: AuthUser) {
-  const was = await load(id, user);
-  const name = body?.name === undefined ? was.name : await nameFor(was.projectId, body.name, was.id), rules = body?.rules === undefined ? rulesOf(was) : checkRules(body.rules);
-  const s = await prisma.segment.update({ where: { id: was.id }, data: { name, rules: rules as any } });
-  kept.delete(s.projectId); await log(s, user, 'segment.update', rules);
+  const was = await load(id, user), rules = body?.rules === undefined ? undefined : checkRules(body.rules);
+  // only what was sent is written: somebody else may have changed the rest, or deleted it, a moment ago
+  const s = await alone(was.projectId, async tx => {
+    const name = body?.name === undefined ? undefined : await nameFor(tx, was.projectId, body.name, was.id);
+    if (!(await tx.segment.updateMany({ where: { id: was.id, deletedAt: null }, data: { name, rules: rules as any } })).count) throw new NotFoundError('Segment');
+    return tx.segment.findUniqueOrThrow({ where: { id: was.id } });
+  });
+  kept.delete(s.projectId); await log(s, user, 'segment.update', rulesOf(s));
   return shown(s);
 }
 /** Runs and hours name it, so it is stamped; its name is free again. */
