@@ -7,6 +7,7 @@ import ExcelJS from 'exceljs';
 import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { cleaned } from './retention.js';
+import { checksText, moveText } from './move-notes.js';
 import { NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -16,12 +17,12 @@ const day = (d: any) => d ? new Date(d).toISOString().replace('T', ' ').slice(0,
 const short = (v: any, n = 160) => { const s = typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 const RELEASE_ACTIONS = ['release.create', 'release.revoke', 'release.restore', 'release.rollback', 'release.promote', 'environment.pin', 'rollback.request',
-  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.activate.failed', 'unit.canary.start', 'unit.rollback.request', 'unit.auto-rollback.failed', 'unit.import.apply',
+  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.activate.failed', 'unit.activate', 'unit.canary.start', 'unit.canary-complete', 'unit.rollback.request', 'unit.rollback', 'unit.auto-rollback', 'unit.auto-rollback.failed', 'unit.import.apply',
   'emergency.fix', 'emergency.revert', 'experiment.request.promote'];
 const LABEL: Record<string, string> = {
   'release.create': 'Release created', 'release.revoke': 'Release revoked', 'release.restore': 'Revoke undone', 'release.rollback': 'Rolled back', 'release.promote': 'Release promoted',
   'environment.pin': 'Release set in environment', 'rollback.request': 'Rollback requested', 'unit.release.create': 'Unit release created', 'unit.release.approve': 'Unit release approved',
-  'unit.activate.request': 'Asked to put live', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.activate.failed': 'Did not go live as scheduled', 'unit.auto-rollback.failed': 'Could not be rolled back by its checks', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
+  'unit.activate.request': 'Asked to put live', 'unit.activate': 'Unit put live', 'unit.canary-complete': 'Partial rollout completed', 'unit.rollback': 'Unit rolled back', 'unit.auto-rollback': 'Unit rolled back by its checks', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.activate.failed': 'Did not go live as scheduled', 'unit.auto-rollback.failed': 'Could not be rolled back by its checks', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
   'unit.import.apply': 'Unit imported', 'emergency.fix': 'Emergency fix', 'emergency.revert': 'Emergency revert', 'experiment.request.promote': 'Challenger promotion requested',
   'fixsession.request': 'Fix session requested', 'fixsession.confirm': 'Fix session confirmed', 'fixsession.start': 'Fix session started', 'fixsession.end': 'Fix session ended',
   'fixsession.expired': 'Fix session expired', 'fixsession.summary': 'Fix session summary',
@@ -43,8 +44,9 @@ export function evidenceText(e: any): string {
   if (t) parts.push(`Tests ${t.passed ?? '?'}/${t.total ?? t.totalRows ?? '?'} passed${t.id || t.runId ? ` (run ${t.id || t.runId})` : ''}`);
   const s = e.simulation || e.simulations || e.sim;
   if (s) (Array.isArray(s) ? s : [s]).forEach((x: any) => parts.push(`Simulation ${x.id || x.name || ''} ${x.changed != null ? `${x.changed} changed of ${x.total ?? '?'}` : ''}`.trim()));
+  const checked = checksText({ ...e.checks, tests: undefined }); if (checked) parts.push(checked);
   if (e.counted) parts.push(`Approved on ${e.counted.passed}/${e.counted.total} test cases passed`);
-  for (const k of Object.keys(e)) if (!['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) { const said = named(e[k]); if (said) parts.push(`${k[0].toUpperCase()}${k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${said}`); }
+  for (const k of Object.keys(e)) if (!(k === 'checks' && e.checks?.gate) && !['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) { const said = named(e[k]); if (said) parts.push(`${k[0].toUpperCase()}${k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${said}`); }
   return parts.join(' · ');
 }
 
@@ -69,7 +71,7 @@ export async function collect(projectId: string, { from, to }: Period) {
   const logs = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, createdAt: range, OR: [{ details: { path: ['projectId'], equals: projectId } }, { resourceId: projectId }, { resource: 'fix_session' }] },
     include: { user: { select: { email: true } } }, orderBy: { createdAt: 'asc' } });
   const releaseEvents = logs.filter(l => RELEASE_ACTIONS.includes(l.action)).map(l => ({ at: iso(l.createdAt), what: label(l.action), by: l.user?.email || '', item: l.resourceId || '',
-    detail: short(Object.fromEntries(Object.entries((l.details as any) || {}).filter(([k]) => !['projectId', 'teams', 'highlight'].includes(k))), 200), rollback: /rollback|revert|revoke/.test(l.action) }));
+    detail: short(moveText(Object.fromEntries(Object.entries((l.details as any) || {}).filter(([k]) => !['projectId', 'teams', 'highlight'].includes(k))), o => short(o, 200)), 400), rollback: /rollback|revert|revoke/.test(l.action) }));
 
   // 3. break-glass sessions overlapping the period
   const bg = ((p.workspace.settings as any)?.breakglass?.sessions || []) as any[];

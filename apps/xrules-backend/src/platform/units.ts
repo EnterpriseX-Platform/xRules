@@ -22,6 +22,7 @@ import { localStamp } from '../utils/stamp';
 import { NotPublishedError, REFUSALS } from './served.js';
 import { liveVersionOf } from '../services/live-version.js';
 import { reviewRequired, rollbackChanges } from '../services/governance.service.js';
+import { noteOf, said } from './move-notes.js';
 
 const who = (u: AuthUser) => u.email || u.userId;
 export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
@@ -477,12 +478,12 @@ export async function requestActivate(data: { releaseId: string; env: string; at
   const e = await envOf(r.projectId, data.env);
   const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
   await assertPathOrder(r, m.unit, e, user, at);
-  await assertUnitReady(r, e);
+  const checks = await assertUnitReady(r, e);
   const check = await checkCompatibility(r.projectId, r, e);
   if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
   const pct = data.canaryPercent != null ? Number(data.canaryPercent) : null; if (pct != null && !(pct > 0 && pct < 100)) throw new ValidationError('Canary share is between 1 and 99 percent');
-  const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum };
-  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), submittedById: user.userId, note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
+  const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum, ...(checks && { checks }) };
+  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), submittedById: user.userId, note: noteOf(data.note), evidence: { check, diff: m.diff, cases: m.cases, ...(checks && { checks }) } as any, snapshot: snapshot as any } });
   await audit(r.projectId, user, 'unit.activate.request', r.id, snapshot);
   return { review: review.id, check, ...snapshot };
 }
@@ -530,19 +531,19 @@ export async function requestRollback(data: { projectId: string; env: string; un
 
 /** approvals of unit releases, activations and rollbacks (called from governance.decide) */
 export async function onDecision(review: any, approved: boolean, approver: AuthUser) {
-  const s: any = review.snapshot || {};
+  const s: any = review.snapshot || {}; const asked = said({ requestedBy: review.submittedBy, note: noteOf(review.note) });
   if (approved) await assertDecidable(review, approver);
   if (!approved) { if (review.targetType === 'unit_release') await prisma.release.update({ where: { id: review.targetId }, data: { status: 'REVOKED' } }).catch(() => {}); return { applied: false }; }
   if (review.targetType === 'unit_release') { await prisma.release.update({ where: { id: review.targetId }, data: { status: 'PUBLISHED' } }); await audit(review.projectId, approver, 'unit.release.approve', review.targetId, { by: who(approver) }); return { approved: true }; }
   if (review.targetType === 'unit_activate') {
     const r = await prisma.release.findUnique({ where: { id: s.releaseId } }); const e = await prisma.environment.findUnique({ where: { id: s.env } });
     if (!r || !e) throw new NotFoundError('Release or environment');
-    if (s.at && new Date(s.at) > new Date()) { await changeState(e.id, st => { const pin = pinOf(st, s.unit); delete pin.missed; pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, requestedBy: review.submittedBy }; }); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at }); return { scheduled: s.at }; }
-    return { activated: await activate(e.id, { ...s, approvedBy: who(approver), requestedBy: review.submittedBy }, approver) };
+    if (s.at && new Date(s.at) > new Date()) { await changeState(e.id, st => { const pin = pinOf(st, s.unit); delete pin.missed; pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, ...asked }; }); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at, ...asked }); return { scheduled: s.at }; }
+    return { activated: await activate(e.id, { ...s, approvedBy: who(approver), ...asked }, approver) };
   }
   if (review.targetType === 'unit_rollback') {
     const e = await prisma.environment.findUnique({ where: { id: s.env } }); if (!e) throw new NotFoundError('Environment');
-    return { rolledBack: await switchPin(e.id, s.unit, s.to, approver, 'rollback', { approvedBy: who(approver), requestedBy: review.submittedBy }) };
+    return { rolledBack: await switchPin(e.id, s.unit, s.to, approver, 'rollback', { approvedBy: who(approver), ...asked }) };
   }
   return null;
 }
@@ -571,10 +572,10 @@ async function activate(envId: string, s: any, user: AuthUser, claim?: string) {
   if (s.canaryPercent) {
     const put = await changeState(e.id, st => { const pin = pinOf(st, s.unit); if (claim && pin.scheduled?.takenUntil !== claim) return false;
       if (!pin.releaseId) throw new ValidationError('A canary needs a release already live for the other calls');
-      pin.canary = { releaseId: s.releaseId, percent: s.canaryPercent, seed: `canary-${s.releaseId}`, since: new Date().toISOString(), approvedBy: s.approvedBy };
+      pin.canary = { releaseId: s.releaseId, percent: s.canaryPercent, seed: `canary-${s.releaseId}`, since: new Date().toISOString(), approvedBy: s.approvedBy, ...said({ requestedBy: s.requestedBy, note: s.note }) };
       pin.watch = watchOf(s.releaseId, user, s); delete pin.smoke; delete pin.scheduled; delete pin.missed; return true; });
     if (!put) return null;
-    await audit(e.projectId, user, 'unit.canary.start', s.releaseId, { env: e.name, percent: s.canaryPercent });
+    await audit(e.projectId, user, 'unit.canary.start', s.releaseId, { env: e.name, percent: s.canaryPercent, ...said({ approvedBy: s.approvedBy, requestedBy: s.requestedBy, note: s.note, checks: s.checks }) });
     await afterSwitch(e.id, s.unit, s.releaseId, user, s);
     return { canary: s.canaryPercent };
   }
@@ -589,7 +590,7 @@ async function switchPin(envId: string, unit: string, releaseId: string, user: A
     if ((only.instead && from !== only.instead) || (only.claim && pin.scheduled?.takenUntil !== only.claim)) return false as const;
     // watched from the switch on, also where the smoke run after it does not come to an end
     pin.releaseId = releaseId; pin.since = new Date().toISOString(); pin.watch = goes ? watchOf(releaseId, user, meta) : null; delete pin.smoke; delete pin.canary; delete pin.scheduled; delete pin.missed;
-    pin.history = [...(pin.history || []), { releaseId, name: r.name, at: pin.since, why, by: who(user), approvedBy: meta.approvedBy || null, requestedBy: meta.requestedBy || null, from }].slice(-50);
+    pin.history = [...(pin.history || []), { releaseId, name: r.name, at: pin.since, why, by: who(user), approvedBy: meta.approvedBy || null, requestedBy: meta.requestedBy || null, note: noteOf(meta.note ?? meta.why), from }].slice(-50);
     return { from }; });
   if (!done) return null;
   const { from } = done;
@@ -604,7 +605,7 @@ async function switchPin(envId: string, unit: string, releaseId: string, user: A
 export async function completeCanary(data: { projectId: string; env: string; unit: string }, user: AuthUser) {
   const u = parseUnit(data.unit); const p = await mustRelease(user, data.projectId, u);
   const e = await envOf(p.id, data.env); await assertOpenHere(p.id, e, user); const c = stateOf(e).units[u.id]?.canary; if (!c) throw new ValidationError('No canary running');
-  return switchPin(e.id, u.id, c.releaseId, user, 'canary-complete', { approvedBy: c.approvedBy });
+  return switchPin(e.id, u.id, c.releaseId, user, 'canary-complete', said({ approvedBy: c.approvedBy, requestedBy: c.requestedBy, note: c.note }));
 }
 
 // ---------------------------------------------------------------------------------------------- smoke test + watch
@@ -874,7 +875,7 @@ export async function report(id: string, user: AuthUser) {
   const logs = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resourceId: r.id, action: { startsWith: 'unit.' } }, orderBy: { createdAt: 'asc' }, include: { user: { select: { email: true } } } });
   const envs = await prisma.environment.findMany({ where: { projectId: r.projectId } });
   const where = envs.map(e => { const pin = stateOf(e).units[m.unit] || {}; return { environment: e.name, live: pin.releaseId === r.id, canary: pin.canary?.releaseId === r.id ? pin.canary.percent : null, history: (pin.history || []).filter((h: any) => h.releaseId === r.id || h.from === r.id), smoke: pin.releaseId === r.id ? pin.smoke : null, watch: pin.watch?.releaseId === r.id ? pin.watch : null }; });
-  return { release: rel(r), approvals: reviews.map(x => ({ type: x.targetType, title: x.title, status: x.status, requestedBy: x.submittedBy, decidedBy: x.reviewedBy, requestedAt: x.createdAt, decidedAt: x.decidedAt, note: x.decisionNote })),
+  return { release: rel(r), approvals: reviews.map(x => ({ type: x.targetType, title: x.title, status: x.status, requestedBy: x.submittedBy, decidedBy: x.reviewedBy, requestedAt: x.createdAt, decidedAt: x.decidedAt, why: x.note, note: x.decisionNote })),
     timeline: logs.map(l => ({ at: l.createdAt, by: l.user?.email || null, action: l.action, details: l.details })), environments: where,
     tests: m.cases, rollbacks: where.flatMap(w => w.history.filter((h: any) => /rollback/.test(h.why)).map((h: any) => ({ environment: w.environment, ...h }))) };
 }

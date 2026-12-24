@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertView } from './_access.js';
 import { assertProjectReleaser, assertReleaser } from '../platform/promotion.js';
+import { movesOf } from '../platform/move-notes.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (r: any) => ({
@@ -26,7 +27,7 @@ export async function get(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id }, include: { pinnedIn: true } });
   if (!r) throw new NotFoundError('Release');
   await assertView(r.projectId, user, 'release');
-  return { ...fmt(r), pinnedIn: r.pinnedIn.map(e => ({ id: e.id, slug: e.slug, name: e.name })) };
+  return { ...fmt(r), pinnedIn: r.pinnedIn.map(e => ({ id: e.id, slug: e.slug, name: e.name })), moves: await movesOf(r) };
 }
 
 export async function create(

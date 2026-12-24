@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import { PathParamsContext, PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime';
 import Page from './page';
+import { checked, people } from './Moves';
 
 (globalThis as any).React = React;
 const show = (rights: Record<string, string[]>, seed: [any[], any][]) => { const qc = new QueryClient(); const teams = Object.keys(rights).length ? [{ id: 'x', name: 'X', products: [], rights }] : [];
@@ -22,4 +23,9 @@ test('who releases sees everything approved by its name, a link only on what may
 test('with nothing to release, only who may view products is sent to them', () => {
   const empty: [any[], any][] = [[['releases', 'p1'], []], [['environments', 'p1'], []], [['rules', 'p1', 'names'], []], [['flows', 'p1', 'names'], []]];
   assert.doesNotMatch(show({ release: ['release'] }, empty), /Open products/); assert.match(show({ release: ['release'], products: ['view'] }, empty), /Open products/); assert.match(show({}, empty), /Open products/);
+});
+test('a move says who asked and agreed, and what was checked before it', () => {
+  assert.equal(people({ by: 'b@x', requestedBy: 'a@x', approvedBy: 'b@x' }), 'asked by a@x, approved by b@x'); assert.equal(people({ by: 'b@x', requestedBy: null, approvedBy: null }), 'b@x'); assert.equal(people({ by: null, requestedBy: null, approvedBy: null }), '');
+  assert.equal(checked({ gate: 'all', products: [{ product: 'Gold Card', checks: 12, passed: 12 }], tests: { total: 5, passed: 5 } }), 'Gold Card 12 of 12 checks · 5 of 5 tests');
+  assert.equal(checked({ gate: 'tests', tests: { total: 0, passed: 0 } }), ''); assert.equal(checked({ gate: 'all', ranBefore: true }), 'Ran there before'); assert.equal(checked(null), '');
 });

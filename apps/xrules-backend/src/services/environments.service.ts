@@ -3,6 +3,7 @@ import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
 import { assertReleaser, assertReleaseMove, isNamed, pathOf, placeOf } from '../platform/promotion.js';
+import { noteOf, said } from '../platform/move-notes.js';
 import { currentEnvironment } from '../modules/index.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -48,18 +49,18 @@ export async function create(
   return fmt(e);
 }
 
-export async function pinRelease(id: string, releaseId: string, user: AuthUser) {
+export async function pinRelease(id: string, releaseId: string, user: AuthUser, note?: string) {
   const env = await prisma.environment.findUnique({ where: { id }, include: { release: { select: { name: true } } } });
   if (!env) throw new NotFoundError('Environment');
   await assertReleaser(env.projectId, user);
   const release = await prisma.release.findUnique({ where: { id: releaseId } });
   if (!release || release.projectId !== env.projectId) throw new ValidationError('Release does not belong to project');
   // the same rules as Promote: a stage of the promotion path has an order, promoters, freeze days and checks
-  await assertReleaseMove(release, env, user);
+  const { checks } = await assertReleaseMove(release, env, user);
   const out = fmt(await prisma.environment.update({
     where: { id }, data: { releaseId }, include: { release: true },
   }));
-  await log(env, user, 'environment.pin', { environment: env.name, release: release.name, releaseId, from: env.release?.name ?? null });
+  await log(env, user, 'environment.pin', { environment: env.name, release: release.name, releaseId, from: env.release?.name ?? null, ...said({ note: noteOf(note), checks }) });
   return out;
 }
 

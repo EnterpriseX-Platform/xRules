@@ -255,7 +255,7 @@ async function carryOut(r: any, approved: boolean, user: AuthUser, note?: string
   }
   if (r.targetType === 'decision_flow') await (await import('./flows.service.js')).publishFlow(r.targetId, by, actor, approvedNow);
   if (r.targetType === 'api_spec') await (await import('./apispecs.service.js')).publish(r.targetId, actor, by, approvedNow);
-  if (r.targetType === 'rollback') return { rollback: await (await import('../platform/ops.js')).performRollback(r.targetId, actor) };
+  if (r.targetType === 'rollback') return { rollback: await (await import('../platform/ops.js')).performRollback(r.targetId, actor, { note: r.note, requestedBy: r.submittedBy, approvedBy: user.email || user.userId }) };
   if (r.targetType === 'release_promote') return { promoted: await (await import('../platform/promotion.js')).move(r, user) };
   if (r.targetType === 'param_change') return { applied: await (await import('../platform/ops.js')).applyDueChanges(r.id) };
   return {};

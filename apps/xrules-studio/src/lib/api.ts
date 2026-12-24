@@ -243,7 +243,7 @@ export const releasesApi = {
 export const environmentsApi = {
   list: (projectId: string) => api.get<any[]>(`/environments?project_id=${projectId}`),
   create: (body: any) => api.post<any>('/environments', body),
-  pin: (id: string, releaseId: string) => api.post<any>(`/environments/${id}/pin`, { releaseId }),
+  pin: (id: string, releaseId: string, note?: string) => api.post<any>(`/environments/${id}/pin`, { releaseId, note }),
 };
 
 export const connectionsApi = {

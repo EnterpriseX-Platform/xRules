@@ -14,6 +14,7 @@ import { assertProjectReleaser, assertReleaseMove, needsApproval as moveWaits, p
 import type { AuthUser } from '../middleware/auth.js';
 import { currentEnvironment } from '../modules/index.js';
 import { localStamp } from '../utils/stamp';
+import { noteOf, said } from './move-notes.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -676,17 +677,18 @@ export async function requestRollback(releaseId: string, note: string | undefine
   return r;
 }
 
-export async function performRollback(releaseId: string, user: AuthUser) {
+/** `o`: what the request said, and who asked and agreed; it is kept with the change of release. */
+export async function performRollback(releaseId: string, user: AuthUser, o: { note?: string | null; requestedBy?: string; approvedBy?: string } = {}) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   const bundle = (rel.manifest as any).bundle as Bundle;
   const res = await applyBundle(rel.projectId, bundle, user, { publish: true, approved: true, message: `Rollback to ${rel.name}` });
-  const name = `${rel.name} (rollback ${localStamp()})`;
+  const name = `${rel.name} (rollback ${localStamp()})`; const why = noteOf(o.note);
   const { create } = await import('../services/releases.service.js');
-  const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
+  const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}${why ? `: ${why}` : ''}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
   const env = await prisma.environment.findFirst({ where: { projectId: rel.projectId, slug: { equals: currentEnvironment(), mode: 'insensitive' } } });
   if (env) {
     await prisma.environment.update({ where: { id: env.id }, data: { releaseId: created.id } });
-    await (await import('../services/governance.service.js')).audit(rel.projectId, user, 'environment.pin', 'environment', env.id, { environment: env.name, release: created.name, releaseId: created.id, from: env.releaseId });
+    await (await import('../services/governance.service.js')).audit(rel.projectId, user, 'environment.pin', 'environment', env.id, { environment: env.name, release: created.name, releaseId: created.id, from: env.releaseId, ...said({ rolledBackTo: rel.name, note: why, requestedBy: o.requestedBy, approvedBy: o.approvedBy }) });
   }
   return { release: created, applied: res.applied.length, keptLive: res.keptLive };
 }
@@ -860,9 +862,9 @@ export async function promote(data: { releaseId: string; to: string; note?: stri
   const env = (await prisma.environment.findMany({ where: { projectId: rel.projectId } })).find(e => placeOf(path, e) === i); const at = env || { name: path[i].name, slug: path[i].name };
   // a stage ticked Approval: the move is asked for, and happens when somebody else approves it
   if (rel.status !== 'REVOKED' && await moveWaits(rel, at)) {
-    const q = await (await import('../services/governance.service.js')).submit({ targetType: 'release_promote', targetId: rel.id, to: path[i].name, note: data.note }, user);
+    const q = await (await import('../services/governance.service.js')).submit({ targetType: 'release_promote', targetId: rel.id, to: path[i].name, note: noteOf(data.note) ?? undefined }, user);
     return { release: rel.name, environment: path[i].name.toUpperCase(), review: q.id, tests: (q.evidence as any)?.tests ?? { total: 0, passed: 0 } };
   }
-  const { tests } = await assertReleaseMove(rel, at, user);
-  return { ...(await place(rel, path[i], env, user)), review: null, tests: { total: tests!.total, passed: tests!.passed } };
+  const { tests, checks } = await assertReleaseMove(rel, at, user);
+  return { ...(await place(rel, path[i], env, user, said({ note: noteOf(data.note), checks }))), review: null, tests: { total: tests!.total, passed: tests!.passed } };
 }

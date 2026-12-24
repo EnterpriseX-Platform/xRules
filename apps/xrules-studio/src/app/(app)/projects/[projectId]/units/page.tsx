@@ -78,8 +78,8 @@ export default function UnitsPage() {
   const mk = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/releases`, { projectId, unit: pick, note, envKeys: envKeys.split(',').map(s => s.trim()).filter(Boolean), overridable: overr.split(',').map(s => s.trim()).filter(Boolean) }),
     onSuccess: (r: any) => { setMkOpen(false); setRelPick(r.id); setTab('Releases'); done(`${r.name} made · ${r.diff.length} changes · waiting for approval`); }, onError: fail });
   // put live
-  const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no');
-  const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at || undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes' }),
+  const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no'); const [liveNote, setLiveNote] = useState('');
+  const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at || undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes', note: liveNote.trim() || undefined }),
     onSuccess: (r: any) => { setLiveOpen(null); done(`${r.release} → ${r.envName} is waiting for approval${r.check.warnings.length ? ` · ${r.check.warnings.join('; ')}` : ''}`); }, onError: fail });
   const [asking, setAsking] = useState<Ask | null>(null); const [why, setWhy] = useState('');
   const ask = (a: Ask) => { rollback.reset(); complete.reset(); saveVal.reset(); setWhy(''); setAsking(a); };
@@ -107,7 +107,7 @@ export default function UnitsPage() {
   // the unit is chosen in the form, or before it in the row's menu
   const startNew = (id?: string) => { if (id) setPick(id); setMkOpen(true); setNote(''); setEnvKeys(''); setOverr(''); mk.reset(); };
   const startLive = (r: any) => { const runs = units.find(u => u.id === r.unit || u.latest?.id === r.id)?.live || {}; live.reset();
-    setLiveOpen(r); setEnv(envs.find(e => runs[e.name]?.releaseId !== r.id)?.name || envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); };
+    setLiveOpen(r); setEnv(envs.find(e => runs[e.name]?.releaseId !== r.id)?.name || envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); setLiveNote(''); };
 
   return (
     <div className="page-pad">
@@ -163,7 +163,7 @@ export default function UnitsPage() {
             <div className="font-semibold">Cases</div>
             {Array.isArray(r.cases) ? r.cases.map((c: any, i: number) => <div key={i} className="mb-2">{c.topic || c.product}{c.total != null && `: ${c.passed} of ${c.total} pass · ${c.changed.length} changed result`}{(c.changed || []).map((x: any) => <div key={x.name} className="text-[12px] font-mono text-[#525252]">{x.name}: {val(x.was)} → {val(x.result)}</div>)}</div>) : <div className="text-[#525252]">{r.cases?.error || 'No product cases'}</div>}
             <div className="font-semibold mt-3">Approvals</div>
-            {relDetail.approvals.map((a: any, i: number) => <div key={i}>{a.title}: {stateWord(a.status)} · {a.requestedBy}{a.decidedBy ? ` → ${a.decidedBy}` : ''}</div>)}
+            {relDetail.approvals.map((a: any, i: number) => <div key={i}>{a.title}: {stateWord(a.status)} · {a.requestedBy}{a.decidedBy ? ` → ${a.decidedBy}` : ''}{a.why ? ` · ${a.why}` : ''}</div>)}
             <div className="font-semibold mt-3">Environments</div>
             {relDetail.environments.map((w: any) => <div key={w.environment}>{w.environment}: {w.live ? 'live' : w.canary ? `${w.canary}% of calls` : 'not live'}{w.smoke ? ` · ${w.smoke.passed} of ${w.smoke.total} cases pass` : ''}</div>)}
           </div>); })()}>
@@ -231,6 +231,7 @@ export default function UnitsPage() {
       {liveOpen && <Modal title={`Put ${liveOpen.name} live`} onClose={() => setLiveOpen(null)} onSubmit={() => live.mutate()} submitLabel="Ask for approval" submitDisabled={!env} error={live.error ? (live.error as any).message : null}>
         <div className="space-y-3">
           <div>{label('Environment')}<Dropdown value={env} onChange={setEnv} options={envOpts} /></div>
+          <Input id="unit-note" label="Note" value={liveNote} onChange={setLiveNote} />
           <More>
           <div><label htmlFor="unit-at" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="unit-at" value={at} onChange={setAt} /></div>
           <Input id="unit-share" label="Share of calls in percent (empty = all calls)" value={canary} onChange={(v: string) => setCanary(v.replace(/[^0-9]/g, ''))} />
