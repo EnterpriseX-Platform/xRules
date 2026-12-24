@@ -128,6 +128,14 @@ test('the approver reads what the limit would have done lately, counted by the s
   kept = kept.map(x => ({ ...x, input: { ...(x.input.body || x.input), note: 'later' } })); const open = await limits.tryLimit(enforce({ when: 'DSR > 0.75 or note' }), P.cp); assert.deepEqual([open.checked, open.over, open.failed], [1, 1, 2]);
   await gov.submit({ targetType: 'limit', targetId: l.id, evidence: { limit: { checked: 9, over: 0, turned: 0 } } }, P.cp); assert.equal(db('reviewRequest').at(-1).evidence.limit.over, 2);
 });
+test('who may not see what decisions were made on cannot count it with a limit', async () => {
+  setTeams([{ name: 'Credit Policy', members: ['cp'], rights: { products: ['view', 'edit', 'submit', 'pii'] } }, { name: 'Makers', members: ['gold'], rights: { products: ['view', 'edit', 'submit'] } }] as any, { areas: [], labels: {}, removed: [], actions: [{ key: 'pii', label: 'See inputs', capabilities: ['view_inputs'] }] } as any);
+  kept = [{ at: new Date(), input: OVER, output: { outcome: 'Approve', DSR: 0.7 } }, { at: new Date(), input: { ...OVER, DSR: 0.9 }, output: { outcome: 'Approve' } }]; const over = (when: string, by = P.gold) => limits.tryLimit(enforce({ when }), by).then(r => [r.checked, r.over]);
+  assert.deepEqual(await over('income < 2000', P.cp), [2, 2]); for (const when of ['income < 2000', 'DSR > 0.6 and income < 2000', 'ISBLANK(income)', 'note > 1']) await assert.rejects(over(when), refused(403, /which you may not see/));
+  assert.deepEqual(await over('DSR > 0.6'), [1, 1], 'results only, and only from the answer');
+  // the request goes out all the same, without the counts
+  const l = await limits.create(enforce({ when: 'income < 2000' }), P.gold); const s: any = await limits.submit(l.id, undefined, P.gold); assert.equal(db('reviewRequest').find(r => r.id === s.reviewId).evidence?.limit, undefined);
+});
 
 // ---------------------------------------------------------------- when it runs
 test('an enforced limit that cannot be worked out gives no decision, and names the limit', async () => {

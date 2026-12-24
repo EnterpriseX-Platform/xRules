@@ -4,10 +4,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { assertEdit, assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
-import { topicArea, type AreaRef } from '../services/access.service.js';
+import { inputsVisible, topicArea, type AreaRef } from '../services/access.service.js';
 import { assertViewItem, onlySeen } from '../services/view.js';
 import { assertNotFrozen } from '../services/freeze.js';
-import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { applyLimits, inForce, isApproval, unplaced, type Limit, type LimitContent, type LimitReason } from './limits-run.js';
 
 const governance = () => import('../services/governance.service.js');
@@ -162,10 +162,11 @@ export async function submit(id: string, note: string | undefined, user: AuthUse
   await assertFree(l);
   const r = await g.submit({ targetType: 'limit', targetId: l.id, note }, user); return { reviewId: r.id };
 }
-/** What the approver reads with the request: what the limit would have done lately. Sent all the same when that cannot be said. */
-export async function evidenceOf(id: string): Promise<{ limit: Tried } | undefined> {
+/** What the approver reads with the request: what the limit would have done lately. Sent all the same when that cannot be said, or not to who
+ *  sends it, who reads it in the request too. */
+export async function evidenceOf(id: string, user: AuthUser): Promise<{ limit: Tried } | undefined> {
   const l = await prisma.decisionLimit.findFirst({ where: { id, deletedAt: null } }); const draft = l?.draft as unknown as LimitContent | null | undefined; if (!l || !draft || draft.retired) return undefined;
-  try { return { limit: await tryOn(l, draft) }; } catch (e: any) { console.error('[limits] not tried on the last decisions', id, e?.message || e); return undefined; }
+  try { return { limit: await tryOn(l, draft, user) }; } catch (e: any) { if (!(e instanceof ForbiddenError)) console.error('[limits] not tried on the last decisions', id, e?.message || e); return undefined; }
 }
 /** What was approved goes live, with nothing but what was approved. */
 export async function putLive(id: string, content: LimitContent, user: AuthUser, approved = true) {
@@ -188,9 +189,10 @@ export async function snapshotOfLimit(id: string): Promise<{ projectId: string; 
 const DAYS = 30, EACH = 1000, IN_ALL = 5000;
 export type Tried = { checked: number; over: number; turned: number; /** the condition gave no yes or no: enforced, there would have been no decision */ failed: number; products: { topicId: string; name: string; checked: number; over: number; turned: number; failed: number }[] };
 /** How many of the last live decisions a limit would have broken, and how many it would have changed. A decision whose record misses a value the limit reads
- *  is not counted: an API can name its fields otherwise than the product does. */
-async function tryOn(at: { projectId: string; topicId: string | null }, content: LimitContent): Promise<Tried> {
-  const [{ madeBy, sentAs, topicSettings }, { runCalc }, { LIVE_TARGETS }, { inputOf }, { onDay }, { getter }] = await Promise.all([import('./topic-run.js'), import('../services/execute.service.js'), import('./decision-monitor.js'), import('./drift.js'), import('../services/table-eval.js'), import('../services/expr.js')]);
+ *  is not counted: an API can name its fields otherwise than the product does. Who may not see what decisions were made on gets no count of it either:
+ *  asked often enough, it would tell the values. */
+async function tryOn(at: { projectId: string; topicId: string | null }, content: LimitContent, user: AuthUser): Promise<Tried> {
+  const [{ madeBy, RUN_WORDS, sentAs, topicSettings }, { runCalc }, { LIVE_TARGETS }, { inputOf }, { onDay }, { getter }, { ANSWER }] = await Promise.all([import('./topic-run.js'), import('../services/execute.service.js'), import('./decision-monitor.js'), import('./drift.js'), import('../services/table-eval.js'), import('../services/expr.js'), import('./limit-words.js')]);
   const l: Limit = { ...content, id: 'try', startsAt: null }, needs = content.reads.words.filter(w => !w.startsWith('@') && !content.reads.blanks.includes(w)); const products: Tried['products'] = []; let left = IN_ALL;
   for (const t of await productsOf(at)) {
     const rows = left > 0 ? await prisma.$queryRawUnsafe<{ at: Date; input: any; output: any }[]>(`SELECT e."createdAt" AS at, e.input, e.output FROM executions e LEFT JOIN flows f ON f.id = e."flowId"
@@ -198,8 +200,10 @@ async function tryOn(at: { projectId: string; topicId: string | null }, content:
     left -= rows.length; const n = { topicId: t.id, name: t.name, checked: 0, over: 0, turned: 0, failed: 0 }; products.push(n); if (!rows.length) continue;
     const [topic, rules, flows] = await Promise.all([prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }), prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: RULE }), prisma.flow.findMany({ where: { topicId: t.id }, select: { outputSchema: true } })]);
     const set = topicSettings(topic), made = madeBy(rules, flows);
+    const open = await inputsVisible(user, { lineage: { topicId: t.id } }), results = open ? [] : [...made, ...Object.values(set.outputs), ...RUN_WORDS, ...ANSWER];
+    if (!open && !content.reads.words.every(w => results.some(x => x && (w === x || w.startsWith(`${x}.`))))) throw new ForbiddenError(`The condition reads what decisions of ${t.name} were made on, which you may not see. A condition on results only can be tried`);
     for (const r of rows) {
-      const body = r.output?.__apiResponse ? r.output.body : r.output, ctx = inputOf(r.input); if (!body || typeof body !== 'object' || !ctx || typeof ctx !== 'object') continue;
+      const body = r.output?.__apiResponse ? r.output.body : r.output, ctx = open ? inputOf(r.input) : {}; if (!body || typeof body !== 'object' || !ctx || typeof ctx !== 'object') continue;
       const final = { ...(body.outputs && typeof body.outputs === 'object' ? body.outputs : {}), ...body }, read = getter({ ...ctx, ...final }); if (needs.some(w => [undefined, null, ''].includes(read(w)))) continue;
       const { trace } = onDay({ asOf: new Date(r.at), by: 'case' }, () => applyLimits([l], { ctx, final, set, made }, { runCalc, sentAs })); if (trace && !trace.limits.length) { n.failed++; continue; }
       n.checked++; if (trace) { n.over++; if (trace.turned) n.turned++; }
@@ -213,5 +217,5 @@ export async function tryLimit(d: LimitInput & { projectId?: any; topicId?: any 
   if (topicId && !(await prisma.topic.findFirst({ where: { id: topicId, projectId: p.id, deletedAt: null }, select: { id: true } }))) throw new NotFoundError('Product');
   await assertWrites({ projectId: p.id, topicId }, user);
   const { content, warnings } = await contentOf({ projectId: p.id, topicId }, null, { ...d, name: `try ${user.userId}` }, user);
-  return { ...(await tryOn({ projectId: p.id, topicId }, content)), warnings };
+  return { ...(await tryOn({ projectId: p.id, topicId }, content, user)), warnings };
 }
