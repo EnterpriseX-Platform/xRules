@@ -1,11 +1,13 @@
 // How long an organization keeps its decision records (Admin > Safety). Off unless an owner or administrator sets a number of
 // days; from then on finished records older than that are deleted in small batches, in the copy that runs the background work.
+// Copies of them, in test cases and data sets, go with the same period (decision-cleanup.ts).
 // What stays for good: the hourly counts of Monitor, outcomes, the results of experiments, the change history, approvals, versions.
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { LIVE_TARGETS, WM_KEY } from './decision-monitor.js';
 import { REMOVED, forgetRecords } from './decision-record.js';
+import { cleanCopies } from './decision-cleanup.js';
 
 const DAY = 86_400_000;
 /** At least what Monitor counts again when its fields change (decision-monitor.ts). */
@@ -220,6 +222,8 @@ export async function clean(o: { now?: Date; pauseMs?: number } = {}) {
       const by = await signer(w.id, w.keep);
       if (!by) { said(w.id)('nothing removed: no person to name in the change history'); continue; }
       await sweep(w.id, by, now, Date.now() + PASS_MS / due.length, o.pauseMs ?? 200).catch(said(w.id));
+      // the copies as well (decision-cleanup.ts); the setting is read again, it may have been cleared or made longer meanwhile
+      const before = stopping ? null : cutOff(await keepFor(w.id), now); if (before) await cleanCopies(w.id, by, before).catch(said(w.id));
     }
     // also what a copy removed that stopped before it could say so
     for (const s of await prisma.systemSetting.findMany({ where: { key: { startsWith: PREFIX } } })) if ((s.value as State).open) await writeEntry(s.key).catch(said(s.key));
