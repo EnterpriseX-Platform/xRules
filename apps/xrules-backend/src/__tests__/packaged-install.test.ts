@@ -56,6 +56,11 @@ test('the example of the settings holds no secret, and only names Compose knows'
   for (const name of ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'CONNECTION_ENC_KEY', 'POSTGRES_PASSWORD', 'ADMIN_PASSWORD']) assert.match(env, new RegExp(`^${name}=$`, 'm'));
   for (const [, name] of env.matchAll(/^#? ?([A-Z][A-Z_]+)=/gm)) assert.ok(text.includes(`\${${name}`), name);
 });
+test('Compose: every part has one clock, and what the documents name for the API reaches it', () => {
+  const env = compose.services.backend.environment;
+  for (const v of [env.TZ, env.DISPLAY_TZ, ...['engine', 'ml', 'studio', 'identity'].map(n => compose.services[n].environment.TZ)]) assert.equal(v, '${XRULES_TZ:-UTC}');
+  for (const name of ['XRULES_DB_POOL_MAX', 'XRULES_DB_POOL_WAIT_MS', 'XRULES_BACKGROUND', 'XRULES_LOKI_URL']) assert.equal(env[name], `\${${name}:-}`);
+});
 test('install.sh shows no secret, never makes tables with "db push" and copies the database before an upgrade', () => {
   const s = read('install.sh'); assert.doesNotMatch(s, /prisma (db push|migrate)/);
   assert.doesNotMatch(s, /(note|warn|bold|echo)[^\n]*\$\(env_get [A-Z_]*(SECRET|PASSWORD|KEY)[A-Z_]*\)/); assert.doesNotMatch(s, /\|\s*sed[^\n]*(SECRET|PASSWORD)/);
