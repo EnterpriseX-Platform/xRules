@@ -3,7 +3,7 @@
 const ALL = ['test-results', 'approvals', 'monitor', 'executions'];
 /** Second address parts that name a page or a tab; any other second part is one item of the project left behind. */
 const PAGES: Record<string, RegExp> = {
-  monitor: /^(explore|alerts|decisions|data-health|traffic)$/, vocabulary: /^(values|reasons|write|cowork)$/,
+  monitor: /^(explore|alerts|decisions|data-health|traffic)$/, vocabulary: /^(values|reasons|segments|write|cowork)$/,
   integrations: /^(api-keys|webhooks|connections|endpoints|api-docs)$/, simulations: /^compare$/,
 };
 const partsOf = (path: string) => path.split(/[?#]/)[0].split('/').filter(Boolean);

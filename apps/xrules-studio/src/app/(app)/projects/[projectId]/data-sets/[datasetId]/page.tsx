@@ -10,6 +10,7 @@ import { freshOf } from '../fresh';
 import { useCan } from '@/lib/perms';
 import { moreHidden } from '@/lib/pick';
 import { NoView, notYours } from '@/components/layout/NoView';
+import { TakeSample } from '@/components/segments/Segments';
 import { PreparePanel } from '@/components/pipeline/Prepare';
 
 const TABS = ['Snapshots', 'Preview', 'Prepare', 'Lookup', 'Used by'] as const;
@@ -22,7 +23,7 @@ export default function DataSetDetailPage() {
   const { projectId, datasetId } = useParams<{ projectId: string; datasetId: string }>();
   const mayEdit = useCan({ projectId })('data');
   const qc = useQueryClient();
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Snapshots');
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Snapshots'); const [sample, setSample] = useState(false);
   const { data, error: loadError } = useQuery({ queryKey: ['dataset-snaps', datasetId], queryFn: () => api.get<any>(`/data/datasets/${datasetId}/snapshots`) });
   const ds = data?.dataset; const snaps: any[] = data?.snapshots || [];
   const activate = useMutation({ mutationFn: (sid: string) => api.post(`/data/datasets/${datasetId}/snapshots/${sid}/activate`), onSuccess: () => qc.invalidateQueries({ queryKey: ['dataset-snaps', datasetId] }) });
@@ -39,7 +40,8 @@ export default function DataSetDetailPage() {
         sub={<>{fresh.failed ? fresh.note : fresh.word} · {ds.rowCount.toLocaleString()} rows · {ds.keyFields.length ? <>key <span className="font-mono">{ds.keyFields.join(' + ')}</span></> : 'no key'}{src?.kind === 'sql' && <> · from a query on <span className="font-mono">{src.connection}</span></>}</>}
         tabs={[...TABS]} tab={tab} onTab={t => setTab(t as (typeof TABS)[number])}
         primary={mayRefresh && !ownButton ? <Btn onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? 'Running the query…' : 'Run query again'}</Btn> : undefined}
-        more={[{ label: 'Run query again', hidden: !mayRefresh || !ownButton, disabled: refresh.isPending, onClick: () => refresh.mutate() }]} />
+        more={[{ label: 'Run query again', hidden: !mayRefresh || !ownButton, disabled: refresh.isPending, onClick: () => refresh.mutate() }, { label: 'Take a sample', hidden: !mayEdit || !active, onClick: () => setSample(true) }]} />
+      {sample && <TakeSample projectId={projectId} from={{ dataset: ds.slug }} onClose={() => setSample(false)} />}
       {refresh.error && <div className="mb-4"><Notice kind="error">{(refresh.error as any).message}</Notice></div>}
       {refresh.data && <div className="mb-4"><Notice kind="success">The new snapshot is in use · {refresh.data.rows.toLocaleString()} rows{refresh.data.truncated ? ' (row limit reached)' : ''} · the previous snapshot is kept</Notice></div>}
       {tab === 'Snapshots' && (<>

@@ -23,7 +23,9 @@ import { guessField, measureFields } from '@/components/simulation/measure-field
 import { lossGiven } from '@/components/simulation/figures';
 import { Impact } from '@/components/simulation/Impact';
 import { useTopicMakes } from '@/lib/topicMakes';
+import { useSegments } from '@/lib/segments';
 import { useTerms } from '@/lib/terms';
+import { RunSegments, TakeSample } from '@/components/segments/Segments';
 import { useDevMode } from '@/lib/devmode';
 import { Dashboard, useDashboards } from '@/components/dash/Dashboard';
 import { blankDashboard, Dash } from '@/components/dash/model';
@@ -37,6 +39,9 @@ const KPIS = [
 const lbl = 'block text-[12px] text-[#525252] mb-1.5';
 /** One question of the form: a heading and its answers in one column. */
 const Question = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="max-w-[640px]"><h2 className="m-0 mb-4 text-[16px] font-semibold text-[#161616]">{title}</h2><div className="space-y-4">{children}</div></section>;
+
+/** Among what a run is broken down by, a segment of the project; the others are fields. */
+const named = (s: string) => s.startsWith('segment:');
 
 export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
@@ -54,13 +59,14 @@ export default function SimulationPage() {
   // 2 data
   const [srcKind, setSrcKind] = useState<'dataset' | 'file' | 'sql' | 'traffic'>('dataset');
   const [ds, setDs] = useState(''); const [fileId, setFileId] = useState(''); const [conn, setConn] = useState(''); const [sql, setSql] = useState(''); const [days, setDays] = useState('7');
-  const [limit, setLimit] = useState(''); const [day, setDay] = useState('');
+  const [limit, setLimit] = useState(''); const [day, setDay] = useState(''); const [sample, setSample] = useState(false);
   // 3 measures
   const [approve, setApprove] = useState(''); const [line, setLine] = useState(''); const [risk, setRisk] = useState(''); const [rate, setRate] = useState(''); const [lgd, setLgd] = useState('75');
   const makes = useTopicMakes(topicId); const measured = useMemo(() => measureFields(makes.made), [topic]); // eslint-disable-line react-hooks/exhaustive-deps
   // the limit, the interest rate and the risk are chosen by their names; what the person chooses stays
   useEffect(() => { if (makes.ready) { setLine(guessField(measured, 'limit')); setRisk(guessField(measured, 'risk')); setRate(guessField(measured, 'rate')); } }, [makes.ready, topicId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dev] = useDevMode(); const { label } = useTerms(projectId); const fieldPick = [{ value: '', label: 'None' }, ...measured.map(x => (x.label === x.value ? { ...x, label: label(x.value) } : x))];
+  const { data: segments = [] } = useSegments(projectId);
   const [segs, setSegs] = useState<string[]>([]); const [kpis, setKpis] = useState<string[]>(KPIS.map(k => k.id)); const [custom, setCustom] = useState<{ name: string; expr: string }[]>([]);
   useEffect(() => { if (!o) return; setVers(v => (v.length ? v : [(o.versions.find((x: any) => x.ref === 'live') || o.versions[0])?.ref].filter(Boolean)));
     setDs(x => x || o.datasets[0]?.slug || ''); setApprove(x => x || o.approve[0] || 'Approve'); }, [o]);
@@ -70,12 +76,14 @@ export default function SimulationPage() {
   const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, JSON.stringify(source)], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: step >= 2 && dataReady });
   // a run that did not start leaves the person at the measures, with the reason and the button to try again
   const start = useMutation({ meta: { silent: true }, onError: () => setStep(2), mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null, rateField: rate.trim() || null, lgd: lossGiven(lgd),
-    segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined, decisionDate: day.trim() || undefined }),
+    segments: segs.filter(s => !named(s)).map(field => ({ field })), named: segs.filter(named).map(s => s.slice(8)), limit: Number(limit.replace(/,/g, '')) || undefined, decisionDate: day.trim() || undefined }),
     onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); try { sessionStorage.setItem(`sim-kpis-${r.id}`, JSON.stringify({ kpis, custom })); } catch { /* private window */ } router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
   const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${runId}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', runId] }) });
   const vOpts = (o?.versions || []).map((v: any) => ({ value: v.ref, label: v.label, hint: v.hint }));
   if (srcKind === 'traffic') vOpts.push({ value: 'recorded', label: 'Live answers (recorded)', hint: 'what was decided then' });
   const reach = runId ? (run?.status === 'COMPLETED' ? 4 : 3) : !vers.length ? 0 : !dataReady ? 1 : 2;
+  const segName = (s: string) => (named(s) ? segments.find(x => `segment:${x.id}` === s)?.name || 'Segment' : label(s));
+  const segOpts = segs.filter(named).length < 4 ? segments.map(s => ({ value: `segment:${s.id}`, label: s.name, hint: 'segment' })).filter(x => !segs.includes(x.value)) : [];
   const fieldOpts = (f?.fields || []).filter((x: any) => !segs.includes(x.field)).map((x: any) => ({ value: x.field, label: label(x.field), hint: x.numeric ? 'number, in bands' : `${x.distinct} values` }));
   // a bad flag usually stands in the data, not among what the product works out
   const riskPick = [...fieldPick, ...(f?.fields || []).filter((x: any) => (x.numeric || x.distinct <= 2) && !fieldPick.some(y => y.value === x.field)).map((x: any) => ({ value: x.field, label: label(x.field), hint: 'from the data' }))];
@@ -114,7 +122,8 @@ export default function SimulationPage() {
         <div><label htmlFor="sim-src" className={lbl}>Rows from</label><Dropdown id="sim-src" value={srcKind} onChange={v => setSrcKind(v as any)} options={[{ value: 'dataset', label: 'A saved data set' }, { value: 'file', label: 'An uploaded CSV or Parquet file' }, { value: 'sql', label: 'A query on a connection' }, { value: 'traffic', label: 'Recent live decisions' }]} /></div>
         {srcKind === 'dataset' && <div><label htmlFor="sim-ds" className={lbl}>Data set</label><Dropdown id="sim-ds" value={ds} onChange={setDs} options={(o?.datasets || []).map((d: any) => ({ value: d.slug, label: d.name, hint: `${n0(d.rows)} rows` }))} placeholder={o && !o.datasets?.length ? 'No data set yet' : 'Choose a data set'} /></div>}
         {srcKind === 'file' && <><div><label htmlFor="sim-file" className={lbl}>File</label><Dropdown id="sim-file" value={fileId} onChange={setFileId} options={(o?.files || []).map((x: any) => ({ value: x.id, label: x.name, hint: `${x.format.toUpperCase()} · ${n0(x.rows)} rows` }))} placeholder={o && !o.files?.length ? 'No file yet' : 'Choose a file'} /></div>
-          <UploadFile projectId={projectId} topicId={topicId} onDone={id => setFileId(id)} /></>}
+          <UploadFile projectId={projectId} topicId={topicId} onDone={id => setFileId(id)} />
+          {fileId && can('data') && <Btn kind="tertiary" onClick={() => setSample(true)}>Take a sample</Btn>}{sample && <TakeSample projectId={projectId} from={{ fileId }} onClose={() => setSample(false)} />}</>}
         {srcKind === 'sql' && <><div><label htmlFor="sim-conn" className={lbl}>Connection</label><Dropdown id="sim-conn" value={conn} onChange={setConn} options={(o?.connections || []).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }))} placeholder={o && !o.connections?.length ? 'No connection yet' : 'Choose a connection'} /></div>
           <TextArea id="sim-sql" label="Query (read only)" rows={5} value={sql} onChange={setSql} /></>}
         {srcKind === 'traffic' && <div><label htmlFor="sim-days" className={lbl}>Days back</label><Dropdown id="sim-days" value={days} onChange={setDays} options={['1', '7', '14', '30', '90'].map(x => ({ value: x, label: `Last ${x} day${x === '1' ? '' : 's'}` }))} /></div>}
@@ -132,8 +141,8 @@ export default function SimulationPage() {
         <MoreOptions open={segs.length > 0 || custom.length > 0 || kpis.length < KPIS.length}>
           <div><div className={lbl}>Break down by</div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
-              {segs.map(s => <span key={s} title={s}>{label(s)} <button type="button" aria-label={`Remove ${label(s)}`} className="text-[#0f62fe] hover:underline ml-1" onClick={() => setSegs(segs.filter(x => x !== s))}>Remove</button></span>)}
-              {segs.length < 8 && <div className="w-full"><Dropdown id="sim-seg-add" label="Break down by" value="" placeholder="Add a field" onChange={v => setSegs([...segs, v])} options={fieldOpts} /></div>}
+              {segs.map(s => <span key={s} title={named(s) ? undefined : s}>{segName(s)} <button type="button" aria-label={`Remove ${segName(s)}`} className="text-[#0f62fe] hover:underline ml-1" onClick={() => setSegs(segs.filter(x => x !== s))}>Remove</button></span>)}
+              {segs.length < 8 && <div className="w-full"><Dropdown id="sim-seg-add" label="Break down by" value="" placeholder="Add a field" onChange={v => setSegs([...segs, v])} options={[...segOpts, ...fieldOpts]} /></div>}
             </div></div>
           <fieldset className="m-0 p-0 border-0"><legend className={lbl}>Figures on the results</legend>
             <div className="flex flex-wrap gap-x-6 gap-y-2">{KPIS.filter(k => !k.compare || comparing).map(k => <label key={k.id} className="text-[14px] flex items-center gap-2">
@@ -208,6 +217,7 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
         <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}{run.decisionDate ? ` · decision date ${run.decisionDate}` : ''}</div>
       </Panel>
       <Impact run={run} />
+      <RunSegments run={run} />
       {base && <div><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
       {k > 1 && <SwapSample run={run} />}
       {topic && <Outputs projectId={projectId} topic={topic} mayEdit={mayEdit} run={run} />}
