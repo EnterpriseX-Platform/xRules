@@ -87,19 +87,19 @@ export function after(t: Try, attempts: number, last = false) {
 }
 
 // ---------------------------------------------------------------- the first try
-const underWay = new Set<Promise<void>>();
+const underWay = new Set<Promise<unknown>>();
+/** Counted until it is written down, so that a copy being shut down waits for it. */
+function sending<T>(p: Promise<T>): Promise<T> { underWay.add(p); const over = () => { underWay.delete(p); }; void p.then(over, over); return p; }
 /** Sends an event to one webhook now and writes down how it went. Never throws. */
 export function deliver(hook: Hook, event: string, payload: any): Promise<void> {
-  const p = (async () => {
+  return sending((async () => {
     const id = cuid();
     const body = JSON.stringify({ id: 'evt_' + crypto.randomBytes(8).toString('hex'), event, timestamp: new Date().toISOString(), data: payload });
     const t = await post(hook, event, id, body);
     const row = { id, webhookId: hook.id, event, test: false, createdAt: t.at, ...after(t, 1) };
     if (t.ok) return received(row);
     await prisma.webhookDelivery.create({ data: { ...row, body: (await cipher()).encrypt(body) } });
-  })().catch(e => console.error('[webhook]', hook.id, event, 'not written down:', e?.message || e));
-  underWay.add(p); void p.finally(() => underWay.delete(p));
-  return p;
+  })().catch(e => console.error('[webhook]', hook.id, event, 'not written down:', e?.message || e)));
 }
 
 // Messages that arrived are most of them, one per decision where a webhook asks for that. They are written together once a second,
@@ -124,7 +124,7 @@ export async function writeArrived() {
   }
 }
 /** Before this copy stops: what is being sent ends, and what arrived is written down. */
-export async function settleDeliveries() { stopDeliveries(); await Promise.all([...underWay]); await writeArrived(); }
+export async function settleDeliveries() { stopDeliveries(); await Promise.allSettled([...underWay]); await writeArrived(); }
 
 // ---------------------------------------------------------------- the tries after it
 type Waiting = { id: string; event: string; body: string | null; status: string; attempts: number; nextAt: Date | null };
@@ -133,7 +133,8 @@ async function claim(d: Waiting, until: Date): Promise<boolean> {
   return (await prisma.webhookDelivery.updateMany({ where: { id: d.id, status: d.status, attempts: d.attempts, nextAt: d.nextAt }, data: { status: 'WAITING', nextAt: until } })).count === 1;
 }
 /** Sends a claimed row and writes down how it went, unless the claim ran out and another copy has it now. */
-async function again(hook: Hook, d: Waiting, until: Date, last: boolean) {
+const again = (hook: Hook, d: Waiting, until: Date, last: boolean) => sending(resend(hook, d, until, last));
+async function resend(hook: Hook, d: Waiting, until: Date, last: boolean) {
   let body: string | null = null; try { body = d.body && (await cipher()).decrypt(d.body); } catch { /* another key on this server */ }
   const t: Try = body ? await post(hook, d.event, d.id, body) : { ok: false, statusCode: null, error: 'The stored message cannot be read on this server', ms: 0, at: new Date(), again: false };
   const data = after(t, d.attempts + (body ? 1 : 0), last);

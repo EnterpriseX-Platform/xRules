@@ -10,8 +10,8 @@ import * as hooks from '../services/webhooks.service.js';
 import { decrypt } from '../services/connections.service.js';
 import { prisma } from '../config/database.js';
 
-let hits: { headers: http.IncomingHttpHeaders; body: string }[] = []; let status = 200;
-const web = http.createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }); req.on('end', () => { hits.push({ headers: req.headers, body }); res.statusCode = status; res.end('no'); }); });
+let hits: { headers: http.IncomingHttpHeaders; body: string }[] = []; let status = 200; let hold: Promise<void> | null = null;
+const web = http.createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }); req.on('end', async () => { hits.push({ headers: req.headers, body }); await hold; res.statusCode = status; res.end('no'); }); });
 await new Promise<void>(ok => web.listen(0, '127.0.0.1', ok)); end(() => { web.closeAllConnections(); web.close(); });
 const url = `http://127.0.0.1:${(web.address() as any).port}/in?key=topsecret`;
 const quiet = async <T>(f: () => Promise<T>): Promise<T> => { const { warn, error } = console; console.warn = console.error = () => {}; try { return await f(); } finally { console.warn = warn; console.error = error; } };
@@ -109,4 +109,12 @@ test('old rows go: 7 days for what arrived, 30 for the rest', async () => {
 });
 test('a copy that stops writes down what it sent', async () => {
   startDeliveries(); void deliver(hook, 'e', {}); await settleDeliveries(); assert.deepEqual(rows().map(r => r.status), ['SENT']);
+});
+test('a copy that stops waits for a later try too, so that no other copy sends it once more', async () => {
+  startDeliveries(); status = 503; await deliver(hook, 'e', {}); status = 200; let answer = () => {}; hold = new Promise<void>(ok => { answer = ok; });
+  try {
+    const swept = due(60_000); for (let i = 0; hits.length < 2 && i < 400; i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(hits.length, 2);
+    const stopped = settleDeliveries(); setTimeout(answer, 20); await stopped; assert.deepEqual([rows()[0].status, rows()[0].attempts], ['SENT', 2]); await swept;
+  } finally { answer(); hold = null; }
 });
