@@ -24,6 +24,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# "bash" by name also stops when a program in front of a pipe fails; without it a chart that does not render would pass
+defaults:
+  run:
+    shell: bash
+
 jobs:
   files:
     name: Scripts, Compose, Helm, Kustomize

@@ -224,7 +224,13 @@ main() {
   bold "==> Settings (.env)"
   if [ -n "$old" ]; then old_settings; else new_settings; fi
   if [ -n "$identity" ]; then identity_settings "$identity"; fi
-  if [ -n "$demo" ] && [ "$(env_get XRULES_BIND)" != 127.0.0.1 ]; then err "The demo accounts have published passwords, so --demo needs XRULES_BIND=127.0.0.1 in .env"; fi
+  if [ -n "$demo" ]; then
+    # as Compose reads it: the environment before .env, and this machine only when neither says anything
+    case "${XRULES_BIND:-$(env_get XRULES_BIND)}" in
+      ""|127.0.0.1) ;;
+      *) err "The demo accounts have published passwords, so --demo needs XRULES_BIND=127.0.0.1 in .env" ;;
+    esac
+  fi
   compose config --quiet || err "Compose cannot use these settings (see above). It needs version 2.20 or later."
 
   bold "==> Building the images. The first time this takes 10 to 20 minutes"

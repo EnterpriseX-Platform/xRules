@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { baseline, changesRows, differences, findStep, namesSchema, quoted, readMigrations, stateOf, type Db, type Shape } from '../install/baseline.js';
-import { addressOf, hindrance, isAway, main, takeTurn } from '../install/database.js';
+import { addressOf, hindrance, isAway, main, otherKind, takeTurn } from '../install/database.js';
 
 const shape = (o: Record<string, string>): Shape => new Map(Object.entries(o).map(([k, says]) => [k, { of: `table ${k.split(' ')[1].split('.')[0]}`, says }]));
 const S1 = { 'column a.id': 'text not null' }; const S2 = { ...S1, 'column a.name': 'text' }; const S3 = { ...S2, 'column b.id': 'text not null' };
@@ -90,7 +90,7 @@ test('a new installation is not made with published secrets; one with data goes 
 });
 test('the address of the database: schema and encryption as Prisma reads them', () => {
   const a = addressOf('postgresql://u:p%40ss@db:5433/x?schema=mine&connection_limit=5'); assert.equal(a.schema, 'mine'); assert.equal(a.attempts.length, 2);
-  assert.equal(a.attempts[0].connectionString, 'postgresql://u:p%40ss@db:5433/x'); assert.equal(a.attempts[0].ssl, undefined); assert.deepEqual(a.attempts[1].ssl, { rejectUnauthorized: false });
+  assert.equal(a.attempts[0].connectionString, 'postgresql://u:p%40ss@db:5433/x'); assert.deepEqual(a.attempts.map(c => c.ssl), [{ rejectUnauthorized: false }, undefined]);   // encrypted first, as Prisma does
   assert.deepEqual(addressOf('postgres://u:p@db/x?sslmode=require').attempts.map(c => c.ssl), [{ rejectUnauthorized: false }]); assert.deepEqual(addressOf('postgres://u:p@db/x?sslmode=require&sslaccept=strict').attempts.map(c => c.ssl), [{ rejectUnauthorized: true }]);
   assert.deepEqual(addressOf('postgres://u:p@db/x?sslmode=disable').attempts.map(c => c.ssl), [undefined]); assert.equal(addressOf('postgres://u:p@db/x').schema, 'public');
   assert.match(String(addressOf('postgresql://u:p@localhost/x?host=/var/run/postgresql').attempts[0].connectionString), /\?host=/);
@@ -98,6 +98,10 @@ test('the address of the database: schema and encryption as Prisma reads them', 
 });
 test('a server that is starting is waited for, a wrong password is not', () => {
   for (const e of [{ code: 'ECONNREFUSED' }, { code: '57P03' }, { errors: [{ code: 'ECONNREFUSED' }] }, { message: 'Connection terminated due to connection timeout' }]) assert.ok(isAway(e)); for (const e of [{ code: '28P01' }, { code: '3D000' }, new Error('x'), undefined]) assert.ok(!isAway(e));
+});
+test('the other kind of connection is tried only where the server refuses this kind', () => {
+  assert.ok(otherKind(new Error('The server does not support SSL connections')) && otherKind({ code: '28000' }));
+  for (const e of [{ code: '28P01' }, { code: 'ECONNREFUSED' }, new Error('self-signed certificate'), undefined]) assert.ok(!otherKind(e));
 });
 test('copies wait for their turn', async () => {
   let asked = 0; await takeTurn({ query: async () => ({ rows: [{ mine: ++asked === 3 }] }) }, 1000, 1); assert.equal(asked, 3);

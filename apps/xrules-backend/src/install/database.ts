@@ -18,7 +18,8 @@ const say = (line: string) => console.log(`[database] ${line}`);
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 /** Prisma's address of the database in the words of the pg driver. sslmode means the same as with Prisma: "require" encrypts and
- *  checks the certificate only with sslaccept=strict; without it the plain connection is tried first. */
+ *  checks the certificate only with sslaccept=strict; without it encryption is tried first, and a server that has none gets a
+ *  plain connection. */
 export function addressOf(url: string): { schema: string; attempts: pg.ClientConfig[] } {
   let u: URL; try { u = new URL(url); } catch { throw new Error('DATABASE_URL is not an address of a database'); }
   if (!/^postgres(ql)?:$/.test(u.protocol)) throw new Error('DATABASE_URL is not an address of a PostgreSQL database');
@@ -27,12 +28,15 @@ export function addressOf(url: string): { schema: string; attempts: pg.ClientCon
   u.search = ''; if (socket) u.searchParams.set('host', socket);
   const plain: pg.ClientConfig = { connectionString: u.toString(), application_name: 'xrules-database', keepAlive: true, connectionTimeoutMillis: 10_000 };
   const tls = (): pg.ClientConfig => ({ ...plain, ssl: { rejectUnauthorized: strict, ...(strict && ca && { ca: readFileSync(resolve(ROOT, 'prisma', ca), 'utf8') }) } });
-  return { schema, attempts: mode === 'disable' ? [plain] : mode === 'prefer' ? [plain, tls()] : [tls()] };
+  return { schema, attempts: mode === 'disable' ? [plain] : mode === 'prefer' ? [tls(), plain] : [tls()] };
 }
 
 /** The server is starting or not there yet: worth another try. A wrong password is not. */
 const AWAY = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', '57P03']);
 export const isAway = (e: any): boolean => AWAY.has(e?.code) || (Array.isArray(e?.errors) && e.errors.some(isAway)) || /timeout|terminated unexpectedly/i.test(String(e?.message || ''));
+
+/** The server takes this kind of connection from nobody: worth a try with the other kind. Anything else is the same with both. */
+export const otherKind = (e: any): boolean => e?.code === '28000' || /does not support SSL/i.test(String(e?.message || ''));
 
 async function open(attempts: pg.ClientConfig[], waitMs = 120_000): Promise<pg.Client> {
   const until = Date.now() + waitMs; let told = false;
@@ -42,8 +46,7 @@ async function open(attempts: pg.ClientConfig[], waitMs = 120_000): Promise<pg.C
       const client = new pg.Client(config); client.on('error', () => {});       // a lost connection shows at the next query
       try { await client.connect(); return client; } catch (e: any) {
         last = e; client.end().catch(() => {});
-        // 28000: the server takes encrypted connections only; anything else is the same with encryption
-        if (e?.code !== '28000' || i === attempts.length - 1) break;
+        if (!otherKind(e) || i === attempts.length - 1) break;
       }
     }
     if (!isAway(last) || Date.now() > until) throw last;
@@ -67,7 +70,7 @@ export async function takeTurn(db: Db, waitMs = 15 * 60_000, step = 2000): Promi
 export function hindrance(state: State, env: Record<string, string | undefined>): { code: number; lines: string[] } | null {
   const known = checkSecrets(env).filter(isOpen);
   if (known.length && (state === 'new' || strictSecrets(env))) return { code: 4, lines: [...known.map(f => secretText(f)), state === 'new' ? 'A new installation needs secrets of its own: ./install.sh makes them, or see docs/self-hosting.md, "Secrets". Nothing was made.' : 'XRULES_STRICT_SECRETS is on. Nothing was changed.'] };
-  if (state === 'pushed') return { code: 3, lines: ['This database has tables but no list of its migrations: it was made with "prisma db push".', 'Make a backup, then run once:  node dist/install/database.js baseline', 'See docs/deployment/docker.md, "From db push to migrations". Nothing was changed.'] };
+  if (state === 'pushed') return { code: 3, lines: ['This database has tables but no list of its migrations: it was made with "prisma db push".', 'With Docker Compose run ./install.sh: it makes a backup and does what is needed.', 'Elsewhere make a backup, then run once:  node dist/install/database.js baseline', 'See docs/deployment/docker.md, "From db push to migrations". Nothing was changed.'] };
   return null;
 }
 
