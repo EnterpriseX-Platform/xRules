@@ -56,6 +56,11 @@ test('a change waits while the approved limit goes on, and can be taken back', a
   assert.equal((await limits.discard(id, P.cp)).state, 'Live'); assert.equal(row(id).live.when, 'DSR > 0.6'); await assert.rejects(limits.discard(id, P.cp), refused(400, /no change/)); await assert.rejects(limits.submit(id, undefined, P.cp), refused(400, /nothing to approve/));
   await limits.update(id, { when: 'DSR > 0.9' }, P.cp); const s: any = await limits.submit(id, undefined, P.cp); await gov.decide(s.reviewId, 'APPROVED', undefined, P.pa); assert.equal((await served()).output.outcome, 'Approve'); assert.equal(row(id).version, 2);
 });
+test('a change does not move a limit: another product or project is refused, its own may be sent along', async () => {
+  const l = await limits.create(enforce(), P.cp); const before = structuredClone(row(l.id));
+  for (const d of [{ topicId: 't2' }, { topicId: null }, { topicId: '' }, { projectId: 'p2' }, { projectId: 'p2', topicId: 't9' }]) await assert.rejects(limits.update(l.id, { ...d, when: 'DSR > 0.9' }, P.cp), refused(400, /cannot be moved/));
+  assert.deepEqual(row(l.id), before); assert.equal((await limits.update(l.id, { projectId: 'p1', topicId: 't1', when: 'DSR > 0.9' }, P.cp)).draft.when, 'DSR > 0.9');
+});
 test('whoever wrote it does not approve it, whoever sent it', async () => {
   const l = await limits.create(enforce(), P.both); const s: any = await limits.submit(l.id, undefined, P.cp);
   await assert.rejects(gov.decide(s.reviewId, 'APPROVED', undefined, P.both), refused(409, /you changed this/)); await gov.decide(s.reviewId, 'APPROVED', undefined, P.pa);
