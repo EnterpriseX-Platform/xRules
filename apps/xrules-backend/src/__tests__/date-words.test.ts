@@ -24,6 +24,8 @@ test('"-" of two dates is written as the days between them, and only there', () 
 test('in a cell of a table the date itself is read as it was sent', () => {
   assert.equal(dateWords(`${g('x')} - ${g('y')}`, isDate, true), `__days(${d('x')}, ${d('y')})`); assert.equal(dateWords(`IF(${g('n')} > 1, ${g('x')}, 0)`, isDate, true), `IF(${g('n')} > 1, ${d('x')}, 0)`);
   assert.equal(dateWords(g('n'), isDate, true), g('n'));
+  // two texts would be joined where numbers were added
+  for (const code of [`${g('x')} + 1`, `1 + ${g('x')}`]) assert.equal(dateWords(code, isDate, true), code); assert.equal(dateWords(`(${g('x')} - ${g('y')}) + 1`, isDate, true), `(__days(${d('x')}, ${d('y')})) + 1`);
 });
 
 const dates = Object.assign(['x', 'y'], { types: { x: 'date', y: 'date' } });
@@ -56,6 +58,7 @@ test('a result works with date fields by day, and a copy of one keeps its text',
   assert.equal(out('paid date - due date', sent, typed), 28); assert.equal(out('paid date - due date', sent, cat()), 100);
   assert.equal(out('paid date', sent, typed), '20250301'); assert.equal(out('paid date', sent, cat()), 20250301);
   assert.equal(out('paid date - due date', { Paid_date: null, Due_date: null }, typed), null);
+  for (const c of [typed, cat()]) assert.equal(out('paid date + 1', sent, c), 20250302);   // no day, but the number it was before there were types
 });
 
 test('a plan for the engine carries the same formulas, and only where there are dates', async () => {
