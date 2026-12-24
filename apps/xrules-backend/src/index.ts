@@ -9,6 +9,7 @@ import { startScheduler } from './data/dataflow.service.js';
 import { startWorkers, stopWorkers } from './platform/queue.js';
 import { stopCleaner } from './platform/retention.js';
 import { startTriggerScheduler } from './platform/triggers.js';
+import { closePools } from './data/pool.js';
 import { settleDeliveries, stopDeliveries } from './platform/webhook-deliveries.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
@@ -133,7 +134,7 @@ process.once('SIGTERM', () => {
   draining = true;
   stopWorkers(); stopCleaner(); stopDeliveries(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
-  setTimeout(() => { server.close(async () => { await settleDeliveries().catch(() => {}); process.exit(0); }); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
+  setTimeout(() => { server.close(async () => { await settleDeliveries().catch(() => {}); await closePools(); process.exit(0); }); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });
 
 export default app;

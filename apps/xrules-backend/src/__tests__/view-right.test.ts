@@ -399,7 +399,7 @@ test('trying an operation gives the steps to who may view its flow, and to the o
 });
 test('a query as the source of rows asks View on its connection, before anything is read', async () => {
   db('connection')[0].configEnc = connections.encrypt(JSON.stringify({ host: 'db.example', database: 'x', user: 'x', password: 'x' })); let asked: string[] = []; let last = '';
-  mock.method(pg.Client.prototype, 'connect', (async () => {}) as any); mock.method(pg.Client.prototype, 'end', (async () => {}) as any);
+  mock.method(pg.Client.prototype, 'connect', ((done?: any) => (done ? done(null) : Promise.resolve())) as any); mock.method(pg.Client.prototype, 'end', (async () => {}) as any);
   mock.method(pg.Client.prototype, 'query', (async (q: string) => { asked.push(q); if (!/^FETCH/.test(q)) last = q; return { rows: /count\(/i.test(last) ? [{ n: 1 }] : [{ who: 'ROWMARK', score: 2 }] }; }) as any);
   mock.method(globalThis, 'fetch', (async () => { throw new Error('no engine here'); }) as any);
   const source = { kind: 'sql', connection: 'core', sql: 'select * from customers' }; const run = (o: any) => Object.assign(db('bulkRun').find(b => b.id === 'b-sim'), { status: 'PAUSED', createdBy: 'policy@x', source: { ...source, sim: { versions: [], stream: true } }, ...o });

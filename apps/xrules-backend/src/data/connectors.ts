@@ -12,6 +12,7 @@ import pg from 'pg';
 import { ValidationError } from '../utils/errors.js';
 import { assertOutbound, safeFetch, SafeSocket } from '../utils/safe-fetch.js';
 import { pgTls, tlsOf, withoutTls, type TlsSettings } from '../utils/tls-settings.js';
+import { withConnection } from './pool.js';
 
 export type ConnType = 'oracle' | 'postgres' | 'mysql' | 'http' | 'redis' | 'kafka' | 's3';
 
@@ -120,15 +121,11 @@ export async function query(rc: ResolvedConfig, sql: string, params: any[] | Rec
     } finally { await c.close(); }
   }
   if (rc.type === 'postgres') {
-    const c = pgClient(rc.cfg);
-    await c.connect();
-    try {
-      await c.query('BEGIN READ ONLY');
+    return withConnection(rc, async c => {
       if (timeoutMs) await c.query(`SET LOCAL statement_timeout = ${Math.max(1000, Math.floor(Number(timeoutMs)))}`);
       const r = await c.query(limit ? `SELECT * FROM (${safe}) q LIMIT ${Number(limit)}` : safe, Array.isArray(params) ? params : Object.values(params));
-      await c.query('ROLLBACK');
       return r.rows.map(normalizeRow);
-    } finally { await c.end(); }
+    });
   }
   throw new Error(`SQL source is not supported for ${rc.type} connections`);
 }
