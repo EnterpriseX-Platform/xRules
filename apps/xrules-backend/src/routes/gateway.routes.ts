@@ -121,7 +121,7 @@ export const handler = async (req: Request, res: Response, next: any) => {
     res.setHeader('Server-Timing', `app;dur=${result.ms}`);
     let status = 200; let body: any = result.output;
     // no decision: a failed step or a product that is not published says which (details), and is never kept for a replay
-    if (result.error) { status = 500; body = { error: { code: result.failure?.code || 'FLOW_ERROR', message: result.callerText ?? result.error, ...(result.failure?.details && { details: result.failure.details }), requestId } }; }
+    if (result.error) { status = result.failure?.status ?? 500; body = { error: { code: result.failure?.code || 'FLOW_ERROR', message: result.callerText ?? result.error, ...(result.failure?.details && { details: result.failure.details }), requestId } }; }
     else if (result.output?.__apiResponse) { status = result.output.status; body = result.output.body; for (const [h, v] of Object.entries(result.output.headers || {})) res.setHeader(h, String(v)); }
     if (body && typeof body === 'object' && !Array.isArray(body) && result.executionId) res.setHeader('X-Execution-Id', result.executionId);
     // outside production the answer is checked against the response schema too (header X-Response-Check)
@@ -130,7 +130,7 @@ export const handler = async (req: Request, res: Response, next: any) => {
       if (rv(body)) res.setHeader('X-Response-Check', 'ok');
       else { const d = fieldErrors(rv.errors); res.setHeader('X-Response-Check', `failed: ${d.slice(0, 5).map(x => `${x.field} ${x.message}`).join('; ').replace(/[^\x20-\x7e]/g, '?').slice(0, 400)}`); }
     }
-    if (ik && status < 500) idem.set(ik, { at: Date.now(), status, body });
+    if (ik && status < 500 && !result.error) idem.set(ik, { at: Date.now(), status, body });
     res.status(status).json(body);
   } catch (e: any) {
     console.error('[Gateway]', requestId, e);

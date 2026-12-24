@@ -21,6 +21,7 @@ import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
 import { callerText, failedSteps, isServing, REFUSALS, StepFailedError } from '../platform/served.js';
 import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
+import { assertKey, isEmptyKey } from '../platform/empty-key.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
@@ -573,11 +574,12 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
       case 'dbwrite': {
         // one row to a table: [{ column, from | value }], upsert on key columns when given
         if (!data.connection || !data.table) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`); }
+        const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
+        assertKey(String(stepLabel(cur) || cur.id), data, row);   // a simulation says it too
         if (left()) break;
         const { resolveBySlug } = await import('./connections.service.js');
         const { writeRows } = await import('../data/writers.js');
         const rc = await resolveBySlug(home(opts, 'Write to database'), String(data.connection));
-        const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
         const n = await writeRows(rc, String(data.table), [row], { key: data.key?.length ? data.key : undefined });
         stepOut = { written: n };
         break;
@@ -891,7 +893,7 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
       if (tooDeep(err)) { pushTrace(opts, cur, kind, t0, 'error', { note: err.message }); throw err; }
       // "Try again": a failing step runs again up to data.retries times, waiting data.retryWaitMs between tries
       const tries = (attempts.get(cur.id) || 0);
-      if (Math.min(MAX_RETRIES, Number(data.retries) || 0) > tries && !isCallLoop(err)) {
+      if (Math.min(MAX_RETRIES, Number(data.retries) || 0) > tries && !isCallLoop(err) && !isEmptyKey(err)) {
         attempts.set(cur.id, tries + 1);
         pushTrace(opts, cur, kind, t0, 'error', { note: `${err?.message} · trying again (${tries + 1} of ${data.retries})` });
         await new Promise(r => setTimeout(r, Math.min(10_000, Number(data.retryWaitMs) || 200)));
