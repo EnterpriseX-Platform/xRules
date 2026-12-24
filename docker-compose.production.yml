@@ -1,8 +1,58 @@
-# XRules — production-style Docker Compose.
-# Spin everything up:  docker compose -f docker-compose.production.yml up -d
-# Then open http://localhost:3000 (admin@example.com / admin123).
+# XRules on one machine: PostgreSQL, engine, model service, backend and Studio; with the profile "identity" also the sign-in
+# service for several applications. Everything about it: docs/deployment/docker.md.
 #
-# Customize via .env file at the project root. See .env.example.
+#   ./install.sh        makes .env with secrets of its own, starts everything and says where the first password is
+#
+# By hand: copy .env.example to .env, fill it in, then  docker compose -f docker-compose.production.yml up -d --build
+# "${NAME:?…}" stops compose before anything starts when a value is missing. Only the Studio and the backend have a port on
+# this machine, and only for this machine unless XRULES_BIND says otherwise.
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-backend-image: &backend-image
+  build:
+    context: .
+    dockerfile: deploy/docker/backend.Dockerfile
+    args:
+      XRULES_VERSION: ${XRULES_VERSION:-}
+  image: xrules/backend:latest
+
+x-backend-environment: &backend-environment
+  DATABASE_URL: postgresql://${POSTGRES_USER:-xrules}:${POSTGRES_PASSWORD:?set it in .env; an installation that never had it uses xrules_secret}@postgres:5432/${POSTGRES_DB:-xrulesdb}
+  JWT_SECRET: ${JWT_SECRET:?run ./install.sh or set it in .env to the output of "openssl rand -hex 32"}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+  CONNECTION_ENC_KEY: ${CONNECTION_ENC_KEY:?run ./install.sh or set it in .env to the output of "openssl rand -hex 32"}
+  XRULES_STRICT_SECRETS: ${XRULES_STRICT_SECRETS:-}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  PORT: "4000"
+  NODE_ENV: production
+  # what kind of place this is: names that start with "prod" make the Studio read-only
+  XRULES_ENV: ${XRULES_ENV:-UAT}
+  TZ: ${XRULES_TZ:-UTC}
+  DISPLAY_TZ: ${XRULES_TZ:-Asia/Bangkok}
+  ENGINE_HUB_URL: http://engine:50051
+  XRULES_ML_URL: http://ml:4600
+  XRULES_PUBLIC_URL: ${PUBLIC_APP_URL:-}
+  XRULES_PUBLIC_API_URL: ${PUBLIC_BACKEND_URL:-}
+  XRULES_OUTBOUND_PRIVATE: ${XRULES_OUTBOUND_PRIVATE:-}
+  XRULES_OUTBOUND_ALLOW: ${XRULES_OUTBOUND_ALLOW:-}
+  WEBHOOK_DELIVERY_TIMEOUT_MS: ${WEBHOOK_DELIVERY_TIMEOUT_MS:-10000}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  SSO_ENABLED: ${SSO_ENABLED:-true}
+  SSO_ISSUER: ${SSO_ISSUER:-}
+  SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
+  SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+  SSO_LABEL: ${SSO_LABEL:-}
+  SSO_SCOPES: ${SSO_SCOPES:-}
+  SSO_GROUPS_CLAIM: ${SSO_GROUPS_CLAIM:-}
 
 services:
   postgres:
@@ -10,73 +60,129 @@ services:
     container_name: xrules-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER:     ${POSTGRES_USER:-xrules}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-xrules_secret}
-      POSTGRES_DB:       ${POSTGRES_DB:-xrulesdb}
+      POSTGRES_USER: ${POSTGRES_USER:-xrules}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env; an installation that never had it uses xrules_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-xrulesdb}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xrules}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xrules} -d ${POSTGRES_DB:-xrulesdb}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
+
+  # Makes the tables or brings them up to this version, then ends. The backend starts only after it ended well.
+  migrate:
+    <<: [*backend-image, *hardened]
+    restart: "no"
+    command: ["node", "dist/install/database.js", "migrate"]
+    environment: *backend-environment
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   engine:
+    <<: *hardened
     build:
       context: ./apps/xrules-engine
       dockerfile: ../../deploy/docker/engine.Dockerfile
     image: xrules/engine:latest
     container_name: xrules-engine
-    restart: unless-stopped
     environment:
-      PORT:      "50051"
+      PORT: "50051"
       GRPC_PORT: "50060"
-      RUST_LOG:  ${RUST_LOG:-info}
+      RUST_LOG: ${RUST_LOG:-info}
+      TZ: ${XRULES_TZ:-UTC}
+      BACKEND_URL: http://backend:4000
+      JWT_SECRET: ${JWT_SECRET:?run ./install.sh or set it in .env to the output of "openssl rand -hex 32"}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${JWT_SECRET}}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:50051/api/v1/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     expose:
       - "50051"
       - "50060"
 
-  backend:
+  # Trains and scores models. It has no sign-in of its own: do not give it a port on the machine.
+  ml:
+    <<: *hardened
     build:
       context: .
-      dockerfile: deploy/docker/backend.Dockerfile
-    image: xrules/backend:latest
+      dockerfile: deploy/docker/ml.Dockerfile
+    image: xrules/ml:latest
+    container_name: xrules-ml
+    environment:
+      TZ: ${XRULES_TZ:-UTC}
+    expose:
+      - "4600"
+
+  backend:
+    <<: [*backend-image, *hardened]
     container_name: xrules-backend
-    restart: unless-stopped
+    environment: *backend-environment
+    # it finishes the calls it has before it stops
+    stop_grace_period: 45s
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       engine:
+        condition: service_healthy
+      ml:
         condition: service_started
-    environment:
-      DATABASE_URL:           postgresql://${POSTGRES_USER:-xrules}:${POSTGRES_PASSWORD:-xrules_secret}@postgres:5432/${POSTGRES_DB:-xrulesdb}
-      JWT_SECRET:             ${JWT_SECRET:?set JWT_SECRET to a 32+ char random string}
-      CONNECTION_ENC_KEY:     ${CONNECTION_ENC_KEY:?set CONNECTION_ENC_KEY to a 32+ char random string}
-      ENGINE_HUB_URL:         http://engine:50051
-      PORT:                   "4000"
-      NODE_ENV:               production
-      OPENAI_API_KEY:         ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY:      ${ANTHROPIC_API_KEY:-}
-      WEBHOOK_DELIVERY_TIMEOUT_MS: ${WEBHOOK_DELIVERY_TIMEOUT_MS:-10000}
-    expose:
-      - "4000"
     ports:
-      - "${BACKEND_PORT:-4000}:4000"
+      - "${XRULES_BIND:-127.0.0.1}:${BACKEND_PORT:-4000}:4000"
 
   studio:
+    <<: *hardened
     build:
       context: .
       dockerfile: deploy/docker/studio.Dockerfile
+      args:
+        # written into the pages: build again after changing it
+        NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BACKEND_URL:-http://localhost:${BACKEND_PORT:-4000}}
     image: xrules/studio:latest
     container_name: xrules-studio
-    restart: unless-stopped
+    environment:
+      TZ: ${XRULES_TZ:-UTC}
     depends_on:
       - backend
-    environment:
-      NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BACKEND_URL:-http://localhost:4000}
-      NEXT_PUBLIC_APP_URL:     ${PUBLIC_APP_URL:-http://localhost:3000}
     ports:
-      - "${STUDIO_PORT:-3000}:3000"
+      - "${XRULES_BIND:-127.0.0.1}:${STUDIO_PORT:-3000}:3000"
+
+  # Sign-in for several applications. Needs a public https address that the browser and the backend both reach:
+  #   ./install.sh --identity https://xrules.example.com
+  identity:
+    <<: *hardened
+    profiles: [identity]
+    build:
+      context: .
+      dockerfile: deploy/docker/identity.Dockerfile
+    image: xrules/identity:latest
+    container_name: xrules-identity
+    environment:
+      TZ: ${XRULES_TZ:-UTC}
+      XRULES_ENV: ${XRULES_ENV:-UAT}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-xrules}:${POSTGRES_PASSWORD:?set it in .env; an installation that never had it uses xrules_secret}@postgres:5432/${POSTGRES_DB:-xrulesdb}
+      IDP_ISSUER: ${SSO_ISSUER:-}
+      IDP_CLIENT_ID: ${SSO_CLIENT_ID:-xrules-studio}
+      IDP_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      IDP_REDIRECT_URIS: ${PUBLIC_BACKEND_URL:+${PUBLIC_BACKEND_URL}/auth/sso/callback}
+      IDP_SIGNING_KEY: ${IDP_SIGNING_KEY:-}
+      IDP_COOKIE_KEYS: ${IDP_COOKIE_KEYS:-}
+      IDP_STORE_KEY: ${IDP_STORE_KEY:-}
+      IDP_OLD_PREFIX: ""
+      OPERATOR_2FA: ${OPERATOR_2FA:-required}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${XRULES_BIND:-127.0.0.1}:${IDENTITY_PORT:-4700}:4700"
 
 volumes:
   postgres_data:

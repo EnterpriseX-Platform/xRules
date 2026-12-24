@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini tzdata && 
 WORKDIR /app
 COPY apps/xrules-ml/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY apps/xrules-ml/*.py ./
+COPY --chown=10001:10001 apps/xrules-ml/*.py ./
 USER 10001:10001
 
 HEALTHCHECK --interval=30s --timeout=6s --start-period=30s --retries=3 \
