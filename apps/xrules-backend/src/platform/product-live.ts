@@ -387,7 +387,7 @@ export async function besideCopy(projectId: string): Promise<Beside> {
 /** The reason catalogue with the words and lists of the project, as execute.service.ts › reasonCatalogue gives it, and the word paths: of the
  *  product, and (called) those the rules it calls read. */
 export function catalogueOf(p: ProductContent, beside?: Beside | null): { base: any; words: string[]; called?: string[] } {
-  const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })) };
+  const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })), types: Object.fromEntries(p.lists.words.map(w => [w.path, String(w.type || '').toLowerCase()])) };
   for (const w of p.lists.words) { if (w.aggregate) project.aggs[w.path] = w.aggregate; const s = w.set && p.lists.sets[w.set]; if (s) project.sets[w.path] = s; }
   const pathsOf = (ws: { path: string; type: string }[]) => Object.assign(ws.map(w => w.path), { project, types: Object.fromEntries(ws.map(w => [w.path, w.type])) });
   return { base: Object.assign(p.reasons.map(r => ({ ...r })), { project }), words: pathsOf(p.lists.words), ...(beside && { called: pathsOf([...p.lists.words, ...beside.words.filter(w => !p.lists.words.some(x => x.path === w.path))]) }) };

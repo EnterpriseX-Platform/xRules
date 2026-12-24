@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
+import { dateWords } from './date-words.js';
 import { tableWords } from './rule-tables.js';
 import { AppError } from '../utils/errors.js';
 import { hasDates, inForce, isDated, linesInForce } from './effective.js';
@@ -48,7 +49,7 @@ const plainGet = (o: any, path: string) => (o && typeof o === 'object' && path i
 type Entry = { v: any; at: string[] };
 type Frame = { list: string; item: any; at: string[] };
 /** strict: approved content, so what is missing in it is an error. */
-export type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
+export type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; /** the type of each data field, by its path */ types?: Record<string, string>; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
 let CTX: ProjectCtx | null = null; let ROOT: any = null; let FRAMES: Frame[] = []; let FIRED: string[][] = [];
 const singular = (k: string) => k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
 /** Every value at a path, each with the list items it came through ("bureau account 3", "payment 5"). */
@@ -216,6 +217,11 @@ export const DATE_FUNCS = {
     }
     return x - y;
   },
+  /** "-" between two data fields of type date (date-words.ts): no number when either is blank, where JavaScript makes 0 of two blanks. The same in the Rust engine (src/sim/expr.rs `less`) and in the Studio (lib/expr.ts `days`). */
+  __days: (x: any, y: any): number => {
+    const none = (v: any) => v === null || v === undefined || v === ''; if (none(x) || none(y)) return NaN;
+    const a = dayOf(x), b = dayOf(y); return a !== null && b !== null ? Math.round((a - b) / DAY) : DATE_FUNCS.__minus(x, y);
+  },
   ...TEXT_FUNCS,
   TEXT: (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v ?? '')),
   // two lists read side by side: codes "003:004" with dates "20251015:20251101" (code k goes with date k)
@@ -276,14 +282,20 @@ function labelsToPathsRaw(text: string): string {
   }).join('');
 }
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
-/** must: a condition, which cannot be answered without a counted word; a result cell may hold plain text that only looks like one. */
-function formulaValue(arg: string, scope: any, must = true): any {
+/** The code of a formula in a cell, with its dates in it. */
+function formulaCode(arg: string, scope: any): string {
   const e = labelsToPaths(String(arg))
     // "margin of business_type" reads an extra column of the word's value set; @words are aggregates
     .replace(/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/g, (_m, c, w) => `__of(${JSON.stringify(w)}, ${JSON.stringify(c)})`)
     .replace(/@([A-Za-z_]\w*)/g, (_m, n) => `__agg(${JSON.stringify('@' + n)})`);
-  const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)];
-  try { return evalExpression(compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p, must) }); } catch (e) { if (e instanceof NotHeldError) throw e; return undefined; }
+  const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)]; const code = compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS);
+  const types = CTX?.types; return dateWords(code, w => types?.[w] === 'date', true);
+}
+/** A formula that names a date gives its text: a day all the same. */
+const namesDate = (arg: string, scope: any) => !!CTX?.types && formulaCode(arg, scope).includes('__date(');
+/** must: a condition, which cannot be answered without a counted word; a result cell may hold plain text that only looks like one. */
+function formulaValue(arg: string, scope: any, must = true): any {
+  try { return evalExpression(formulaCode(arg, scope), { __get: (p: string) => asWordValue(getter(scope)(p)), __date: (p: string) => getter(scope)(p), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p, must) }); } catch (e) { if (e instanceof NotHeldError) throw e; return undefined; }
 }
 const SMALL_FUNCS = {
   IF: (c: any, a: any, b: any) => (c ? a : b),
@@ -313,7 +325,8 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (blank(cell) || isElseCell(cell)) return true;
   if (typeof cell !== 'string') return actual === cell || String(actual) === String(cell);
   const s = cell.trim(); const u = s.toUpperCase();
-  const empty = actual === undefined || actual === null || actual === '' || (Array.isArray(actual) && !actual.length);
+  // what came to no number (the days between blank dates) goes to a caller as blank, and is blank here
+  const empty = actual === undefined || actual === null || actual === '' || Number.isNaN(actual) || (Array.isArray(actual) && !actual.length);
   // "contains" / "does not contain": a list (or text that lists codes, see textHas) has the value; plain text has the part.
   // "list has" (C IN) always reads ":" and "," as what stands between items
   const ci = s.match(/^(!?C IN|!?C TXT)\s*(.*)$/i);
@@ -366,14 +379,14 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
     case '!IN': return !list(arg).some(x => same(actual, x));
     default: {
       // dates: "is after 180 days ago", or a formula that works out a date
-      const rd = relDate(arg) || (isFormulaArg(arg, op) ? (() => { const x = formulaValue(arg, scope); return x instanceof Date ? x : null; })() : null);
-      const y = rd ? rd.getTime() : cellDay(arg); const x = rd ? toDate(actual)?.getTime() ?? null : y === null ? null : dayOf(actual);
+      const f = isFormulaArg(arg, op) ? formulaValue(arg, scope) : undefined; const rd = relDate(arg) || (f instanceof Date ? f : null);
+      const y = rd ? rd.getTime() : cellDay(arg) ?? (typeof f === 'string' && namesDate(arg, scope) ? dayOf(f) : null); const x = rd ? toDate(actual)?.getTime() ?? null : y === null ? null : dayOf(actual);
       if (rd && x === null) return false;
       if (x !== null && y !== null) {
         return op === '>' ? x > y : op === '>=' ? x >= y : op === '<' ? x < y : x <= y;
       }
       let a = num(arg);
-      if (isNaN(a) && isFormulaArg(arg, op)) a = num(formulaValue(arg, scope));
+      if (isNaN(a) && f !== undefined) a = num(f);
       const v = num(actual); if (isNaN(v) || isNaN(a)) return false;
       return op === '>' ? v > a : op === '>=' ? v >= a : op === '<' ? v < a : v <= a;
     }

@@ -518,6 +518,86 @@ mod tests {
         assert!(o["none"].is_null() && o["digits"].is_null());
     }
 
+    // the same cases as src/__tests__/date-words.test.ts of the API
+    #[test]
+    fn two_blank_dates_give_blank() {
+        let line = |n: &str, c: &str| json!({ "name": n, "code": c });
+        let step = json!({ "kind": "calc", "name": "c", "lines": [
+            line("gap", "__days(__get(\"x\"), __get(\"y\"))"),
+            line("ten", "(__days(__get(\"x\"), __get(\"y\"))) * 10"),
+            line("made", "__days(DATE(__get(\"x\")), DATE(__get(\"y\")))"),
+            line("none", "__blank(\"gap\")"),
+            line("plain", "__get(\"x\") - __get(\"y\")") ] });
+        let types = json!({ "x": "date", "y": "date" });
+        let on = |x: Value, y: Value| {
+            let row = json!({ "x": x, "y": y });
+            decide_one(step.clone(), types.clone(), row)
+        };
+        for none in [json!(null), json!("")] {
+            let o = on(none.clone(), none);
+            assert!(o["gap"].is_null() && o["ten"].is_null());
+            assert!(o["made"].is_null());
+            assert_eq!(o["none"], json!(true));
+            assert_eq!(o["plain"], json!(0));
+        }
+        for (x, y) in [
+            (json!("20250301"), json!("20250201")),
+            (json!("1/3/2025"), json!("2025-02-01")),
+            (json!(20250301), json!(20250201)),
+        ] {
+            let o = on(x, y);
+            assert_eq!(o["gap"], json!(28));
+            assert_eq!(o["ten"], json!(280));
+            assert_eq!(o["made"], json!(28));
+            assert_eq!(o["none"], json!(false));
+        }
+        let o = on(json!("20250301"), json!(null));
+        assert!(o["gap"].is_null());
+        for code in ["__days", "__date(1)", "__dates(\"x\")"] {
+            let mut p = plan();
+            let lines = json!([line("r", code)]);
+            p["steps"] = json!([{ "kind": "calc", "name": "c", "lines": lines }]);
+            assert!(topic::Plan::load(&p).is_err(), "{}", code);
+        }
+    }
+
+    /// 20250301 in a data field of type date is a day in a condition and in a result
+    #[test]
+    fn dates_in_the_cells_of_a_table() {
+        let ask = |get: &str, applied: Value, due: Value| {
+            let code = format!("{}(\"due\")", get);
+            let def = json!({
+                "hitPolicy": "FIRST_MATCH",
+                "inputs": [{ "name": "applied" }],
+                "outputs": [{ "name": "hit" }, { "name": "copy" }],
+                "rules": [
+                    { "inputs": ["> due"], "outputs": [1, "due"] },
+                    { "inputs": ["else"], "outputs": [0, "due"] }
+                ]
+            });
+            let results = json!({ "due": { "code": code, "namesWord": true } });
+            let step = json!({ "kind": "table", "name": "t", "formulas": { "due": code }, "results": results, "def": def });
+            decide_one(step, json!({}), json!({ "applied": applied, "due": due }))
+        };
+        for (applied, due, want, was) in [
+            ("2025-04-01", "20250301", 1, 0),
+            ("1/4/2025", "20250301", 1, 0),
+            ("20250401", "2025-03-01", 1, 0),
+            ("2025-02-01", "20250301", 0, 0),
+            ("20250401", "20250301", 1, 1),
+        ] {
+            let o = ask("__date", json!(applied), json!(due));
+            assert_eq!(o["hit"], json!(want), "{} after {}", applied, due);
+            assert_eq!(o["copy"], json!(due));
+            let o = ask("__get", json!(applied), json!(due));
+            assert_eq!(o["hit"], json!(was), "{} after {}", applied, due);
+        }
+        let o = ask("__date", json!("20250401"), json!(null));
+        assert_eq!(o["hit"], json!(0));
+        let o = ask("__get", json!("20250401"), json!("20250301"));
+        assert_eq!(o["copy"], json!(20250301));
+    }
+
     // the same cases as src/__tests__/decision-day.test.ts of the API
     #[test]
     fn finds_the_decision_date_like_the_api() {

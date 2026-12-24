@@ -8,6 +8,7 @@ import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
 import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
 import { hasDates, isDated, spanOf } from '../services/effective.js';
+import { dateWords } from '../services/date-words.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 import { asApproved } from './product-live.js';
@@ -67,7 +68,7 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
     if (r.settingError) { add({ kind: 'fails', name: r.name }); continue; }
     if (r.type === 'FORMULA') {
       if (!Array.isArray(d.lines)) return { why: `${r.name} is a script formula` };
-      const lines: any[] = [];
+      const lines: any[] = [], made = new Set<string>();   // a word that a line works out is what that line gives, whatever its type
       for (const l of d.lines) {
         if (l?.table && typeof l.table === 'object') return { why: `${r.name} has table lines` };
         const name = String(l?.name || '').trim(); const expr = String(l?.expr || '').trim();
@@ -76,7 +77,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         if (!expr) { lines.push({ name, code: null }); continue; }
         const blankExpr = expr.replace(/\bISBLANK\(\s*(@?[A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
         let code: string | null = null;
-        try { code = compileExpr(blankExpr, calcPaths, CALC_NAMES); } catch { code = null; }
+        try { code = dateWords(compileExpr(blankExpr, calcPaths, CALC_NAMES), w => !made.has(w) && types[w] === 'date'); } catch { code = null; }
+        made.add(name);
         if (code && /__(get|blank)\("@/.test(code)) return { why: `${r.name} uses a total over a list` };
         lines.push({ name, code });
       }
@@ -102,7 +104,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
       const compileCell = (arg: string, labels = terms) => {
         const e = labelsToPaths(String(arg), labels);
         if (/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/.test(e) || /@[A-Za-z_]/.test(e)) throw new Error('value-set columns and aggregates');
-        return compileExprWith(e, wordsSig(cellPaths, FORMULA_FUNCS), cellPaths, FORMULA_FUNCS);
+        const code = compileExprWith(e, wordsSig(cellPaths, FORMULA_FUNCS), cellPaths, FORMULA_FUNCS);
+        return dateWords(code, w => !plain && project.types?.[w] === 'date', true);   // a plain table knows no types
       };
       const scan = (cell: any) => {
         if (typeof cell !== 'string') return;

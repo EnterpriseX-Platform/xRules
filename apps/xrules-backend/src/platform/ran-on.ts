@@ -91,7 +91,7 @@ async function listsRead(lines: boolean, texts: Texts[], c: Catalogue): Promise<
   // a counted word names other words: all of these grows until nothing is added
   for (const t of all) for (const l of t.fields(c.words)) for (const w of l) if (!seen.has(w)) { seen.add(w); if (w.counts) all.push(w.counts); }
   const totals = lines && [...seen].some(w => w.counts);   // a calculation reads the lists and groups only through its totals
-  for (const w of seen) { if (lines) { out.push(mark(['word', w.path, w.type])); if (!totals) continue; } out.push(mark(['word', w.path, all.some(t => t.fields(c.words)[0].has(w)) && w.term, w.aggregate ?? null])); if (w.valueSetId && c.sets.some(s => s.id === w.valueSetId)) out.push(mark(['list', w.path, await c.rowsOf(w.valueSetId)])); }
+  for (const w of seen) { if (lines) { out.push(mark(['word', w.path, w.type])); if (!totals) continue; } out.push(mark(['word', w.path, all.some(t => t.fields(c.words)[0].has(w)) && w.term, w.aggregate ?? null, ...(!lines && w.type === 'date' ? [w.type] : [])])); if (w.valueSetId && c.sets.some(s => s.id === w.valueSetId)) out.push(mark(['list', w.path, await c.rowsOf(w.valueSetId)])); }
   if ((!lines || totals) && all.some(t => t.groups)) for (const g of c.groups) if (all.some(t => t.names(g.by))) out.push(g.mark);
   return out.sort();
 }

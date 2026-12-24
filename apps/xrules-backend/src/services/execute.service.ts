@@ -10,6 +10,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, isNoting, notedAs, noting } from './table-eval.js';
 import { assertInForce, linesInForce } from './effective.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
+import { dateWords } from './date-words.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
 import { approvedCatalogue, approvedWords, calledWith } from '../platform/product-live.js';
@@ -21,6 +22,8 @@ import { onRuleDay } from '../platform/decision-day.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
+/** The type of each data field, by its path. */
+const typesOf = (words: any[]): Record<string, string> => Object.fromEntries(words.map(w => [String(w.path || ''), String(w.type || '').toLowerCase()]));
 /** The project's reason codes, for tables whose lines add reasons. rule: the one that runs, when it was called and has its own approval. */
 export async function reasonCatalogue(projectId: string, rule?: any) {
   const called = await calledWith(rule); if (called) return called.base;
@@ -28,13 +31,13 @@ export async function reasonCatalogue(projectId: string, rule?: any) {
   const approved = approvedCatalogue(projectId); if (approved) return approved;
   const [list, words, sets] = await Promise.all([
     prisma.reasonCode.findMany({ where: { projectId, deletedAt: null }, select: { code: true, text: true, outcome: true, result: true, priority: true } }),
-    prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, aggregate: true, valueSetId: true } }).catch(() => [] as any[]),
+    prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true } }).catch(() => [] as any[]),
     prisma.valueSet.findMany({ where: { projectId, deletedAt: null } }).catch(() => [] as any[]),
   ]);
   // aggregate words and value sets travel with the catalogue to the table evaluator
   // an approved rule that answers a caller by itself: what is missing in its lists is an error, as in a product
   const strict = isServing() && await (await import('./governance.service.js')).reviewRequired(projectId);
-  const project = { ...(strict && { strict }), aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })) };
+  const project = { ...(strict && { strict }), aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })), types: typesOf(words as any[]) };
   for (const w of words as any[]) {
     if (w.aggregate) project.aggs[w.path] = w.aggregate;
     const vs = w.valueSetId && (sets as any[]).find(s => s.id === w.valueSetId);
@@ -209,7 +212,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
   const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
-  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === ''; } };
+  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === '' || Number.isNaN(x); } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     at = { line: i + 1, word: name };
@@ -238,7 +241,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (dep) { waits(name, i, dep); return; }
     try {
       const from = copiedWord(code); const copy = from !== null && isText(from);
-      const v = copy ? raw(from) : evalExpression(textArgs(code), scope);
+      const v = copy ? raw(from) : evalExpression(textArgs(dateWords(code, w => !made.has(w) && types[w] === 'date')), scope);
       if (copy) copies.add(name); else copies.delete(name);
       made.add(name); ctx[name] = v; out[name] = v; totals.changed(name);
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
@@ -263,7 +266,7 @@ async function loadWordPaths(projectId: string): Promise<string[]> {
   const ws = await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, type: true, aggregate: true } }).catch(() => [] as any[]);
   // the totals over lists, with the groups their filters may name
   const project = ws.some((w: any) => w.aggregate) ? ((await reasonCatalogue(projectId)) as any).project : undefined;
-  return Object.assign(ws.map((w: any) => w.path), { ...(project && { project }), types: Object.fromEntries(ws.map((w: any) => [w.path, String(w.type || '').toLowerCase()])) });
+  return Object.assign(ws.map((w: any) => w.path), { ...(project && { project }), types: typesOf(ws) });
 }
 
 function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
@@ -306,8 +309,8 @@ function treeCondition(c: any, input: any): boolean {
     case 'BTW LO': return n > lo && n <= hi;
     case 'BTW RO': return n >= lo && n < hi;
     case '!BTW': return !(n >= lo && n <= hi);
-    case 'NULL': return v == null || v === '';
-    case '!NULL': return !(v == null || v === '');
+    case 'NULL': return v == null || v === '' || Number.isNaN(v);
+    case '!NULL': return !(v == null || v === '' || Number.isNaN(v));
     case 'C TXT': return String(v ?? '').includes(String(c.value ?? ''));
     case 'C IN': return Array.isArray(v) && v.some(x => eq(x, c.value));
     case '!C IN': return !(Array.isArray(v) && v.some(x => eq(x, c.value)));

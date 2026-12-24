@@ -204,7 +204,7 @@ fn span_of(v: Option<&Value>) -> Span {
 }
 fn gets(e: &E, out: &mut Vec<String>) {
     match e {
-        E::Get(p) => out.push(p.clone()),
+        E::Get(p) | E::Date(p) => out.push(p.clone()),
         E::Call(_, a) | E::Arr(a) => a.iter().for_each(|x| gets(x, out)),
         E::Not(x) | E::Neg(x) | E::Pos(x) | E::Member(x, _) => gets(x, out),
         E::Bin(_, a, b) | E::And(a, b) | E::Or(a, b) | E::Index(a, b) => {
@@ -798,7 +798,7 @@ impl<'a> Scope for CalcScope<'a> {
     }
     fn blank(&self, p: &str) -> bool {
         let x = self.raw(p);
-        x.is_nullish() || x.is_empty_str()
+        x.is_nullish() || x.is_empty_str() || matches!(x, V::F(f) if f.is_nan())
     }
     fn assign_ctx(&self, name: &str) -> (V, String) {
         let all = self.merged();

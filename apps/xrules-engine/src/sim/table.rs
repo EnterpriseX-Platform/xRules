@@ -442,9 +442,12 @@ impl<'a> Scope for CellScope<'a> {
     fn get(&self, p: &str) -> V {
         as_word_value(getter(self.input, p), None)
     }
+    fn date(&self, p: &str) -> V {
+        getter(self.input, p)
+    }
     fn blank(&self, p: &str) -> bool {
         let x = getter(self.input, p);
-        x.is_nullish() || x.is_empty_str()
+        x.is_nullish() || x.is_empty_str() || matches!(x, V::F(f) if f.is_nan())
     }
     fn today(&self) -> f64 {
         self.today
@@ -548,6 +551,8 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 V::U | V::N => true,
                 V::S(x) => x.is_empty(),
                 V::A(x) => x.is_empty(),
+                // what came to no number goes to a caller as blank
+                V::F(x) => x.is_nan(),
                 _ => false,
             };
             match kind.as_ref() {
@@ -598,16 +603,17 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 Kind::Rel {
                     op, rel, f, day, n, ..
                 } => {
-                    let rd = rel.map(|r| rel_to_time(r, sc.today)).or_else(|| {
-                        f.as_ref().and_then(|e| {
-                            if let V::D(t) = formula_value(e, sc) {
-                                Some(t)
-                            } else {
-                                None
-                            }
-                        })
+                    let made = f.as_ref().map(|e| formula_value(e, sc));
+                    let mut rd = rel.map(|r| rel_to_time(r, sc.today));
+                    if let (None, Some(V::D(t))) = (rd, &made) {
+                        rd = Some(*t);
+                    }
+                    // a formula that names a date gives its text: a day all the same
+                    let named = day.or_else(|| match (&made, f) {
+                        (Some(v @ V::S(_)), Some(e)) if expr::names_date(e) => day_of(v),
+                        _ => None,
                     });
-                    let days = match (rd, *day) {
+                    let days = match (rd, named) {
                         (Some(y), _) => match js::to_date(actual) {
                             Some(x) => Some((x, y)),
                             None => return false,
@@ -625,8 +631,8 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     }
                     let mut a = *n;
                     if a.is_nan() {
-                        if let Some(e) = f {
-                            a = tnum(&formula_value(e, sc));
+                        if let Some(v) = &made {
+                            a = tnum(v);
                         }
                     }
                     let v = tnum(actual);
