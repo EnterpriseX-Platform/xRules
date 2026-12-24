@@ -48,16 +48,27 @@ export const dayFor = async (projectId: string, input: any, set: DaySettings, o:
 /** Runs a rule with the day of the product it belongs to, unless it is part of a run that has a day. */
 export async function onRuleDay<T>(rule: any, input: any, fn: () => Promise<T>): Promise<T> {
   if (runDay()) return fn();
-  return onDay(await dayFor(rule.projectId, input, (rule.topicId && await settingsAt(rule)) || {}), fn);
+  // a case that names its day needs nothing of the product
+  const own = toDate(decisionDateIn(input));
+  return onDay(own ? { asOf: own, by: 'case' } : await dayFor(rule.projectId, input, (rule.topicId && await settingsAt(rule)) || {}), fn);
 }
-/** A flow of a case that names its day hands that day on to what it calls, whatever it sends along. */
+/** A flow of a case that names its day hands that day on to what it calls, whatever it sends along. The flow of an API gets the parts of the
+ *  call: the case is in its body, or in its query. */
 export function onFlowDay<T>(input: any, fn: () => T): T {
-  const own = runDay() ? null : toDate(decisionDateIn(input)); return own ? onDay({ asOf: own, by: 'case' }, fn) : fn();
+  const call = input && typeof input === 'object' && ['params', 'query', 'body'].every(k => k in input);
+  const own = runDay() ? null : toDate((call ? [input, input.body, input.query] : [input]).map(decisionDateIn).find(Boolean)); return own ? onDay({ asOf: own, by: 'case' }, fn) : fn();
 }
 /** What a caller gets of the settings is approved with the product: read again when its approved copy was written again. When they cannot be read
  *  there is no answer: without them the rule would go on with today. */
 const approved = new Map<string, DaySettings | null>();
-async function settingsAt(rule: { topicId: string; projectId: string }): Promise<DaySettings | null> {
+/** The cases of a list ask at the same moment: they share one read, and the next call reads again. */
+const reading = new Map<string, Promise<DaySettings | null>>();
+function settingsAt(rule: { topicId: string; projectId: string }): Promise<DaySettings | null> {
+  const kept = memoryOf(reading); const key = `${isServing()} ${rule.projectId} ${rule.topicId}`; let v = kept.get(key);
+  if (!v) kept.set(key, v = readSettings(rule).finally(() => { kept.delete(key); }));
+  return v;
+}
+async function readSettings(rule: { topicId: string; projectId: string }): Promise<DaySettings | null> {
   const where = { id: rule.topicId, projectId: rule.projectId };
   const t = await prisma.topic.findFirst({ where, select: { settings: true, approvedVersion: true, updatedAt: true } }); if (!t) return null;
   const live: DaySettings | null = t.settings as any; if (!isServing() || !t.approvedVersion) return live;
