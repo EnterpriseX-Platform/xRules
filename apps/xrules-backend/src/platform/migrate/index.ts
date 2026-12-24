@@ -12,6 +12,7 @@ import { strategyXml } from './strategy-xml.js';
 import { blaze, pega } from './planned.js';
 import { casesFrom, excel, isWorkbook, workbookText } from './excel.js';
 import { getPath, sameValue, tally, type Checked } from './reconcile.js';
+import { FIELDS_MAX } from './pairing.js';
 import { decisionDateIn } from '../../services/table-eval.js';
 import { dayOf, timeOf } from '../shadow.js';
 import { zoneOf, type Zone } from '../decision-day.js';
@@ -60,7 +61,7 @@ async function previewOf(body: FileBody) {
   return { importer: { key: imp.key, name: imp.name }, name: plan.name, summary: summary(plan), report: plan.report,
     topics: plan.topics.map(t => ({ name: t.name, steps: t.steps.map(s => ({ name: s.name, rules: s.rules.map(r => ({ name: r.name, type: r.type })) })) })),
     reference: (plan.reference || []).map(r => ({ name: r.name, type: r.type, rows: r.definition?.rules?.length || 0 })),
-    ...(plan.tables && { tables: plan.tables }), cases: plan.cases?.length || 0 };
+    ...(plan.tables && { tables: plan.tables }), ...(plan.fields?.length && { fields: plan.fields.slice(0, FIELDS_MAX), fieldsLeft: Math.max(0, plan.fields.length - FIELDS_MAX) }), cases: plan.cases?.length || 0 };
 }
 
 /** Create a new project from a file: words, reasons, a steps topic per plan topic, reference tables, and the report. */

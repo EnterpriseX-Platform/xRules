@@ -63,10 +63,11 @@ export async function reportWorkbook(topicId: string, user: AuthUser): Promise<{
   const t = await topicOf(topicId); const p: any = await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const { areaOf, assertCapable } = await import('../../services/access.service.js');
   await assertCapable(user, 'export_data', { ...(await areaOf('topic', t.id)), resourceType: 'topic', resourceId: t.id }); const m = t.settings?.migration, c = t.settings?.migrationCompare; if (!m) throw new ValidationError('This product was not imported');
   const signed = (await signOffs([t], p.workspaceId)).get(t.id)!, last = signed[0]; const wb = new (await import('exceljs')).default.Workbook(); const time = (v: any) => (v ? new Date(v) : '');
+  const differ: any[] = (c?.rows || []).filter((r: any) => r.error || r.diffs?.length);
   sheet(wb, 'Summary', ['Conversion report', ''], [
     ['Product', t.name], ['Project', p.name], ['File', m.file], ['Read as', m.importerName], ['Imported at', time(m.at)], ['Imported by', m.by],
     ['Parts mapped', m.summary?.mapped], ['Parts partly mapped', m.summary?.partial], ['Parts not mapped', m.summary?.unmapped],
-    ...(c ? [['Compared at', time(c.at)], ['Cases', c.cases], ['Cases not run', c.left || 0], ['Cases with every result the same', c.casesAllPass], ['Results compared', c.checks], ['Results the same', c.pass], ['Share the same', share(c.pass, c.checks)]] : [['Compared at', 'Not compared']]),
+    ...(c ? [['Compared at', time(c.at)], ['Cases', c.cases], ['Cases not run', c.left || 0], ['Cases with every result the same', c.casesAllPass], ['Cases listed under Differences', differ.length >= 500 ? 'The first 500' : differ.length], ['Results compared', c.checks], ['Results the same', c.pass], ['Share the same', share(c.pass, c.checks)]] : [['Compared at', 'Not compared']]),
     ['Sign-off', !last ? 'Not signed off' : `${DECISION[last.decision] || ''}${last.current ? '' : ', the results changed since'}`],
   ], 34);
   sheet(wb, 'Elements', ['In the file', 'Kind', 'Became', 'Status', 'Note'], (m.report || []).map((r: any) => [r.source, r.kind, r.target === '-' ? '' : r.target, STATUS[r.status] || r.status, r.note]), 30);
@@ -75,7 +76,6 @@ export async function reportWorkbook(topicId: string, user: AuthUser): Promise<{
     sheet(wb, 'By result', ['Result', 'Compared', 'Same', 'Different'], Object.entries<any>(c.byField || {}).map(([f, x]) => [f, x.total, x.pass, x.total - x.pass]));
     if (c.byRule) sheet(wb, 'By rule', ['Rule', 'Cases', 'Compared', 'Same', 'Different', 'Cases with an error'], c.byRule.map((r: any) => [r.name, r.cases, r.checks, r.pass, r.checks - r.pass, r.failed]));
     if (c.byReason?.length) sheet(wb, 'By reason', ['Reason', 'Both', 'Old system only', 'XRules only', 'Rule'], c.byReason.map((r: any) => [r.code, r.both, r.onlyOld, r.onlyNew, r.rule]));
-    const differ = (c.rows || []).filter((r: any) => r.error || r.diffs?.length);
     sheet(wb, 'Differences', ['Case', 'Result', 'Old system', 'XRules'], differ.flatMap((r: any) => (r.error ? [[r.name, 'No decision', '', r.error]] : r.diffs.map((d: any) => [r.name, d.field, d.want, d.got]))));
   }
   if (await prisma.shadowRun.findUnique({ where: { topicId: t.id }, select: { id: true } })) await (await import('../shadow.js')).differencesSheet(wb, t.id, undefined, 'Beside the old system');

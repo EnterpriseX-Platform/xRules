@@ -11,6 +11,7 @@ r.use(authMiddleware);
 
 r.get('/importers', h(async () => (await M()).importers()));
 r.post('/preview', h(async req => (await M()).preview(req.body || {}, req.user, req.tenant)));
+r.post('/pairs', h(async req => (await import('../platform/migrate/pairing.js')).pairs(req.body || {}, req.user)));
 r.post('/import', h(async req => (await M()).importFile(req.body || {}, req.user, req.tenant), 201));
 r.get('/projects/:projectId', h(async req => (await M()).projectMigration(req.params.projectId, req.user)));
 r.post('/topics/:topicId/compare', h(async req => (await M()).compare(req.params.topicId, req.body || {}, req.user)));

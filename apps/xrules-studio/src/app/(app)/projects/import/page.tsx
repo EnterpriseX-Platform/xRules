@@ -11,11 +11,12 @@ import { PageHead, Btn, Notice, Tag, Table, Td, Input, Panel, DropZone, fileToBa
 import { api, downloadFile } from '@/lib/api';
 import { Empty, TabRow } from '@/components/ui/frame';
 import { MoreOptions } from '@/components/pipeline/MoreOptions';
+import { Pairing, type LegacyField } from './Pairing';
 import { SignOff, type Signed } from './SignOff';
 import { TablesFound, type TableRead, type Told } from './TablesFound';
 
 type Row = { source: string; kind: string; target: string; status: 'mapped' | 'partial' | 'unmapped' | 'not run'; note?: string };
-type Preview = { importer: { key: string; name: string }; name: string; summary: any; report: Row[]; topics: { name: string; steps: { name: string; rules: { name: string; type: string }[] }[] }[]; reference: { name: string; rows: number }[]; tables?: TableRead[]; cases?: number };
+type Preview = { importer: { key: string; name: string }; name: string; summary: any; report: Row[]; topics: { name: string; steps: { name: string; rules: { name: string; type: string }[] }[] }[]; reference: { name: string; rows: number }[]; tables?: TableRead[]; fields?: LegacyField[]; fieldsLeft?: number; cases?: number };
 type Imported = { projectId: string; topics: { topicId: string; name: string; rules: number }[]; summary: any };
 type ByRule = { ruleId: string | null; name: string; kind: 'rule' | 'flow' | null; cases: number; checks: number; pass: number; failed: number; lines: { line: number; differences: number }[] };
 type ByReason = { code: string; both: number; onlyOld: number; onlyNew: number; rule: string | null };
@@ -110,6 +111,12 @@ export default function ImportPage() {
           <h2 className="text-[20px] leading-7 mb-3">Tables{p.cases ? ` · ${p.cases} test cases` : ''}</h2>
           <TablesFound tables={p.tables} told={told} busy={preview.isPending} onTell={t => look(now({ told: t }), () => setTold(t))} />
         </section>
+      )}
+
+      {open && projectId && file && p?.fields && p.fields.length > 0 && !p.tables && (
+        // what was chosen belongs to one file and one map
+        <Pairing key={`${file.name}:${file.size}:${JSON.stringify(fieldMap?.map)}`} projectId={projectId} fields={p.fields} left={p.fieldsLeft} map={fieldMap?.map} busy={preview.isPending}
+          onUse={map => look(now({ map }), () => setFieldMap(map && { name: fieldMap?.name || 'paired below', map }))} />
       )}
 
       {(p || sum) && (
