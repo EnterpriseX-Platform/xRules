@@ -1,8 +1,36 @@
-# XRules Helm values — sensible defaults for a small self-hosted deployment.
+# XRules Helm values. The defaults make a small installation with secrets of its own; docs/deployment/docker.md, "Kubernetes",
+# has the steps. The images are not published: build them from deploy/docker, push them to a registry of yours and name it here.
 
 global:
+  imageRegistry: ""          # e.g. registry.example.com; put in front of every image of XRules
   imagePullPolicy: IfNotPresent
+  imagePullSecrets: []       # [{ name: my-registry }]
   storageClass: ""
+
+# What kind of place this is: UAT, QA, DEV … A name that starts with "prod" makes the Studio read-only.
+environment: UAT
+timeZone: Asia/Bangkok
+
+# The address people use, without a path. Empty = made from ingress.host when the ingress is on.
+publicUrl: ""
+
+# ---- Secrets ----
+# Empty values are made at the first install, kept in the Secret <release>-secrets and left alone by every upgrade. Nothing prints
+# them. This needs a helm that can read the cluster: with "helm template", Argo CD or another tool that only renders, new values
+# would be made every time, so make the Secret yourself and name it here (keys: docs/deployment/docker.md, "Kubernetes").
+existingSecret: ""
+jwt:
+  secret: ""
+  refreshSecret: ""
+encryption:
+  connectionKey: ""          # encrypts the passwords of connections; with another value the stored ones cannot be read
+# true: the backend does not start with a published or missing secret; false: it starts with a warning
+strictSecrets: false
+
+# The first administrator, made when the address has no account yet. The password is in the Secret, key ADMIN_PASSWORD.
+admin:
+  email: admin@example.com
+  password: ""
 
 postgres:
   enabled: true
@@ -11,12 +39,18 @@ postgres:
     size: 20Gi
   user: xrules
   database: xrulesdb
-  # Required: set via `--set postgres.password=...` or sealed secret.
+  # Written into the database when it is first made; changing it here alone locks XRules out.
   password: ""
+  # enabled: false needs the address of your own: postgresql://user:password@host:5432/database?sslmode=require
+  externalUrl: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { memory: 1Gi }
+  podSecurityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: { type: RuntimeDefault } }
 
 engine:
   image:
-    repository: ghcr.io/hacka/xrules-engine
+    repository: xrules/engine
     tag: ""        # defaults to chart appVersion
   replicas: 1
   resources:
@@ -27,21 +61,35 @@ engine:
     httpPort: 50051
     grpcPort: 50060
 
-backend:
+# Trains and scores models. It has no sign-in of its own; the network policy lets only the backend in.
+ml:
+  enabled: true
   image:
-    repository: ghcr.io/hacka/xrules-backend
+    repository: xrules/ml
     tag: ""
   replicas: 1
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
-    limits:   { cpu: 2000m, memory: 1Gi }
+    requests: { cpu: 100m, memory: 512Mi }
+    limits:   { cpu: 2000m, memory: 2Gi }
+  networkPolicy: true
+
+backend:
+  image:
+    repository: xrules/backend
+    tag: ""
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits:   { cpu: 2000m, memory: 2Gi }
   service:
     type: ClusterIP
     port: 4000
+  # Other settings (docs/self-hosting.md), as in a pod: [{ name: XRULES_OUTBOUND_PRIVATE, value: deny }]
+  extraEnv: []
 
 studio:
   image:
-    repository: ghcr.io/hacka/xrules-studio
+    repository: xrules/studio
     tag: ""
   replicas: 1
   resources:
@@ -51,21 +99,42 @@ studio:
     type: ClusterIP
     port: 3000
 
+# Sign-in for several applications with the accounts of XRules (OpenID Connect). Needs the ingress with TLS, or publicUrl.
+identity:
+  enabled: false
+  image:
+    repository: xrules/identity
+    tag: ""
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits:   { cpu: 1000m, memory: 384Mi }
+  operatorCode: required     # second step for administrators: required | optional | off
+
+# Sign-in through a provider of your own; not used with identity.enabled
+sso:
+  issuer: ""
+  clientId: ""
+  clientSecret: ""
+  label: ""
+
+# The pages of the Studio call the API under /_studio on the same host, so without this ingress a proxy of yours needs the paths
+# in docs/deployment/docker.md, "Behind a reverse proxy". Written for ingress-nginx.
 ingress:
   enabled: false
   className: nginx
   host: xrules.example.com
+  annotations: {}            # e.g. cert-manager.io/cluster-issuer: letsencrypt
   tls:
     enabled: false
     secretName: xrules-tls
 
-# Required secrets — generate fresh values per deployment.
-# Use `--set` or a values overlay; do NOT commit real secrets to Git.
-jwt:
-  secret: ""
-encryption:
-  connectionKey: ""
-
 llm:
   openaiKey:    ""
   anthropicKey: ""
+  baseUrl:      ""           # an address that speaks the OpenAI protocol
+  model:        ""
+  apiKey:       ""
+
+# Pods of XRules itself; the images have a user of their own without root rights
+podSecurityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }

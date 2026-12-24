@@ -1,0 +1,17 @@
+{{- $url := include "xrules.publicUrl" . }}
+{{- if $url }}
+XRules is at {{ $url }} when its pods are ready:
+{{- else }}
+XRules has no address yet: turn the ingress on, or give your own proxy the paths in docs/deployment/docker.md, "Behind a reverse proxy".
+Its pods:
+{{- end }}
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+The first administrator is {{ .Values.admin.email }}. The password is in the Secret {{ include "xrules.secretName" . }}, key ADMIN_PASSWORD, if it was made for this
+release. Change it after the first sign-in. Keep a copy of that Secret in a safe place: without its CONNECTION_ENC_KEY the
+stored passwords of connections cannot be read.
+{{- if hasPrefix "http://" $url }}
+
+The address has no TLS, so passwords cross the network in the clear. See ingress.tls in values.yaml.
+{{- end }}
