@@ -5,7 +5,7 @@
 // attestation of compliance with any regulation.
 import ExcelJS from 'exceljs';
 import { prisma } from '../config/database.js';
-import { LIVE_SQL } from './decision-record.js';
+import { LIVE, LIVE_SQL, ofProjects } from './decision-record.js';
 import { cleaned } from './retention.js';
 import { checksText, moveText } from './move-notes.js';
 import { NotFoundError } from '../utils/errors.js';
@@ -106,6 +106,10 @@ export async function collect(projectId: string, { from, to }: Period) {
     x.avgMs = Math.round((x.avgMs * x.total + v.avg_ms * v.n) / (x.total + v.n)); x.total += v.n; x.outcomes.push({ outcome: String(v.outcome), n: v.n }); products.set(v.product, x);
   }
 
+  // which program made them, and from when to when: an older record does not name it
+  const ran = await prisma.execution.groupBy({ by: ['programVersion'], where: { ...ofProjects([projectId]), ...LIVE, createdAt: range }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } });
+  const programs = ran.map(r => ({ version: r.programVersion ?? 'Not recorded', decisions: r._count._all, first: iso(r._min.createdAt), last: iso(r._max.createdAt) })).sort((a, b) => String(a.first).localeCompare(String(b.first)));
+
   // 5. model inventory: trained / PMML / LLM models and scorecards
   const models = await prisma.model.findMany({ where: { projectId }, include: { versions: { select: { version: true, status: true, report: true, trainedAt: true, publishedAt: true, createdById: true }, orderBy: { version: 'desc' } } }, orderBy: { name: 'asc' } });
   const cards = (await prisma.rule.findMany({ where: { projectId, library: true } as any, orderBy: { name: 'asc' } })).filter((r: any) => r.outputSchema?.['x-contract']);
@@ -141,7 +145,7 @@ export async function collect(projectId: string, { from, to }: Period) {
     releases: releases.map(r => ({ name: r.name, status: r.status, by: r.createdBy?.email || '', created: iso(r.createdAt), environments: r.pinnedIn.map(e => e.name).join(', '), description: r.description || '' })),
     releaseEvents, breakGlass: sessions, breakGlassEvents: sessionEvents,
     decisions: [...products.values()].sort((a, b) => b.total - a.total),
-    inventory, alerts,
+    programs, inventory, alerts,
   };
 }
 export type Pack = Awaited<ReturnType<typeof collect>>;
@@ -223,6 +227,7 @@ const SHEETS = (pack: Pack): [string, string[], any[][]][] => [
   ['Break-glass', ['Requested', 'Who', 'Reason', 'Ticket', 'Started', 'Ended', 'Confirmed by', 'Status', 'Actions in session'],
     pack.breakGlass.map(s => [day(s.requested), s.who, s.reason, s.ticket, day(s.started), day(s.ended), s.confirmedBy, s.status, s.actions])],
   ['Decisions', ['Product', 'Outcome', 'Decisions', 'Share', 'Average ms'], pack.decisions.flatMap(d => d.outcomes.map(o => [d.product, o.outcome, o.n, d.total ? Number((o.n / d.total).toFixed(4)) : 0, d.avgMs]))],
+  ['Program versions', ['Version', 'Decisions', 'First', 'Last'], (pack.programs || []).map(v => [v.version, v.decisions, day(v.first), day(v.last)])],
   ['Model inventory', ['Kind', 'Name', 'Code', 'Type', 'Owner', 'Status', 'Versions', 'Live version', 'Validation', 'Metrics'],
     pack.inventory.map(i => [i.kind, i.name, i.slug, i.type, i.owner, i.status, i.versions, i.liveVersion ?? '', i.validation, i.metrics])],
   ['Alerts', ['Raised', 'Alert', 'Metric', 'Value', 'Threshold', 'Message', 'Status', 'Resolved', 'Acknowledged by'],
@@ -334,6 +339,7 @@ export function toPdf(pack: Pack) {
     pack.breakGlass.map(x => [day(x.requested), x.who, x.reason, x.ticket, day(x.started), day(x.ended), x.confirmedBy, x.status, x.actions]), [10, 14, 20, 8, 10, 10, 14, 7, 5]);
   d.h2('5. Decision volumes and outcomes per product');
   d.table(['Product', 'Outcome', 'Decisions', 'Share', 'Average ms'], pack.decisions.flatMap(p => p.outcomes.map(o => [p.product, o.outcome, o.n, p.total ? `${((o.n / p.total) * 100).toFixed(1)}%` : '', p.avgMs])), [30, 24, 10, 10, 10]);
+  if (pack.programs?.length) d.table(['Program version', 'Decisions', 'First', 'Last'], pack.programs.map(v => [v.version, v.decisions, day(v.first), day(v.last)]), [30, 10, 14, 14]);
   d.h2('6. Model inventory and validation status');
   d.table(['Kind', 'Name', 'Code', 'Owner', 'Status', 'Live version', 'Validation', 'Metrics'],
     pack.inventory.map(i => [i.kind, i.name, i.slug, i.owner, i.status, i.liveVersion ?? '-', i.validation, i.metrics]), [8, 18, 14, 12, 8, 7, 22, 16]);

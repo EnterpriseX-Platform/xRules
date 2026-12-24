@@ -9,6 +9,7 @@ import { startScheduler } from './data/dataflow.service.js';
 import { startWorkers, stopWorkers } from './platform/queue.js';
 import { stopCleaner } from './platform/retention.js';
 import { startTriggerScheduler } from './platform/triggers.js';
+import { PROGRAM_VERSION } from './utils/version.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
 import './platform/dashboards.js';
@@ -44,8 +45,8 @@ app.use(async (req, _res, next) => {
 
 // Health check
 app.get('/health', (_req, res) => {
-  if ((app.get('draining') as (() => boolean) | undefined)?.()) { res.status(503).json({ status: 'draining', service: 'xrules-backend' }); return; }
-  res.json({ status: 'ok', service: 'xrules-backend', timestamp: new Date().toISOString() });
+  if ((app.get('draining') as (() => boolean) | undefined)?.()) { res.status(503).json({ status: 'draining', service: 'xrules-backend', version: PROGRAM_VERSION }); return; }
+  res.json({ status: 'ok', service: 'xrules-backend', version: PROGRAM_VERSION, timestamp: new Date().toISOString() });
 });
 
 // Webhook triggers: the address says which organization (POST /hooks/{slug} alone stays in the routes for earlier callers)

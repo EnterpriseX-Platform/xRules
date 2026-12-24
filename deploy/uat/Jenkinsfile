@@ -25,7 +25,8 @@ pipeline {
                         docker.withRegistry('https://registry.nipa.cloud', env.DOCKER_CREDENTIALS_ID) {
                             parts.each { p ->
                                 def img = "${params.DOCKER_IMAGE_NAME}:xrules-${p}.${params.VERSION}"
-                                sh "docker build --platform=linux/amd64 -f deploy/uat/${p}.Dockerfile -t ${img} ."
+                                def args = p in ['api', 'engine'] ? "--build-arg XRULES_VERSION=${params.VERSION}" : ''
+                                sh "docker build --platform=linux/amd64 ${args} -f deploy/uat/${p}.Dockerfile -t ${img} ."
                                 sh "docker push ${img}"
                                 sh "docker rmi ${img} || true"
                             }

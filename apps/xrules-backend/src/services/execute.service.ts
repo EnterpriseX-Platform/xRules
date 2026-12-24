@@ -17,6 +17,7 @@ import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../plat
 import { leaveOut, rehearsing } from '../platform/reach-out.js';
 import { memoryOf } from '../platform/fresh.js';
 import { assertProjectAccess } from './_access.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 export { asWordValue };
 
 /** The project's reason codes, for tables whose lines add reasons. rule: the one that runs, when it was called and has its own approval. */
@@ -457,7 +458,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const execution = await prisma.execution.create({
       data: {
-        targetType, ruleId: rule.id,
+        targetType, ruleId: rule.id, programVersion: PROGRAM_VERSION,
         ruleVersion: rule.version,
         input: input as object,
         output: (output ?? undefined) as object,
@@ -490,7 +491,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const failed = await prisma.execution.create({
       data: {
-        targetType, ruleId: rule.id,
+        targetType, ruleId: rule.id, programVersion: PROGRAM_VERSION,
         ruleVersion: rule.version,
         input: input as object,
         status: 'FAILED',

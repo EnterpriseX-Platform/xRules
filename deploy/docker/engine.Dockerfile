@@ -21,6 +21,9 @@ COPY --from=build /app/target/release/xrules-engine /usr/local/bin/xrules-engine
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD wget -qO- http://127.0.0.1:50051/api/v1/health || exit 1
 
+# the program says which one it is (/health)
+ARG XRULES_VERSION=
+ENV XRULES_VERSION=$XRULES_VERSION
 EXPOSE 50051 50060
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["/usr/local/bin/xrules-engine"]

@@ -26,6 +26,9 @@ WORKDIR /app/apps/xrules-backend
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD wget -qO- http://localhost:4000/health || exit 1
 
+# the program says which one it is (/health, and in every decision it records)
+ARG XRULES_VERSION=
+ENV XRULES_VERSION=$XRULES_VERSION
 EXPOSE 4000
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/index.js"]

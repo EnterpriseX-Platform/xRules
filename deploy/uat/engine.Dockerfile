@@ -11,6 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV TZ=Asia/Bangkok PORT=50051 GRPC_PORT=50060 RUST_LOG=info
 COPY --from=build /src/target/release/xrules-engine /usr/local/bin/xrules-engine
 USER app
+# the program says which one it is (/health)
+ARG XRULES_VERSION=
+ENV XRULES_VERSION=$XRULES_VERSION
 EXPOSE 50051 50060
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/xrules-engine"]

@@ -12,6 +12,7 @@ import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { countedCalls, counting, noCalls, productOfFlow, type OutsideCalls } from './outside-calls.js';
 import { AppError } from '../utils/errors.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
 type Artifact = { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string };
@@ -96,7 +97,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
       id: recordId, flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
       findings: findings ?? undefined, lineage: Object.keys(lineage).length ? lineage : undefined,
       status: error ? 'FAILED' : 'SUCCESS', error, duration: ms,
-      environment: process.env.XRULES_ENV || null,
+      environment: process.env.XRULES_ENV || null, programVersion: PROGRAM_VERSION,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
       apiKeyId: o.record.apiKeyId, ipAddress: o.record.ip, userAgent: o.record.ua,
       ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0),
@@ -123,7 +124,7 @@ async function maybeChallenger(projectId: string, flowId: string, input: any, ch
   const r = await underRecord(null, () => counting(noCalls(), () => runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth })));
   await prisma.execution.create({ data: {
     flowId, flowVersion: r.version, input: input ?? {}, output: r.output ?? undefined, status: r.error ? 'FAILED' : 'SUCCESS', error: r.error, duration: r.ms,
-    targetType: 'challenger', lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)), ...(r.calls && { calls: r.calls }) } as any,
+    targetType: 'challenger', programVersion: PROGRAM_VERSION, lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)), ...(r.calls && { calls: r.calls }) } as any,
   } });
 }
 

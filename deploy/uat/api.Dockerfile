@@ -17,6 +17,9 @@ COPY --from=build --chown=app:app /app/node_modules /app/node_modules
 COPY --from=build --chown=app:app /app/apps/xrules-backend /app/apps/xrules-backend
 WORKDIR /app/apps/xrules-backend
 USER app
+# the program says which one it is (/health, and in every decision it records)
+ARG XRULES_VERSION=
+ENV XRULES_VERSION=$XRULES_VERSION
 EXPOSE 4000
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]

@@ -9,6 +9,7 @@ import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import { DECISIONS, ofProjects } from '../platform/decision-record.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { PROGRAM_VERSION, versionOf } from '../utils/version.js';
 
 const AUDIT = 'platform-audit';
 export type Entry = { id: string; userId: string; email: string; reason: string; ticket: string; minutes: number; status: 'PENDING' | 'ACTIVE' | 'ENDED' | 'EXPIRED';
@@ -100,14 +101,14 @@ export async function updateTenant(code: string, body: any, actor: { userId: str
 export async function health() {
   const t0 = Date.now(); let db = 'ok'; let dbMs = 0;
   try { await prisma.$queryRawUnsafe('SELECT 1'); dbMs = Date.now() - t0; } catch { db = 'down'; }
-  let engine = 'ok'; let engineMs = 0; const t1 = Date.now();
-  try { await axios.get(`${env.engineHubUrl}/api/v1/health`, { timeout: 3000 }); engineMs = Date.now() - t1; } catch { engine = 'down'; }
+  let engine = 'ok'; let engineVersion: string | null = null; let engineMs = 0; const t1 = Date.now();
+  try { const said = await axios.get(`${env.engineHubUrl}/api/v1/health`, { timeout: 3000 }); engineMs = Date.now() - t1; engineVersion = versionOf(said.data?.version); } catch { engine = 'down'; }
   const [ready, running, failed, calls5, errors60] = await Promise.all([
     prisma.queueJob.count({ where: { status: 'READY' } }), prisma.queueJob.count({ where: { status: 'RUNNING' } }), prisma.queueJob.count({ where: { status: 'FAILED', runAt: { gte: since(86_400_000) } } }),
     prisma.execution.count({ where: { createdAt: { gte: since(300_000) } } }),
     prisma.execution.count({ where: { createdAt: { gte: since(3_600_000) }, status: { not: 'SUCCESS' } as any } }),
   ]);
-  return { db, dbMs, engine, engineMs, queue: { ready, running, failed24: failed }, tps: Math.round((calls5 / 300) * 100) / 100, errorsLastHour: errors60, at: new Date().toISOString() };
+  return { version: PROGRAM_VERSION, db, dbMs, engine, engineMs, engineVersion, queue: { ready, running, failed24: failed }, tps: Math.round((calls5 / 300) * 100) / 100, errorsLastHour: errors60, at: new Date().toISOString() };
 }
 
 export async function operators() {

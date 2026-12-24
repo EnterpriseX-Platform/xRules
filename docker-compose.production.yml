@@ -25,6 +25,7 @@ services:
     build:
       context: ./apps/xrules-engine
       dockerfile: ../../deploy/docker/engine.Dockerfile
+      args: { XRULES_VERSION: "${XRULES_VERSION:-}" }
     image: xrules/engine:latest
     container_name: xrules-engine
     restart: unless-stopped
@@ -40,6 +41,7 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/backend.Dockerfile
+      args: { XRULES_VERSION: "${XRULES_VERSION:-}" }
     image: xrules/backend:latest
     container_name: xrules-backend
     restart: unless-stopped

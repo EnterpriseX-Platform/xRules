@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { cuid } from '../utils/cuid.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 import { clip, type TraceStep } from '../services/flow-runtime.service.js';
 import { callerLineage, callerText, failedSteps } from './served.js';
 
@@ -80,7 +81,7 @@ export async function deleteWithRecords(owner: { ruleId: string[] } | { flowId: 
 // ---------------------------------------------------------------- the row
 /** Write the row of a call that is already decided: when it cannot be written the answer still goes out, and the log says so (never the input). */
 export async function keepRow(data: any): Promise<string | null> {
-  try { return (await prisma.execution.create({ data, select: { id: true } })).id; }
+  try { return (await prisma.execution.create({ data: { programVersion: PROGRAM_VERSION, ...data }, select: { id: true } })).id; }
   catch (e: any) { console.error('[decisions] answered but not recorded', JSON.stringify({ execution: data.id, target: data.targetType, topic: data.lineage?.topicId, rule: data.ruleId, flow: data.flowId, request: data.requestId, why: e?.code || e?.name || 'error' })); return null; }
 }
 
