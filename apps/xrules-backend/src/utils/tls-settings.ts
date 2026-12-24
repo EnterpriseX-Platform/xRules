@@ -39,7 +39,7 @@ export function tlsOf(cfg: Cfg): TlsSettings | undefined {
 const BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g;
 /** The same text with the line ends PEM has: pasted from a file of another system, from JSON, or as one line. */
 const pem = (v: unknown) => text(v).replace(/(?:\\r)?\\n/g, '\n').replace(/\r\n?/g, '\n').replace(BLOCK, (all, kind, inside: string) =>
-  inside.includes(':') ? all : `-----BEGIN ${kind}-----\n${(inside.replace(/\s+/g, '').match(/.{1,64}/g) || []).join('\n')}\n-----END ${kind}-----`);
+  inside.includes(':') ? all : `-----BEGIN ${kind}-----\n${(inside.replace(/\s+/g, '').match(/.{1,64}/g) || []).join('\n')}\n-----END ${kind}-----`).trim();
 /** The certificates in a text; none when one of them cannot be read. */
 function certificates(s: string): X509Certificate[] { try { return (s.match(BLOCK) || []).map(b => new X509Certificate(b)); } catch { return []; } }
 

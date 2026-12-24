@@ -608,7 +608,8 @@ mod tests {
             v["topic"]["decisionDateField"] = topic["field"].clone();
             let line = json!({ "name": "days", "code": "DAYS(\"2025-01-01\")" });
             let step = json!({ "kind": "calc", "name": "c", "lines": [line] });
-            v["steps"] = json!([{ "kind": "dated", "name": "c", "valid": [null, null], "step": step }]);
+            v["steps"] =
+                json!([{ "kind": "dated", "name": "c", "valid": [null, null], "step": step }]);
             let p = topic::Plan::load(&v).expect("plan loads");
             match p.decide(&js::from_json(&row)) {
                 Ok(o) => js::to_json(o.get("days").unwrap()),

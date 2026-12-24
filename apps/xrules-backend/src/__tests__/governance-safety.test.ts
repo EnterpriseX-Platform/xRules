@@ -105,6 +105,7 @@ test('a rule that cannot be published keeps its request, its state and its versi
 });
 test('webhooks hear that a rule went live when its approval is complete, not when it failed half way or was sent back', async () => {
   const told = async () => { await new Promise(f => setTimeout(f, 60)); return db('webhookDelivery').map(d => d.event); }; const { warn } = console; console.warn = () => {};   // the address is refused, so nothing leaves the test
+  await told();   // what the tests before this one still tell finds no webhook
   db('webhook').push({ id: 'w1', workspaceId: 'ws1', name: 'CRM', url: 'http://127.0.0.1:1/', events: ['rule.published'], ruleIds: ['draft'], active: true, secret: 's', ...at });
   rule('draft', { status: 'DRAFT', topicId: 't1', reviewState: 'PENDING' }); green('draft'); await runForTarget('rule', 'draft'); const snapshot = (await gov.snapshotOf('rule', 'draft')).snapshot;
   const make = any.ruleVersion.create, upsert = any.ruleVersion.upsert; const stop = () => { throw new Error('away'); }; any.ruleVersion.create = stop; any.ruleVersion.upsert = stop;

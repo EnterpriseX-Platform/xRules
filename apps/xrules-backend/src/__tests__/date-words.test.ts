@@ -72,5 +72,6 @@ test('a plan for the engine carries the same formulas, and only where there are 
     const of = (name: string) => plan.steps.find((s: any) => s.name === name); return [of('late').lines[0].code, of('band').formulas.due, of('band').results['paid - due'].code];
   };
   assert.deepEqual(await steps('date'), ['__days(__get("paid"), __get("due"))', '__date("due")', '__days(__date("paid"), __date("due"))']);
-  assert.deepEqual(await steps('text'), ['__get("paid") - __get("due")', '__get("due")', '__get("paid") - __get("due")']);
+  const { now } = Date; Date.now = () => now() + 11_000;   // the words of a project are read again after 10 s
+  try { assert.deepEqual(await steps('text'), ['__get("paid") - __get("due")', '__get("due")', '__get("paid") - __get("due")']); } finally { Date.now = now; }
 });

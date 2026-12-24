@@ -1,6 +1,6 @@
 // npx tsx --test src/__tests__/webhook-deliveries.test.ts
 // What is sent to a webhook: written down, tried again from the table, sent again by a person, tested, and cleaned up.
-import { after as end, beforeEach, test } from 'node:test';
+import { after as end, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -12,8 +12,8 @@ import { prisma } from '../config/database.js';
 
 let hits: { headers: http.IncomingHttpHeaders; body: string }[] = []; let status = 200; let hold: Promise<void> | null = null;
 const web = http.createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }); req.on('end', async () => { hits.push({ headers: req.headers, body }); await hold; res.statusCode = status; res.end('no'); }); });
-await new Promise<void>(ok => web.listen(0, '127.0.0.1', ok)); end(() => { web.closeAllConnections(); web.close(); });
-const url = `http://127.0.0.1:${(web.address() as any).port}/in?key=topsecret`;
+let url = ''; end(() => { web.closeAllConnections(); web.close(); });
+before(async () => { await new Promise<void>(ok => web.listen(0, '127.0.0.1', ok)); url = `http://127.0.0.1:${(web.address() as any).port}/in?key=topsecret`; });
 const quiet = async <T>(f: () => Promise<T>): Promise<T> => { const { warn, error } = console; console.warn = console.error = () => {}; try { return await f(); } finally { console.warn = warn; console.error = error; } };
 
 let admin: any, member: any, hook: any;

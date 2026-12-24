@@ -259,7 +259,7 @@ test('a request is due after the days set for the organization, and says whether
   await call('put', '/', P.admin, { approvalDays: null }); assert.equal((await call('get', '/', P.admin)).approvalDays, null);
 });
 test('the most days an API key may last: off until somebody sets it, and in the audit trail', async () => {
-  assert.equal((await call('get', '/', P.admin)).apiKeyMaxDays, null); await refused(call('put', '/', P.admin, { apiKeyMaxDays: 0 }), /1 to 3650 days/, 400);
+  ORG(); assert.equal((await call('get', '/', P.admin)).apiKeyMaxDays, null); await refused(call('put', '/', P.admin, { apiKeyMaxDays: 0 }), /1 to 3650 days/, 400);
   await call('put', '/', P.admin, { apiKeyMaxDays: 90 }); assert.equal((await call('get', '/', P.admin)).apiKeyMaxDays, 90); await call('put', '/', P.admin, { approvalDays: 3 }); assert.equal((await call('get', '/', P.admin)).apiKeyMaxDays, 90);
   await call('put', '/', P.admin, { apiKeyMaxDays: '' }); assert.deepEqual(db('auditLog').filter(x => x.action === 'tenant.api_key_days').map(a => [a.details.before, a.details.after]), [[null, 90], [90, null]]);
 });
