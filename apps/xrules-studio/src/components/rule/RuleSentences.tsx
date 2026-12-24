@@ -17,6 +17,7 @@ import { rankName } from '@/lib/suggest';
 import { RemovedRow, toastChanged, type useLocalRemove } from '@/lib/listRemove';
 import { RUN_WORDS, type Made } from '@/lib/topicMakes';
 import { MenuButton } from './MenuButton';
+import { dateWords, isDated } from './lineDates';
 import type { LineWords } from './lineWords';
 import { fill, isAny, newId, noConditions, noResult, repeats, setCell as withCell, setLine, type Line, type TableDef as Def } from './tableDef';
 
@@ -121,10 +122,10 @@ function TermPicker({ options, onPick, onCreate, onAsk, placeholder = 'Choose da
   );
 }
 
-export function RuleSentences({ def, onChange, shown, first, label, term, terms, words, onAddTerm, onAskFor, reasons = [], changed, hit, gone, onRestore, onRemoveLine, onCopyLine, made = [], alsoSetBy, onLinkMade }: {
+export function RuleSentences({ def, onChange, shown, first, label, term, terms, words, onAddTerm, onAskFor, reasons = [], changed, hit, gone, onRestore, onRemoveLine, onCopyLine, onDates, made = [], alsoSetBy, onLinkMade }: {
   def: Def; onChange: (d: Def) => void; /** the lines of this page, by index */ shown: number[]; first: boolean; label: (path: string) => string; term: (path: string) => Term | undefined; terms: Term[]; words: LineWords;
   onAddTerm?: (name: string) => Promise<string | null>; onAskFor?: (name: string) => Promise<string | null>; reasons?: Reason[]; changed: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit: Set<number>;
-  gone: ReturnType<typeof useLocalRemove<Line>>; onRestore: (key: string) => void; onRemoveLine: (ri: number) => void; onCopyLine: (ri: number) => void;
+  gone: ReturnType<typeof useLocalRemove<Line>>; onRestore: (key: string) => void; onRemoveLine: (ri: number) => void; onCopyLine: (ri: number) => void; onDates: (ri: number) => void;
   made?: Made[]; alsoSetBy?: (path: string) => { names: string[]; wins: string } | null; onLinkMade?: (path: string, name: string) => Promise<string>;
 }) {
   const { toWords, toResult, resultText, resultKind } = words;
@@ -385,6 +386,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
               {pickers(ri, r, open) || (!gives.length && <>
                 <button type="button" data-edit className={word} onClick={() => addTo(ri, 'result')}>Add result</button>
                 <button type="button" data-edit className={word} onClick={() => addTo(ri, 'reason')}>Add reason</button></>)}
+              {isDated(r) && <span>{dateWords(r)}</span>}
             </div>
             {changed.has(ri) && <span className={`shrink-0 text-[13px] ${changed.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed.get(ri)}</span>}
             {!readOnly && <MenuButton label={`Change line ${n}`} keepFocus
@@ -395,7 +397,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
                 ...groups.map((g, gi) => ({ label: `Add to "or" group${groups.length > 1 ? ` ${gi + 1}` : ''}`, onClick: () => addTo(ri, gi) })),
                 { label: 'Add result', onClick: () => addTo(ri, 'result') }, { label: 'Add reason', onClick: () => addTo(ri, 'reason') },
                 { label: 'Clear reasons', onClick: () => addTo(ri, 'clear') }, { label: 'Set outcome', onClick: () => addTo(ri, 'decision'), hidden: !!r.decision },
-                { label: 'Duplicate line', onClick: () => onCopyLine(ri) }, { label: 'Remove line', onClick: () => onRemoveLine(ri), danger: true },
+                { label: 'Dates', onClick: () => onDates(ri) }, { label: 'Duplicate line', onClick: () => onCopyLine(ri) }, { label: 'Remove line', onClick: () => onRemoveLine(ri), danger: true },
               ]} />}
           </div>
           {!!r.id && gone.after(r.id).map(removed)}

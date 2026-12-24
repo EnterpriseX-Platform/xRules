@@ -2,13 +2,15 @@
 // change, so what the open view does not show (run for each, reasons, notes, "or" groups) is never dropped.
 import { newKey } from '../../lib/newKey';
 import { isDateArg, kindOf } from './cellText';
+import { dateSign, isDated, withDates } from './lineDates';
 import { parseCellExpression, formatCellExpression } from './operators';
 import { tableChecks, type Finding } from './tableChecks';
 
 export type Line = {
   id?: string; inputs?: any[]; outputs?: any[]; annotation?: string; match?: string; seq?: string[];
   or?: { match?: string; when: Record<string, any> }[]; more?: { name: string; cell: any }[];
-  reasons?: string[]; clear?: string[]; decision?: string; [k: string]: any;
+  reasons?: string[]; clear?: string[]; decision?: string;
+  /** the first and the last day it holds; none = always */ validFrom?: string | null; validTo?: string | null; [k: string]: any;
 };
 export type TableDef = { hitPolicy?: string; inputs?: any[]; outputs?: any[]; rules?: Line[]; perItem?: any; [k: string]: any };
 export type Side = 'inputs' | 'outputs';
@@ -23,7 +25,7 @@ export const noResult = (v: any) => v === null || v === undefined || v === '';
 /** No condition of any kind: the line is true for every case. */
 export const noConditions = (r: Line) => (r.inputs || []).every(isAny) && !(r.or || []).length && !(r.more || []).length;
 /** Nothing written on the line yet. */
-export const isEmptyLine = (r: Line) => noConditions(r) && !(r.inputs || []).some(isElse) && !(r.reasons || []).length && !(r.clear || []).length && !r.decision && !r.annotation && (r.outputs || []).every(noResult);
+export const isEmptyLine = (r: Line) => noConditions(r) && !(r.inputs || []).some(isElse) && !(r.reasons || []).length && !(r.clear || []).length && !r.decision && !r.annotation && !isDated(r) && (r.outputs || []).every(noResult);
 /** The cells of a line, one for each of `n` columns: lines saved before a column was added may have fewer. */
 export const fill = (cells: any[] | undefined, n: number, empty: any) => Array.from({ length: Math.max(n, cells?.length || 0) }, (_, i) => (cells?.[i] === undefined ? empty : cells[i]));
 
@@ -79,13 +81,16 @@ export function addLine(def: TableDef, kind: 'line' | 'else' = 'line', id = newI
   const waiting = rules.findIndex(isEmptyLine); if (waiting >= 0) return { def, at: waiting };
   const last = rules[rules.length - 1];
   const otherwise = !!last && noConditions(last) && ((last.inputs || []).some(isElse) || policyOf(def) === 'FIRST_MATCH' || !(last.reasons || []).length);
-  const at = otherwise ? rules.length - 1 : rules.length;
+  // the "Otherwise" lines of other periods stand together at the end: a new line goes above them all
+  let at = otherwise ? rules.length - 1 : rules.length; if (otherwise && isDated(last)) while (at > 0 && isDated(rules[at - 1]) && noConditions(rules[at - 1])) at--;
   return { def: { ...def, rules: [...rules.slice(0, at), { id, inputs: cols.map(() => '-'), outputs }, ...rules.slice(at)] }, at };
 }
 export function copyLine(def: TableDef, ri: number, id = newId()): TableDef {
   const rules = def.rules || []; if (!rules[ri]) return def;
   return { ...def, rules: [...rules.slice(0, ri + 1), { ...JSON.parse(JSON.stringify(rules[ri])), id }, ...rules.slice(ri + 1)] };
 }
+/** The days a line holds, as they were read (lineDates.ts); '' = open. */
+export const setLineDates = (def: TableDef, ri: number, from: string, to: string): TableDef => ({ ...def, rules: (def.rules || []).map((r, i) => (i === ri ? withDates(r, from, to) : r)) });
 export type GoneLines = { at: number; line: Line }[];
 export function removeLines(def: TableDef, at: number[]): { def: TableDef; gone: GoneLines } {
   const out = new Set(at); const rules = def.rules || [];
@@ -137,7 +142,7 @@ export function lineSign(def: TableDef, r: Line): string {
   const cell = (c: any) => { const p = parseCellExpression(c); return formatCellExpression(p.operator, p.args); };
   const named = (cols: any[] | undefined, cells: any[] | undefined, skip: (c: any) => boolean, as: (c: any) => any) => (cols || []).map((c, i) => [colName(c), cells?.[i]] as [string, any]).filter(x => !skip(x[1])).map(([n, c]) => [n, as(c)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const text = JSON.stringify([named(def.inputs, r.inputs, isAny, cell), (r.inputs || []).some(isElse), named(def.outputs, r.outputs, noResult, x => x),
-    r.or || [], r.more || [], r.match || '', r.reasons || [], r.clear || [], r.decision || '', r.annotation || '']);
+    r.or || [], r.more || [], r.match || '', r.reasons || [], r.clear || [], r.decision || '', r.annotation || '', ...(isDated(r) ? [dateSign(r)] : [])]);
   SIGNS.set(r, { inputs: def.inputs, outputs: def.outputs, text }); return text;
 }
 export function lineChanges(def: TableDef, live?: TableDef | null): { of: Map<number, 'New' | 'Changed'>; removed: number } {
@@ -192,7 +197,7 @@ export const lineParam = (v: string | null | undefined, count: number) => { cons
 /** Lines with the same conditions as an earlier one: index → the earlier line's index. */
 export function repeats(rules: Line[]): Map<number, number> {
   const seen = new Map<string, number>(); const out = new Map<number, number>();
-  rules.forEach((r, i) => { if (noConditions(r)) return; const k = JSON.stringify([r.inputs || [], r.or || [], r.more || [], r.match || '']); const at = seen.get(k); if (at === undefined) seen.set(k, i); else out.set(i, at); });
+  rules.forEach((r, i) => { if (noConditions(r)) return; const k = JSON.stringify([r.inputs || [], r.or || [], r.more || [], r.match || '', dateSign(r)]); const at = seen.get(k); if (at === undefined) seen.set(k, i); else out.set(i, at); });
   return out;
 }
 /** Gaps first (a case nobody decides), then lines that overlap or repeat. */
