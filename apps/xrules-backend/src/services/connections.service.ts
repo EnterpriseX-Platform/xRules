@@ -4,6 +4,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
 import { assertViewItem, hiddenIn, namesOnly, onlySeen, wantsNames } from './view.js';
+import { uncheckedIn, withTls } from '../utils/tls-settings.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // AES-256-GCM with key from env. In production use KMS; here we use a single key for simplicity.
@@ -100,6 +101,7 @@ const fmt = (c: any, includeSecret = false) => ({
   id: c.id, name: c.name, slug: c.slug,
   type: c.type.toLowerCase(),
   meta: c.meta,
+  uncheckedTls: uncheckedIn(c.type, configOf(c)),   // the environments in which it is encrypted, but not checked who the server is
   config: includeSecret ? openConfig(c) : undefined,
   projectId: c.projectId,
   createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(),
@@ -131,7 +133,7 @@ export async function create(
   user: AuthUser,
 ) {
   if (!data.name || !data.projectId || !data.type || !data.config) throw new ValidationError('name, projectId, type, config required');
-  data = { ...data, projectId: (await assertManage(data.projectId, user)).id, config: keepSecrets(data.config, {}) };
+  data = { ...data, projectId: (await assertManage(data.projectId, user)).id, config: withTls(data.type, keepSecrets(data.config, {})) };
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug, counter = 1;
   while (await prisma.connection.findUnique({ where: { projectId_slug: { projectId: data.projectId, slug } } })) {
@@ -164,6 +166,7 @@ export async function update(id: string, data: any, user: AuthUser) {
     // a stored password goes only to the address it was given for: whoever types another address knows its password
     const env = (a: { at: string[] }) => (a.at[0] === 'envs' ? a.at[1] || '' : '');
     again(`The address of ${c.name} is another one and the stored secret is not sent there`, asked.filter(a => a.had && addressOf(before, env(a)) !== addressOf(after, env(a))));
+    after = withTls(c.type, after, before);
     u.configEnc = encrypt(JSON.stringify(after));
   }
   const out = await prisma.connection.update({ where: { id }, data: u });

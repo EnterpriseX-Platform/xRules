@@ -1,0 +1,69 @@
+{{- if .Values.ml.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-ml
+  labels: {{- include "xrules.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports: [{ port: 4600, targetPort: 4600, name: http }]
+  selector:
+    {{- include "xrules.selector" (merge (dict "component" "ml") .) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-ml
+  labels: {{- include "xrules.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.ml.replicas }}
+  selector:
+    matchLabels:
+      {{- include "xrules.selector" (merge (dict "component" "ml") .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "xrules.selector" (merge (dict "component" "ml") .) | nindent 8 }}
+    spec:
+      {{- include "xrules.pod" . | nindent 6 }}
+      containers:
+        - name: ml
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.ml.image) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
+          ports: [{ containerPort: 4600, name: http }]
+          env:
+            - { name: TZ, value: {{ .Values.timeZone | quote }} }
+          resources: {{- toYaml .Values.ml.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: 4600 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 4600 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+{{- if .Values.ml.networkPolicy }}
+---
+# the service has no sign-in of its own: only the backend may call it
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-ml
+  labels: {{- include "xrules.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "xrules.selector" (merge (dict "component" "ml") .) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "xrules.selector" (merge (dict "component" "backend") .) | nindent 14 }}
+      ports: [{ port: 4600 }]
+{{- end }}
+{{- end }}

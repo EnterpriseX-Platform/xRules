@@ -23,6 +23,7 @@ import { KeptLive } from '@/components/pipeline/KeptLive';
 import { noMoveHere, waitingOn } from '@/lib/release-who';
 import { PathEditor } from './PathEditor';
 import { MoveChecks, ReleaseChanges, contents } from './MovePanel';
+import { Moves } from './Moves';
 
 const relCols = [{ header: 'Release', serverKey: 'name' }, { header: 'Made', serverKey: 'createdAt', type: 'date' }];
 const STATE: Record<StageRow['state'], [Tone, string]> = { empty: ['draft', 'Nothing yet'], behind: ['attn', 'Behind'], frozen: ['attn', 'Frozen today'], current: ['pass', 'Up to date'], off: ['draft', 'Off the path'] };
@@ -62,6 +63,7 @@ export default function ReleasesPage() {
   const [editPath, setEditPath] = useState(false);
   const [rollback, setRollback] = useState<Rel | null>(null);
   const [note, setNote] = useState('');
+  const [moveNote, setMoveNote] = useState('');   // why the open move is made; kept with it
   const [kept, setKept] = useState<any[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [msg, setMsg] = useState<Said | null>(null);
@@ -71,7 +73,7 @@ export default function ReleasesPage() {
 
   // ---- the open move
   const move = loaded ? openMove(at.get, rows, releases) : null;
-  const go = (m: Parameters<typeof moveAddress>[0]) => { setMsg(null); doPromote.reset(); askMove.reset(); change.reset(); at.set(moveAddress(m)); };
+  const go = (m: Parameters<typeof moveAddress>[0]) => { setMsg(null); setMoveNote(''); doPromote.reset(); askMove.reset(); change.reset(); at.set(moveAddress(m)); };
   const promoteTo = (to: string, release?: string) => go({ to, release });
   const row = move?.kind === 'promote' ? rows.find(r => r.key === move.to) : undefined;
   const moveKey = move?.kind === 'promote' ? `${move.release.id}:${move.to}` : '';
@@ -89,18 +91,18 @@ export default function ReleasesPage() {
   const pinStage = move?.kind === 'pin' ? rows.find(r => r.env?.id === move.env.id)?.stage : undefined;
   const notMine = move?.kind === 'promote' && row ? noMoveHere({ mayRelease, production: env.production, stage: row.name, waitingOn: waits(row.stage) })
     : move?.kind === 'pin' ? noMoveHere({ mayRelease, production: false, stage: move.env.name, waitingOn: waits(pinStage) }) : '';
-  const doPromote = useMutation({ meta: { silent: true }, mutationFn: async (m: { releaseId: string; to: string }) => { const since = new Date().toISOString(); return { since, r: await api.post<any>('/platform/ops/promote', m) }; },
-    onSuccess: ({ since, r }, m) => { if (r.review) { setConfirming(false); setMsg({ text: `${r.release} to ${r.environment} is waiting for approval`, tone: 'success' }); inv(); return; }
+  const doPromote = useMutation({ meta: { silent: true }, mutationFn: async (m: { releaseId: string; to: string; note?: string }) => { const since = new Date().toISOString(); return { since, r: await api.post<any>('/platform/ops/promote', m) }; },
+    onSuccess: ({ since, r }, m) => { setMoveNote(''); if (r.review) { setConfirming(false); setMsg({ text: `${r.release} to ${r.environment} is waiting for approval`, tone: 'success' }); inv(); return; }
       const bad = (r.tests?.total || 0) - (r.tests?.passed || 0); setConfirming(false);
       // the move stays open and shows as done: the button for the next stage never takes the place of the one just pressed
       at.set(moveAddress({ to: m.to, release: m.releaseId }));
       setMsg({ text: `${r.release} is live in ${r.environment}${r.tests?.total ? ` · ${r.tests.passed} of ${r.tests.total} tests pass${bad ? ` · ${bad} failing` : ''}` : ''}`, tone: bad ? 'warning' : 'success', since }); inv(); } });
   // a stage with Approval: the move is asked for and somebody else decides; a release that ran there before goes back without
   const [goesBack, setGoesBack] = useState('');
-  const askMove = useMutation({ meta: { silent: true }, mutationFn: (m: { releaseId: string; to: string }) => api.post<any>('/platform/reviews', { targetType: 'release_promote', targetId: m.releaseId, to: m.to }),
-    onSuccess: r => { setConfirming(false); setMsg({ text: `${r.title} is waiting for approval`, tone: 'success' }); inv(); }, onError: (e: any) => { if (/needs no approval/.test(String(e?.message))) { setConfirming(false); setGoesBack(moveKey); } } });
-  const change = useMutation({ meta: { silent: true }, mutationFn: (m: { env: string; release: string }) => environmentsApi.pin(m.env, m.release),
-    onSuccess: () => { setConfirming(false); setMsg({ text: `${move?.kind === 'pin' ? `${move.env.name} runs ${move.release?.name}` : 'The release is changed'}`, tone: 'success' }); inv(); } });
+  const askMove = useMutation({ meta: { silent: true }, mutationFn: (m: { releaseId: string; to: string; note?: string }) => api.post<any>('/platform/reviews', { targetType: 'release_promote', targetId: m.releaseId, to: m.to, note: m.note }),
+    onSuccess: r => { setMoveNote(''); setConfirming(false); setMsg({ text: `${r.title} is waiting for approval`, tone: 'success' }); inv(); }, onError: (e: any) => { if (/needs no approval/.test(String(e?.message))) { setConfirming(false); setGoesBack(moveKey); } } });
+  const change = useMutation({ meta: { silent: true }, mutationFn: (m: { env: string; release: string }) => environmentsApi.pin(m.env, m.release, moveNote.trim() || undefined),
+    onSuccess: () => { setMoveNote(''); setConfirming(false); setMsg({ text: `${move?.kind === 'pin' ? `${move.env.name} runs ${move.release?.name}` : 'The release is changed'}`, tone: 'success' }); inv(); } });
 
   const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setMsg({ text: `${name.trim()} is made`, tone: 'success' }); setName(''); at.set(moveAddress()); inv(); } });
   const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }), onSuccess: () => { setAdding(false); setEnvName(''); inv(); } });
@@ -144,7 +146,8 @@ export default function ReleasesPage() {
   const startPin = (e?: Env) => { const x = e || rows.find(r => r.env)?.env; if (x) go({ env: x.id }); };
   const holds = `Holds everything approved now${!itemsRead ? '' : ready.length ? `: ${ready.length} change${ready.length === 1 ? '' : 's'}${latest ? ` since ${latest.name}` : ''}` : latest ? `. Nothing has changed since ${latest.name}` : '. Nothing is approved yet'}`;
   const isProd = (n?: string) => /^prod/i.test(n || '');
-  const promote = () => { if (move?.kind !== 'promote') return; (byAsking ? askMove : doPromote).mutate({ releaseId: move.release.id, to: move.to }); };
+  const promote = () => { if (move?.kind !== 'promote') return; (byAsking ? askMove : doPromote).mutate({ releaseId: move.release.id, to: move.to, note: moveNote.trim() || undefined }); };
+  const noteField = <Input id="mv-note" label="Note" value={moveNote} onChange={setMoveNote} />;
   const samePin = move?.kind === 'pin' && (!move.release || move.release.id === move.env.releaseId);
   // the button of the open move stands beside its checks; while it is there, New release in the head is not the filled one
   const moveBtn = canRelease && !notMine && move?.kind === 'promote' && row
@@ -164,6 +167,7 @@ export default function ReleasesPage() {
           : asked ? <div id="move-off"><Notice>{move.release.name} waits for approval to go to {row.name}. <Link href={`/p/${projectId}/approvals?review=${asked.id}`} className="text-[#0f62fe] hover:underline">Open the request</Link></Notice></div>
           : notMine ? <Notice>{notMine}</Notice>
           : off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') ? 'error' : 'info'}>{off === 'Reading the checks' ? off : `Cannot be promoted yet: ${off}`}</Notice></div>}
+        {moveBtn && !off && !asked && noteField}
         {moveBtn && <div className="flex">{moveBtn}</div>}
         {(doPromote.error || askMove.error) && !confirming && <Notice kind={goesBack === moveKey && !doPromote.error ? 'info' : 'error'}>{String(((doPromote.error || askMove.error) as any).message)}</Notice>}
         <MoveChecks checks={checks.filter(c => c.key !== 'same')} projectId={projectId} promoters={row.stage?.promoters}
@@ -175,6 +179,7 @@ export default function ReleasesPage() {
         <div><label htmlFor="pin-release" className="block text-[12px] text-[#525252] mb-1.5">Release<span className="sr-only">: {move.release?.name || 'none chosen'}</span></label><Dropdown id="pin-release" value={move.release?.id || ''} onChange={v => go({ env: move.env.id, release: v })} options={opts} placeholder="Choose a release" /></div>
         {notMine && <Notice>{notMine}</Notice>}
         <div>{move.env.name} runs {relById(move.env.releaseId)?.name || 'no release'} now{!notMine && samePin && '. Choose the release it should run'}</div>
+        {moveBtn && !samePin && noteField}
         {moveBtn && <div className="flex">{moveBtn}</div>}
         {move.release && <ReleaseChanges title={`What changes in ${move.env.name}`} from={relById(move.env.releaseId)} to={move.release} none={`The first release in ${move.env.name}`} />}
       </>}
@@ -182,6 +187,7 @@ export default function ReleasesPage() {
         <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] gap-y-1"><dt className="text-[#525252]">Made</dt><dd className="m-0 break-words">{fmtTime(move.release.createdAt)}{byId[(move.release as any).createdById] ? ` by ${byId[(move.release as any).createdById]}` : ''}</dd>
           <dt className="text-[#525252]">Live in</dt><dd className="m-0">{liveIn(move.release.id) || 'Nowhere'}</dd><dt className="text-[#525252]">Contents</dt><dd className="m-0">{contents(move.release)}</dd></dl>
         <ReleaseChanges title="What changed" from={madeBefore(move.release)} to={move.release} none="The first release of this project" />
+        <Moves releaseId={move.release.id} />
       </>}
     </div>);
   const asideTitle = !move ? undefined : move.kind === 'promote' ? `${move.release.name} to ${row?.name || move.to}` : move.kind === 'pin' ? 'Choose another release' : move.release.name;

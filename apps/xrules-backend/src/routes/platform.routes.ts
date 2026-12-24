@@ -57,6 +57,7 @@ r.get('/units/releases/:id/export', authMiddleware, async (req: any, res: any, n
 r.post('/units/releases/:id/send-to-all', authMiddleware, h(async req => (await UNITS()).sendToAll(req.params.id, req.user), 201));
 r.post('/units/adopt', authMiddleware, h(async req => (await UNITS()).adopt(req.body, req.user), 201));
 r.post('/units/activate', authMiddleware, h(async req => (await UNITS()).requestActivate(req.body, req.user), 201));
+r.post('/units/plan/cancel', authMiddleware, h(async req => (await UNITS()).cancelPlan(req.body, req.user)));
 r.post('/units/canary/complete', authMiddleware, h(async req => (await UNITS()).completeCanary(req.body, req.user)));
 r.post('/units/rollback', authMiddleware, h(async req => (await UNITS()).requestRollback(req.body, req.user), 201));
 r.post('/units/import', authMiddleware, h(async req => (await UNITS()).importRelease(req.body, req.user)));
@@ -206,7 +207,7 @@ r.post('/sim-runs/files', authMiddleware, h(async req => (await SIM()).fileStart
 r.post('/sim-runs/files/:id/part', authMiddleware, h(async req => (await SIM()).filePart(req.params.id, req.body, req.user)));
 r.post('/sim-runs/files/:id/done', authMiddleware, h(async req => (await SIM()).fileDone(req.params.id, req.user)));
 r.post('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.body?.projectId), String(req.body?.source?.dataset || ''), req.user, req.body?.source)));
-r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await SIM()).scaleDataset(req.body, req.user), 201));
+r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await import('../platform/decision-sets.js')).scaleSet(req.body, req.user), 201));
 r.get('/sim-runs/:id', authMiddleware, h(async req => (await SIM()).get(req.params.id, req.user)));
 r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad', req.query.vs ? Number(req.query.vs) : undefined)));
 r.post('/sim-runs/:id/:action(pause|resume|cancel)', authMiddleware, h(async req => (await SIM()).setStatus(req.params.id, req.params.action, req.user)));
@@ -251,6 +252,7 @@ r.post('/tests', authMiddleware, h(async req => (await import('../platform/testi
 r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform/testing.js')).saveSheet(req.body, req.user)));
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));
 r.put('/tests/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).updateCase(req.params.id, req.body, req.user)));
+r.get('/tests/:id/cause', authMiddleware, h(async req => (await import('../platform/case-changes.js')).whyFails(req.params.id, req.user)));   // why it fails: what is another one since it passed
 r.post('/tests/:id/run', authMiddleware, h(async req => {
   const c = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true, targetType: true, targetId: true, ruleId: true } }); if (!c) throw new NotFoundError('Test case');
   await mayRunTests(c.targetType || 'rule', String(c.targetId || c.ruleId || ''), c.projectId, req.user);

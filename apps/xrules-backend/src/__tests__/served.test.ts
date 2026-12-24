@@ -59,7 +59,7 @@ const table = (name: string) => {
 };
 const WS = { id: 'ws1', slug: 'demo', settings: {} as any };
 const PROJECT = { id: 'p1', workspaceId: 'ws1', workspace: WS, slug: 'p1', deletedAt: null };
-for (const m of ['rule', 'ruleVersion', 'flow', 'flowVersion', 'topic', 'execution', 'systemSetting', 'environment', 'release', 'reasonCode', 'vocabularyTerm', 'valueSet', 'experiment', 'experimentDecision', 'auditLog', 'testCase', 'reviewRequest', 'user', 'productSetting', 'productSettingValue', 'bulkRun', 'webhook'])
+for (const m of ['rule', 'ruleVersion', 'flow', 'flowVersion', 'topic', 'execution', 'systemSetting', 'environment', 'release', 'reasonCode', 'vocabularyTerm', 'valueSet', 'experiment', 'experimentDecision', 'auditLog', 'testCase', 'reviewRequest', 'user', 'productSetting', 'productSettingValue', 'bulkRun', 'webhook', 'decisionLimit', 'projectFreeze'])
   Object.defineProperty(prisma, m, { value: table(m), configurable: true });
 Object.defineProperty(prisma, 'project', { value: { findUnique: async () => PROJECT, findFirst: async () => PROJECT, findMany: async () => [PROJECT] }, configurable: true });
 Object.defineProperty(prisma, 'workspace', { value: { findUnique: async () => WS, findFirst: async () => WS }, configurable: true });

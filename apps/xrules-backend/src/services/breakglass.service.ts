@@ -10,6 +10,7 @@ import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { localStamp } from '../utils/stamp';
+import { servingEnvironment } from '../platform/serving-env.js';
 
 export interface FixSession {
   id: string; userId: string; email: string; reason: string; ticket?: string | null; minutes: number;
@@ -178,7 +179,7 @@ export async function emergencyFix(body: { projectId: string; ruleId: string; de
   if (!s) throw new ForbiddenError('Changes in PROD need a fix session (System Administrator, break-glass)');
   if (String(rule.status) === 'ARCHIVED') throw new ValidationError(`"${rule.name}" is archived: restore it first`);
   const rel = await import('./releases.service.js');
-  const prod = await prisma.environment.findFirst({ where: { projectId: rule.projectId, slug: { equals: 'prod', mode: 'insensitive' } } });
+  const prod = await servingEnvironment(rule.projectId, 'PROD');
   const stamp = localStamp(new Date(), true); // release names are unique: keep seconds
   const before = await rel.create({ projectId: rule.projectId, name: `Emergency before ${stamp}`, description: `Fix session ${s.id}: ${s.reason}` } as any, user, { skipAccess: true });
   const oldDef = rule.definition;
@@ -192,6 +193,7 @@ export async function emergencyFix(body: { projectId: string; ruleId: string; de
   const { audit } = await import('./governance.service.js');
   await audit(rule.projectId, user, 'emergency.fix', 'rule', rule.id, { environment: 'PROD', release: (after as any).name, releaseId: (after as any).id, revertTo: (before as any).id,
     previousRelease: prod?.releaseId || null, diff: { before: oldDef, after: body.definition ?? oldDef, description: body.description ?? null } });
+  void (await import('../platform/rule-events.js')).tellRule('rule.published', rule.id);
   return { before: { id: (before as any).id, name: (before as any).name }, after: { id: (after as any).id, name: (after as any).name }, environment: 'PROD', fixSession: s.id };
 }
 
@@ -202,7 +204,7 @@ export async function emergencyRevert(body: { releaseId: string }, user: AuthUse
   if (!s) throw new ForbiddenError('Reverting PROD needs a fix session');
   const ops = await import('../platform/ops.js');
   const res = await ops.applyBundle(r.projectId, (r.manifest as any).bundle, user, { publish: true, approved: true, message: `Emergency revert to ${r.name}` });
-  const env = await prisma.environment.findFirst({ where: { projectId: r.projectId, slug: { equals: 'prod', mode: 'insensitive' } } });
+  const env = await servingEnvironment(r.projectId, 'PROD');
   if (env) await prisma.environment.update({ where: { id: env.id }, data: { releaseId: r.id } });
   const { audit } = await import('./governance.service.js');
   await audit(r.projectId, user, 'emergency.revert', 'release', r.id, { environment: 'PROD', release: r.name });

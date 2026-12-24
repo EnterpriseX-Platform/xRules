@@ -71,7 +71,7 @@ export const SPECS = {
   decisions: { mode: 'cursor', defaultSort: '-createdAt', search: ['requestId'], columns: {
     createdAt: { kind: 'date' }, status: { kind: 'status', upper: true }, duration: { kind: 'number' }, environment: { kind: 'text' }, flowId: { kind: 'text' }, flowVersion: { kind: 'number' } } },
   audit: { mode: 'cursor', defaultSort: '-createdAt', search: ['action', 'resource', 'resourceId'], columns: {
-    createdAt: { kind: 'date' }, action: { kind: 'text' }, resource: { kind: 'text' }, userId: { kind: 'text' } } },
+    createdAt: { kind: 'date' }, action: { kind: 'text' }, resource: { kind: 'text' }, resourceId: { kind: 'text' }, userId: { kind: 'text' } } },
   alerts: { mode: 'cursor', defaultSort: '-startedAt', search: ['message'], columns: {
     startedAt: { kind: 'date' }, resolvedAt: { kind: 'date' }, status: { kind: 'status', upper: true }, value: { kind: 'number' }, ruleId: { kind: 'text' } } },
   webhooks: { mode: 'page', defaultSort: '-createdAt', search: ['name', 'url'], columns: {

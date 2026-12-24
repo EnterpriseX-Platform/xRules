@@ -11,11 +11,14 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertNotFrozen, frozenAmong } from '../services/freeze.js';
 import { generateSlug } from '../utils/slug.js';
+import { DATES } from '../services/effective.js';
 import { assertViewItem, mayPick, mayView, mayViewProducts } from '../services/view.js';
 import { areaOf, can } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { isLiveContent, keepRef, liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
+import { withoutDecisions } from './decision-cases.js';
 
 // Two areas meet here. The library item is a shared rule; the step that uses it belongs to its product. Whoever changes the item
 // needs the shared rules, whoever changes how a product uses it (use, extend, own, a line off, another version) needs that product.
@@ -76,7 +79,8 @@ export function deriveDiff(type: string, baseDef: any, localDef: any): Diff {
     added.push({ after, line, ...(replaces && { replaces }) });
   });
   const props: Record<string, any> = {};
-  for (const k of Object.keys(localDef || {})) if (k !== linesKey(type) && k !== 'inputs' && k !== 'outputs' && JSON.stringify(localDef[k]) !== JSON.stringify(baseDef?.[k])) props[k] = localDef[k];
+  const none = (k: string, v: any) => ((DATES as readonly string[]).includes(k) && (v === undefined || v === '') ? null : v);   // a date taken out is null: the same as none in the library
+  for (const k of Object.keys(localDef || {})) if (k !== linesKey(type) && k !== 'inputs' && k !== 'outputs' && JSON.stringify(none(k, localDef[k])) !== JSON.stringify(none(k, baseDef?.[k]))) props[k] = localDef[k];
   return { off, added, ...(Object.keys(props).length && { props }) };
 }
 const emptyDiff = (d?: Diff) => !d || (!(d.off || []).length && !(d.added || []).length && !Object.keys(d.props || {}).length);
@@ -173,11 +177,15 @@ export async function takeVersion(r: any, ref: any, definition: any): Promise<bo
   await refresh(r.id, { local: waits }); return waits;
 }
 
-/** Every reference that follows the latest approved version takes the item's new version. */
+/** Every reference that follows the latest approved version takes the item's new version. In a project that is frozen the steps stay on
+ *  the version they have: an approval in another project does not change what it decides. In the item's own project whoever put the
+ *  item live was asked. */
 export async function refreshUsers(itemId: string) {
   const refs = await usersOf(itemId);
   const item = await prisma.rule.findUnique({ where: { id: itemId } });
+  const frozen = await frozenAmong(refs.map(r => r.projectId).filter(p => p !== item?.projectId));
   for (const r of refs) {
+    if (frozen.has(r.projectId)) continue;
     if (String(r.status) === 'ARCHIVED') continue;                              // out of use: it takes the newest version when it is published again
     if (refOf(r)!.mode !== 'own' && refOf(r)!.pin === 'latest') await refresh(r.id);
     else if (item && String(r.status) !== 'PUBLISHED') await refreshLive(r, item);   // the draft left the library, what is live follows it
@@ -255,7 +263,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
   if (!name) throw new ValidationError('A library item needs a name');
   if (name.length > 120) throw new ValidationError('A name is at most 120 characters');
   const item = await prisma.rule.findFirst({ where: { id: itemId, library: true } }); if (!item) throw new NotFoundError('Library item');
-  await assertEditItem('rule', item.id, user);
+  await assertEditItem('rule', item.id, user); await assertNotFrozen(item.projectId, user);
   const users = (await usersOf(item.id)).filter((r: any) => r.name === item.name);
   await prisma.$transaction([prisma.rule.update({ where: { id: item.id }, data: { name } }), ...users.map((r: any) => prisma.rule.update({ where: { id: r.id }, data: { name } }))]);
   if (name !== item.name) await log(item.projectId, user, 'library.rename', item.id, { name, from: item.name, to: name, renamed: users.length });
@@ -265,7 +273,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
 /** A step takes a library item: Use, Extend or Own. */
 export async function reference(data: { topicId: string; stageId?: string; itemId: string; mode?: Mode; pin?: 'latest' | number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertEditItem('topic', t.id, user); await assertNotWaiting({ topicIds: [t.id] });
+  await assertEditItem('topic', t.id, user); await assertNotWaiting({ topicIds: [t.id] }); await assertNotFrozen(t.projectId, user);
   const item = await prisma.rule.findFirst({ where: { id: data.itemId, library: true, projectId: t.projectId } }); if (!item) throw new NotFoundError('Library item');
   const mode: Mode = data.mode === 'own' || data.mode === 'extend' ? data.mode : 'use';
   const pin = data.pin && data.pin !== 'latest' ? Number(data.pin) : 'latest';
@@ -412,7 +420,7 @@ export async function ripple(itemId: string, user: AuthUser) {
     row.affected = true;
     const next = materialize(u.type, draft, ref.mode === 'extend' ? ref.diff : undefined, row.product).definition;
     if (t) {
-      const [before, after] = await lookAt('topic', t.id, t.projectId, user, left, async () => [await dryRunTopic(t.id, {}, user.userId), await dryRunTopic(t.id, { [u.id]: next }, user.userId)]);
+      const [before, after] = await lookAt('topic', t.id, t.projectId, user, left, async () => [await dryRunTopic(t.id, {}, user), await dryRunTopic(t.id, { [u.id]: next }, user)]);
       row.tests = { total: after.length, passBefore: before.filter(c => c.pass).length, pass: after.filter(c => c.pass).length };
       row.cases = after.map((c, i) => ({ name: c.name, pass: c.pass, wasPass: before[i]?.pass ?? null, changed: JSON.stringify(c.result) !== JSON.stringify(before[i]?.result), result: c.result, was: before[i]?.result, checks: c.checks }))
         .filter(c => c.changed || c.pass !== c.wasPass);
@@ -437,7 +445,7 @@ export async function takeNew(ruleId: string, data: { force?: boolean }, user: A
   const base = await baseOf(item, latest);
   const next = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, await productOf(r)).definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }, user.userId) : [];
+  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }, user) : [];
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { taken: false, version: latest, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks })) };
   const waits = await takeVersion(r, { ...ref, pin: latest }, next);
@@ -519,7 +527,7 @@ export async function duplicates(projectIdOrSlug: string, user: AuthUser) {
 export async function newProduct(data: { topicId: string; product: string; name?: string; modes?: Record<string, Mode>; copyCases?: boolean }, user: AuthUser) {
   const src = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!src) throw new NotFoundError('Product');
   const product = String(data.product || '').trim(); if (!product) throw new ValidationError('Name the new product');
-  await assertEdit(src.projectId, user, 'products', { product }); await assertViewItem('topic', src.id, user);   // the new product shows what is in the first
+  await assertEdit(src.projectId, user, 'products', { product }); await assertNotFrozen(src.projectId, user); await assertViewItem('topic', src.id, user);   // the new product shows what is in the first
   if (await prisma.topic.findFirst({ where: { projectId: src.projectId, deletedAt: null, product, name: data.name?.trim() || src.name } })) throw new ValidationError(`${product} already has a product named ${data.name?.trim() || src.name}`);
   const rules = await prisma.rule.findMany({ where: { topicId: src.id } });
   // a rule both products will share and that is not in the library yet moves there first: that changes the source product and
@@ -555,7 +563,7 @@ export async function newProduct(data: { topicId: string; product: string; name?
   const settings = src.product ? await (await import('./product-settings.js')).copyColumn(src.projectId, src.product, product) : 0;
   let cases = 0;
   if (data.copyCases !== false) {
-    const cs = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: src.id } });
+    const cs = withoutDecisions(await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: src.id } }));   // a recorded decision is read by who may see the decisions of its own product
     for (const c of cs) { await prisma.testCase.create({ data: { projectId: c.projectId, name: c.name, targetType: 'topic', targetId: t.id, input: c.input ?? {}, expectations: c.expectations ?? undefined, expected: c.expected ?? undefined } }); cases++; }
   }
   await (await import('../services/governance.service.js')).audit(src.projectId, user, 'product.create', 'topic', t.id, { name: t.name, product, from: src.product || src.name, decisions: map.size, shared: toShare.map(r => r.name), settings, cases });

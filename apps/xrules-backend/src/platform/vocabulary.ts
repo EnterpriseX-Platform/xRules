@@ -11,9 +11,11 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, RULE_AREAS } from '../services/edit-any.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptNote } from './product-live.js';
+import { withoutDecisions } from './decision-cases.js';
 
 export interface Term { term: string; path: string; type: string; values: string[] }
 type Operand = { kind: 'term'; term: string; path: string } | { kind: 'value'; value: any } | { kind: 'list'; values: any[] };
@@ -150,7 +152,9 @@ export async function upsertTerm(data: { id?: string; projectId: string; term: s
   if (/[\s]/.test(data.path)) throw new ValidationError('path must not contain spaces');
   const fields = wordRow(data);
   const clash = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, term: fields.term, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
-  if (data.id || clash) await assertEdit(p.id, user, 'data');   // an existing word changes
+  if (data.id || clash) { await assertEdit(p.id, user, 'data'); await assertNotFrozen(p.id, user); }   // an existing word changes
+  // a new one is read by nothing yet, unless there is a word for the same data: its type, list and total are those of all its words
+  else if (await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, path: fields.path, deletedAt: null }, select: { id: true } })) await assertNotFrozen(p.id, user);
   if (data.id) {
     if (clash) throw new ValidationError(`"${fields.term}" is already a term`);
     const t = await prisma.vocabularyTerm.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
@@ -185,7 +189,7 @@ export async function ensureTerms(data: { projectId: string; fields: { path: str
 /** Removing a term stamps it; rules that use its path keep working and show the field name. */
 export async function deleteTerm(id: string, user: AuthUser) {
   const t = await prisma.vocabularyTerm.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
-  await assertEdit(t.projectId, user, 'data'); await keepLive(t.projectId);
+  await assertEdit(t.projectId, user, 'data'); await assertNotFrozen(t.projectId, user); await keepLive(t.projectId);
   await prisma.vocabularyTerm.update({ where: { id }, data: { deletedAt: new Date() } });
   await log(t.projectId, user, 'word.remove', id, { name: t.term, path: t.path });
 }
@@ -197,6 +201,8 @@ export async function bulkTerms(data: { projectId: string; terms: { term: string
   if (bad.length) throw new ValidationError(`${bad.length} row${bad.length === 1 ? '' : 's'} need a term and a data path without spaces`);
   const names = new Set<string>(); for (const t of list) { if (names.has(t.term)) throw new ValidationError(`"${t.term}" is used twice`); names.add(t.term); }
   if (list.length > 2000) throw new ValidationError('At most 2,000 terms at once');
+  // a frozen project takes new words, as one by one: a sheet of test cases brings the words of its columns along
+  if (list.length && await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, deletedAt: null, OR: [{ term: { in: list.map(t => t.term) } }, { path: { in: list.map(t => t.path) } }] }, select: { id: true } })) await assertNotFrozen(p.id, user);
   await keepLive(p.id);
   const done = await prisma.$transaction(list.map(t => prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: t.term } }, create: { projectId: p.id, ...t }, update: { ...t, deletedAt: null } })));
   await log(p.id, user, 'word.import', p.id, { count: done.length, words: list.slice(0, 50).map(t => t.term) });
@@ -207,7 +213,7 @@ export async function suggest(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const known = new Set((await terms(p.id)).map(t => t.path));
   const samples = [
-    ...(await prisma.testCase.findMany({ where: { projectId: p.id }, take: 50, select: { input: true } })).map(x => x.input),
+    ...withoutDecisions(await prisma.testCase.findMany({ where: { projectId: p.id }, take: 50, select: { input: true, source: true } })).map(x => x.input),   // the example is a value of the request
     ...(await prisma.execution.findMany({ where: { OR: [{ flow: { projectId: p.id } }, { projectId: p.id }], ...(await (await import('../services/view.js')).runsSeen([p.id], user)) }, take: 50, orderBy: { createdAt: 'desc' }, select: { input: true } })).map(x => x.input),
   ];
   const paths = new Map<string, any>();
@@ -245,7 +251,7 @@ export async function saveRule(data: { projectId: string; name: string; sentence
     await R.updateRule(existing.id, { definition, description: data.description }, user);
     return prisma.rule.findUniqueOrThrow({ where: { id: existing.id } });
   }
-  await R.assertNewRule(p.id, { type: 'SCRIPT' }, user);
+  await R.assertNewRule(p.id, { type: 'SCRIPT' }, user); await assertNotFrozen(p.id, user);
   return prisma.rule.create({ data: { projectId: p.id, name: data.name, slug, type: 'SCRIPT', definition: definition as any, description: data.description, createdById: user.userId } as any });
 }
 
@@ -257,6 +263,7 @@ export async function addValue(data: { projectId: string; path: string; value: s
   if (value.length > 200) throw new ValidationError('A value is at most 200 characters');
   const t = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, path: String(data.path || ''), deletedAt: null } });
   if (!t) throw new NotFoundError('Data');
+  await assertNotFrozen(p.id, user);
   if (t.valueSetId) {
     const vs = await prisma.valueSet.findFirst({ where: { id: t.valueSetId, projectId: p.id, deletedAt: null } });
     if (!vs) throw new NotFoundError('List of values');

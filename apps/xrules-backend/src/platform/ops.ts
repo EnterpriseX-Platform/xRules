@@ -9,11 +9,18 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertScriptLanguage } from '../services/script-language.js';
+import { assertDates } from '../services/effective.js';
 import { assertProjectAccess, assertView } from '../services/_access.js';
 import { assertProjectReleaser, assertReleaseMove, needsApproval as moveWaits, pathOf, place, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { currentEnvironment } from '../modules/index.js';
 import { localStamp } from '../utils/stamp';
+import { noteOf, said } from './move-notes.js';
+import { servingEnvironment } from './serving-env.js';
+import { carryOutDue, dueInOrder, markWaiting } from './due-changes.js';
+import { parseWhen } from '../utils/when.js';
+import { withoutDecisions } from './decision-cases.js';
+import { assertNotFrozen, frozenChange, frozenRollback } from '../services/freeze.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -99,7 +106,7 @@ async function build(projectId: string, opts: { product?: string | null; kinds?:
     .map(s => { stamp('apis', s.slug, s.updatedAt); return { key: s.slug, name: s.name, basePath: s.basePath, version: s.version, description: s.description, status: s.status,
       operations: s.operations.sort((a, b) => `${a.method} ${a.path}`.localeCompare(`${b.method} ${b.path}`)).map(o => ({ method: o.method, path: o.path, summary: o.summary, requestSchema: o.requestSchema, responseSchema: o.responseSchema, flow: flowSlug.get(o.flowId) || null })) }; });
   if (want('testCases')) {
-    const cases = await prisma.testCase.findMany({ where: { projectId, deletedAt: null }, orderBy: { name: 'asc' } });
+    const cases = withoutDecisions(await prisma.testCase.findMany({ where: { projectId, deletedAt: null }, orderBy: { name: 'asc' } }));   // the request of an applicant stays in this installation
     parts.testCases = cases.map(c => {
       const target = c.targetType === 'topic' ? topicName.get(c.targetId || '') : c.targetType === 'rule' ? ruleSlug.get(c.targetId || c.ruleId || '') : c.targetType === 'decision_flow' ? flowSlug.get(c.targetId || '') : c.targetId;
       return { c, target };
@@ -205,7 +212,7 @@ export async function readBundle(body: any): Promise<Bundle> {
   if (typeof body?.zip === 'string') b = await fromZip(Buffer.from(body.zip, 'base64'));
   else if (typeof b === 'string') b = YAML.parse(b);
   validateShape(b);
-  for (const r of b.parts.rules || []) assertScriptLanguage(r.type, r.definition, `Rule "${r.name || r.key}"`);
+  for (const r of b.parts.rules || []) { const what = `Rule "${r.name || r.key}"`; assertScriptLanguage(r.type, r.definition, what); assertDates(r.type, r.definition, what); }
   return b;
 }
 function validateShape(b: any) {
@@ -485,6 +492,9 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     for (const k of await lockedHere(p.id, bundle, user)) if (todo.delete(k)) locked.push(k);
     const no = await notAllowed(p, bundle, todo, user);
     if (no.length) throw new ForbiddenError(`Nothing was imported. You may not change: ${no.map(x => `${KIND_NAME[x.kind]} (${x.keys.length}): ${x.why}`).join('; ')}. Leave these parts out, or ask someone with the release right to import the bundle`);
+    // test cases, addresses and flows that are integration here and in the file decide nothing
+    const decides = new Set([...(bundle.parts.flows || []).map(f => ({ slug: f.key, kind: f.kind })), ...(await prisma.flow.findMany({ where: { projectId: p.id }, select: { slug: true, kind: true } }))].filter(f => String(f.kind || 'DECISION') === 'DECISION').map(f => `flows:${f.slug}`));
+    if (Array.from(todo).some(k => !/^(testCases|apis):/.test(k) && (!k.startsWith('flows:') || decides.has(k)))) await assertNotFrozen(p.id, user);
   }
   if (held) {
     const types = (await typeChangesOf(p.id, bundle)).filter(x => todo.has(`rules:${x.key}`));
@@ -665,6 +675,7 @@ export async function requestRollback(releaseId: string, note: string | undefine
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (!(rel.manifest as any)?.bundle) throw new ValidationError(`Release ${rel.name} lists versions only, so it cannot be restored`);
+  const frozen = await frozenRollback(rel, user); if (frozen) throw new AppError('PROJECT_FROZEN', frozen, 409);
   // the approver sees which approved live values stay as they are
   const keptLive = await keptLiveOf(rel.projectId, (rel.manifest as any).bundle, false, [], true);
   await prisma.reviewRequest.updateMany({ where: { targetType: 'rollback', projectId: rel.projectId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
@@ -676,17 +687,18 @@ export async function requestRollback(releaseId: string, note: string | undefine
   return r;
 }
 
-export async function performRollback(releaseId: string, user: AuthUser) {
+/** `o`: what the request said, and who asked and agreed; it is kept with the change of release. */
+export async function performRollback(releaseId: string, user: AuthUser, o: { note?: string | null; requestedBy?: string; approvedBy?: string } = {}) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   const bundle = (rel.manifest as any).bundle as Bundle;
   const res = await applyBundle(rel.projectId, bundle, user, { publish: true, approved: true, message: `Rollback to ${rel.name}` });
-  const name = `${rel.name} (rollback ${localStamp()})`;
+  const name = `${rel.name} (rollback ${localStamp()})`; const why = noteOf(o.note);
   const { create } = await import('../services/releases.service.js');
-  const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
-  const env = await prisma.environment.findFirst({ where: { projectId: rel.projectId, slug: { equals: currentEnvironment(), mode: 'insensitive' } } });
+  const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}${why ? `: ${why}` : ''}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
+  const env = await servingEnvironment(rel.projectId, currentEnvironment());
   if (env) {
     await prisma.environment.update({ where: { id: env.id }, data: { releaseId: created.id } });
-    await (await import('../services/governance.service.js')).audit(rel.projectId, user, 'environment.pin', 'environment', env.id, { environment: env.name, release: created.name, releaseId: created.id, from: env.releaseId });
+    await (await import('../services/governance.service.js')).audit(rel.projectId, user, 'environment.pin', 'environment', env.id, { environment: env.name, release: created.name, releaseId: created.id, from: env.releaseId, ...said({ rolledBackTo: rel.name, note: why, requestedBy: o.requestedBy, approvedBy: o.approvedBy }) });
   }
   return { release: created, applied: res.applied.length, keptLive: res.keptLive };
 }
@@ -730,7 +742,7 @@ export async function liveParams(projectId: string, user: AuthUser) {
 }
 
 export async function markTunable(data: { projectId: string; ids: string[]; tunable: boolean }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'admin');
+  const p = await assertProjectAccess(data.projectId, user, 'admin'); await assertNotFrozen(p.id, user);
   const { keepLive } = await import('./product-live.js'); await keepLive(p.id);
   await prisma.productSetting.updateMany({ where: { projectId: p.id, id: { in: data.ids || [] } }, data: { tunable: !!data.tunable } as any });
   await keepLive(p.id);                                                        // the approved copies follow the mark
@@ -779,8 +791,7 @@ export async function requestChange(data: { projectId: string; changes: Change[]
   const changes = await resolveChanges(p.id, data.changes);
   // a team of some products proposes for those only
   for (const product of new Set(changes.map(c => c.product).filter(Boolean))) await (await import('../services/access.service.js')).assertCan(user, 'live_params', 'propose', { workspaceId: p.workspaceId, projectId: p.id, product });
-  const at = data.effectiveAt ? new Date(data.effectiveAt) : new Date();
-  if (isNaN(at.getTime())) throw new ValidationError('Effective date is not a date');
+  const at = parseWhen(data.effectiveAt) ?? new Date();
   const evidence = await impact({ projectId: p.id, changes: data.changes }, user).catch(e => ({ error: String(e?.message || e) }));
   const r = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'param_change', targetId: p.id, title: titleOf(changes), submittedBy: user.email || user.userId, submittedById: user.userId, note: data.note, evidence: evidence as any, snapshot: { changes, effectiveAt: at.toISOString(), applied: false } as any } });
   await logParam(p.id, user, 'live_param.request', { request: r.id, changes, effectiveAt: at.toISOString() });
@@ -788,29 +799,36 @@ export async function requestChange(data: { projectId: string; changes: Change[]
 }
 
 // the audit trail of live parameters (audit_logs: resource live_param, resourceId = project)
-async function logParam(projectId: string, user: AuthUser | { email?: string | null }, action: string, meta: any) {
-  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); if (!p) return;
+async function paramEntry(projectId: string, user: AuthUser | { email?: string | null }, action: string) {
+  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); if (!p) return null;
   let userId = (user as any).userId as string | undefined;
   if (!userId || userId === '__system__') userId = (await prisma.user.findFirst({ where: { email: String((user as any).email || '') } }))?.id;
-  if (!userId) return;
-  const teams = await (await import('../services/access.service.js')).teamNames(p.workspaceId, { userId, email: '' }).catch(() => []);
-  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId, action, resource: 'live_param', resourceId: projectId, details: { projectId, ...(teams.length ? { teams } : {}), ...meta } } }).catch(() => {});
+  if (!userId) return null;
+  const by = userId, teams = await (await import('../services/access.service.js')).teamNames(p.workspaceId, { userId: by, email: '' }).catch(() => []);
+  return (meta: any) => ({ workspaceId: p.workspaceId, userId: by, action, resource: 'live_param', resourceId: projectId, details: { projectId, ...(teams.length ? { teams } : {}), ...meta } });
+}
+async function logParam(projectId: string, user: AuthUser | { email?: string | null }, action: string, meta: any) {
+  const entry = await paramEntry(projectId, user, action); if (entry) await prisma.auditLog.create({ data: entry(meta) }).catch(() => {});
 }
 
-/** Put approved changes live once their effective time has come. Called on approval and every minute. */
-export async function applyDueChanges(onlyId?: string) {
+/** Put approved changes live once their effective time has come. Called on approval and every minute. One request that cannot be carried
+ *  out does not hold up the others; it is tried again the next minute. On approval (`onlyId`, `approver`) the approver is told. In a
+ *  project that is frozen a change waits, and is made at the first look after the freeze. */
+export async function applyDueChanges(onlyId?: string, approver?: AuthUser) {
   const due = await prisma.reviewRequest.findMany({ where: { targetType: 'param_change', status: 'APPROVED', ...(onlyId ? { id: onlyId } : {}) } });
   let n = 0;
-  for (const r of due) {
-    const s: any = r.snapshot || {}; if (s.applied || new Date(s.effectiveAt) > new Date()) continue;
-    for (const c of s.changes || []) {
-      const row = await prisma.productSetting.findUnique({ where: { id: c.settingId } }); if (!row) continue;
-      await prisma.productSetting.update({ where: { id: row.id }, data: { values: { ...((row.values as any) || {}), [c.product]: c.to } } });
+  for (const r of dueInOrder(due)) {
+    try {
+      const freeze = await frozenChange(r, approver);
+      if (freeze) { if (await markWaiting(r.id, freeze.to)) await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.waits', { request: r.id, changes: (r.snapshot as any)?.changes, until: freeze.to, reason: freeze.reason }); continue; }
+      const entry = await paramEntry(r.projectId, { email: r.reviewedBy }, 'live_param.apply');
+      const made = await carryOutDue(r.id, entry && (m => entry({ request: r.id, changes: m.changes, ...(m.skipped.length && { skipped: m.skipped }), approvedBy: r.reviewedBy, requestedBy: r.submittedBy })));
+      const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();   // also when another copy of the server made it
+      if (made) n++;
+    } catch (e: any) {
+      if (onlyId) throw e;
+      console.error('[live settings]', r.id, 'not applied', e?.message || e);
     }
-    await prisma.reviewRequest.update({ where: { id: r.id }, data: { snapshot: { ...s, applied: true, appliedAt: new Date().toISOString() } } });
-    await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.apply', { request: r.id, changes: s.changes, approvedBy: r.reviewedBy, requestedBy: r.submittedBy });
-    const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();
-    n++;
   }
   return n;
 }
@@ -860,9 +878,9 @@ export async function promote(data: { releaseId: string; to: string; note?: stri
   const env = (await prisma.environment.findMany({ where: { projectId: rel.projectId } })).find(e => placeOf(path, e) === i); const at = env || { name: path[i].name, slug: path[i].name };
   // a stage ticked Approval: the move is asked for, and happens when somebody else approves it
   if (rel.status !== 'REVOKED' && await moveWaits(rel, at)) {
-    const q = await (await import('../services/governance.service.js')).submit({ targetType: 'release_promote', targetId: rel.id, to: path[i].name, note: data.note }, user);
+    const q = await (await import('../services/governance.service.js')).submit({ targetType: 'release_promote', targetId: rel.id, to: path[i].name, note: noteOf(data.note) ?? undefined }, user);
     return { release: rel.name, environment: path[i].name.toUpperCase(), review: q.id, tests: (q.evidence as any)?.tests ?? { total: 0, passed: 0 } };
   }
-  const { tests } = await assertReleaseMove(rel, at, user);
-  return { ...(await place(rel, path[i], env, user)), review: null, tests: { total: tests!.total, passed: tests!.passed } };
+  const { tests, checks } = await assertReleaseMove(rel, at, user);
+  return { ...(await place(rel, path[i], env, user, said({ note: noteOf(data.note), checks }))), review: null, tests: { total: tests!.total, passed: tests!.passed } };
 }

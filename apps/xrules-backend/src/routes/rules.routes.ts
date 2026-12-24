@@ -3,6 +3,7 @@ import * as rulesService from '../services/rules.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
 import { wantsNames } from '../services/view.js';
+import { tellRule } from '../platform/rule-events.js';
 
 const router = Router();
 
@@ -63,6 +64,7 @@ router.delete('/:id', authMiddleware, async (req: Request, res: Response, next: 
 router.post('/:id/publish', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const result = await rulesService.publishRule(req.params.id, req.user!);
+    void tellRule('rule.published', result.id);
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });

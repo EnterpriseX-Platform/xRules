@@ -3,12 +3,16 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
+import { reportSecrets } from './config/secrets.js';
 import routes from './routes/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './data/dataflow.service.js';
 import { startWorkers, stopWorkers } from './platform/queue.js';
 import { stopCleaner } from './platform/retention.js';
 import { startTriggerScheduler } from './platform/triggers.js';
+import { PROGRAM_VERSION } from './utils/version.js';
+import { closePools } from './data/pool.js';
+import { settleDeliveries, stopDeliveries } from './platform/webhook-deliveries.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
 import './platform/dashboards.js';
@@ -16,6 +20,8 @@ import './platform/ml.js';                 // registers the ml.train queue handl
 
 // JSON has no BigInt: raw SQL counts (count(*)) come back as BigInt
 (BigInt.prototype as any).toJSON = function () { return Number(this); };
+
+if (reportSecrets()) process.exit(1);
 
 const app = express();
 
@@ -44,8 +50,8 @@ app.use(async (req, _res, next) => {
 
 // Health check
 app.get('/health', (_req, res) => {
-  if ((app.get('draining') as (() => boolean) | undefined)?.()) { res.status(503).json({ status: 'draining', service: 'xrules-backend' }); return; }
-  res.json({ status: 'ok', service: 'xrules-backend', timestamp: new Date().toISOString() });
+  if ((app.get('draining') as (() => boolean) | undefined)?.()) { res.status(503).json({ status: 'draining', service: 'xrules-backend', version: PROGRAM_VERSION }); return; }
+  res.json({ status: 'ok', service: 'xrules-backend', version: PROGRAM_VERSION, timestamp: new Date().toISOString() });
 });
 
 // Webhook triggers: the address says which organization (POST /hooks/{slug} alone stays in the routes for earlier callers)
@@ -92,6 +98,7 @@ function startBackground() {
   import('./platform/shadow.js').then(m => m.startCleaner()).catch(() => {});
   import('./platform/retention.js').then(m => m.startCleaner()).catch(() => {});
   import('./platform/kept-values.js').then(m => m.startCleaner()).catch(() => {});
+  import('./platform/webhook-deliveries.js').then(m => m.startDeliveries()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 let draining = false;
@@ -129,9 +136,9 @@ async function releaseLease() {
 app.set('draining', () => draining);
 process.once('SIGTERM', () => {
   draining = true;
-  stopWorkers(); stopCleaner(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
+  stopWorkers(); stopCleaner(); stopDeliveries(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
-  setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
+  setTimeout(() => { server.close(async () => { await settleDeliveries().catch(() => {}); await closePools(); process.exit(0); }); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });
 
 export default app;

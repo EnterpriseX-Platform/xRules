@@ -5,8 +5,9 @@
 // attestation of compliance with any regulation.
 import ExcelJS from 'exceljs';
 import { prisma } from '../config/database.js';
-import { LIVE_SQL } from './decision-record.js';
+import { LIVE, LIVE_SQL, ofProjects } from './decision-record.js';
 import { cleaned } from './retention.js';
+import { checksText, moveText } from './move-notes.js';
 import { NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -16,12 +17,12 @@ const day = (d: any) => d ? new Date(d).toISOString().replace('T', ' ').slice(0,
 const short = (v: any, n = 160) => { const s = typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 const RELEASE_ACTIONS = ['release.create', 'release.revoke', 'release.restore', 'release.rollback', 'release.promote', 'environment.pin', 'rollback.request',
-  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.activate.failed', 'unit.canary.start', 'unit.rollback.request', 'unit.auto-rollback.failed', 'unit.import.apply',
+  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.activate.held', 'unit.activate.failed', 'unit.activate.replaced', 'unit.activate.cancelled', 'unit.activate', 'unit.canary.start', 'unit.canary-complete', 'unit.rollback.request', 'unit.rollback', 'unit.auto-rollback', 'unit.auto-rollback.failed', 'unit.import.apply',
   'emergency.fix', 'emergency.revert', 'experiment.request.promote'];
 const LABEL: Record<string, string> = {
   'release.create': 'Release created', 'release.revoke': 'Release revoked', 'release.restore': 'Revoke undone', 'release.rollback': 'Rolled back', 'release.promote': 'Release promoted',
   'environment.pin': 'Release set in environment', 'rollback.request': 'Rollback requested', 'unit.release.create': 'Unit release created', 'unit.release.approve': 'Unit release approved',
-  'unit.activate.request': 'Asked to put live', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.activate.failed': 'Did not go live as scheduled', 'unit.auto-rollback.failed': 'Could not be rolled back by its checks', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
+  'unit.activate.request': 'Asked to put live', 'unit.activate': 'Unit put live', 'unit.canary-complete': 'Partial rollout completed', 'unit.rollback': 'Unit rolled back', 'unit.auto-rollback': 'Unit rolled back by its checks', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.activate.held': 'Planned go-live waits for the end of the freeze', 'unit.activate.failed': 'Did not go live as scheduled', 'unit.activate.replaced': 'Planned go-live replaced', 'unit.activate.cancelled': 'Planned go-live cancelled', 'unit.auto-rollback.failed': 'Could not be rolled back by its checks', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
   'unit.import.apply': 'Unit imported', 'emergency.fix': 'Emergency fix', 'emergency.revert': 'Emergency revert', 'experiment.request.promote': 'Challenger promotion requested',
   'fixsession.request': 'Fix session requested', 'fixsession.confirm': 'Fix session confirmed', 'fixsession.start': 'Fix session started', 'fixsession.end': 'Fix session ended',
   'fixsession.expired': 'Fix session expired', 'fixsession.summary': 'Fix session summary',
@@ -43,8 +44,9 @@ export function evidenceText(e: any): string {
   if (t) parts.push(`Tests ${t.passed ?? '?'}/${t.total ?? t.totalRows ?? '?'} passed${t.id || t.runId ? ` (run ${t.id || t.runId})` : ''}`);
   const s = e.simulation || e.simulations || e.sim;
   if (s) (Array.isArray(s) ? s : [s]).forEach((x: any) => parts.push(`Simulation ${x.id || x.name || ''} ${x.changed != null ? `${x.changed} changed of ${x.total ?? '?'}` : ''}`.trim()));
+  const checked = checksText({ ...e.checks, tests: undefined }); if (checked) parts.push(checked);
   if (e.counted) parts.push(`Approved on ${e.counted.passed}/${e.counted.total} test cases passed`);
-  for (const k of Object.keys(e)) if (!['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) { const said = named(e[k]); if (said) parts.push(`${k[0].toUpperCase()}${k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${said}`); }
+  for (const k of Object.keys(e)) if (!(k === 'checks' && e.checks?.gate) && !['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) { const said = named(e[k]); if (said) parts.push(`${k[0].toUpperCase()}${k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${said}`); }
   return parts.join(' · ');
 }
 
@@ -69,7 +71,7 @@ export async function collect(projectId: string, { from, to }: Period) {
   const logs = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, createdAt: range, OR: [{ details: { path: ['projectId'], equals: projectId } }, { resourceId: projectId }, { resource: 'fix_session' }] },
     include: { user: { select: { email: true } } }, orderBy: { createdAt: 'asc' } });
   const releaseEvents = logs.filter(l => RELEASE_ACTIONS.includes(l.action)).map(l => ({ at: iso(l.createdAt), what: label(l.action), by: l.user?.email || '', item: l.resourceId || '',
-    detail: short(Object.fromEntries(Object.entries((l.details as any) || {}).filter(([k]) => !['projectId', 'teams', 'highlight'].includes(k))), 200), rollback: /rollback|revert|revoke/.test(l.action) }));
+    detail: short(moveText(Object.fromEntries(Object.entries((l.details as any) || {}).filter(([k]) => !['projectId', 'teams', 'highlight'].includes(k))), o => short(o, 200)), 400), rollback: /rollback|revert|revoke/.test(l.action) }));
 
   // 3. break-glass sessions overlapping the period
   const bg = ((p.workspace.settings as any)?.breakglass?.sessions || []) as any[];
@@ -103,6 +105,10 @@ export async function collect(projectId: string, { from, to }: Period) {
     const x = products.get(v.product) || { product: v.product, total: 0, outcomes: [] as { outcome: string; n: number }[], avgMs: 0 };
     x.avgMs = Math.round((x.avgMs * x.total + v.avg_ms * v.n) / (x.total + v.n)); x.total += v.n; x.outcomes.push({ outcome: String(v.outcome), n: v.n }); products.set(v.product, x);
   }
+
+  // which program made them, and from when to when: an older record does not name it
+  const ran = await prisma.execution.groupBy({ by: ['programVersion'], where: { ...ofProjects([projectId]), ...LIVE, createdAt: range }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } });
+  const programs = ran.map(r => ({ version: r.programVersion ?? 'Not recorded', decisions: r._count._all, first: iso(r._min.createdAt), last: iso(r._max.createdAt) })).sort((a, b) => String(a.first).localeCompare(String(b.first)));
 
   // 5. model inventory: trained / PMML / LLM models and scorecards
   const models = await prisma.model.findMany({ where: { projectId }, include: { versions: { select: { version: true, status: true, report: true, trainedAt: true, publishedAt: true, createdById: true }, orderBy: { version: 'desc' } } }, orderBy: { name: 'asc' } });
@@ -139,7 +145,7 @@ export async function collect(projectId: string, { from, to }: Period) {
     releases: releases.map(r => ({ name: r.name, status: r.status, by: r.createdBy?.email || '', created: iso(r.createdAt), environments: r.pinnedIn.map(e => e.name).join(', '), description: r.description || '' })),
     releaseEvents, breakGlass: sessions, breakGlassEvents: sessionEvents,
     decisions: [...products.values()].sort((a, b) => b.total - a.total),
-    inventory, alerts,
+    programs, inventory, alerts,
   };
 }
 export type Pack = Awaited<ReturnType<typeof collect>>;
@@ -221,6 +227,7 @@ const SHEETS = (pack: Pack): [string, string[], any[][]][] => [
   ['Break-glass', ['Requested', 'Who', 'Reason', 'Ticket', 'Started', 'Ended', 'Confirmed by', 'Status', 'Actions in session'],
     pack.breakGlass.map(s => [day(s.requested), s.who, s.reason, s.ticket, day(s.started), day(s.ended), s.confirmedBy, s.status, s.actions])],
   ['Decisions', ['Product', 'Outcome', 'Decisions', 'Share', 'Average ms'], pack.decisions.flatMap(d => d.outcomes.map(o => [d.product, o.outcome, o.n, d.total ? Number((o.n / d.total).toFixed(4)) : 0, d.avgMs]))],
+  ['Program versions', ['Version', 'Decisions', 'First', 'Last'], (pack.programs || []).map(v => [v.version, v.decisions, day(v.first), day(v.last)])],
   ['Model inventory', ['Kind', 'Name', 'Code', 'Type', 'Owner', 'Status', 'Versions', 'Live version', 'Validation', 'Metrics'],
     pack.inventory.map(i => [i.kind, i.name, i.slug, i.type, i.owner, i.status, i.versions, i.liveVersion ?? '', i.validation, i.metrics])],
   ['Alerts', ['Raised', 'Alert', 'Metric', 'Value', 'Threshold', 'Message', 'Status', 'Resolved', 'Acknowledged by'],
@@ -332,6 +339,7 @@ export function toPdf(pack: Pack) {
     pack.breakGlass.map(x => [day(x.requested), x.who, x.reason, x.ticket, day(x.started), day(x.ended), x.confirmedBy, x.status, x.actions]), [10, 14, 20, 8, 10, 10, 14, 7, 5]);
   d.h2('5. Decision volumes and outcomes per product');
   d.table(['Product', 'Outcome', 'Decisions', 'Share', 'Average ms'], pack.decisions.flatMap(p => p.outcomes.map(o => [p.product, o.outcome, o.n, p.total ? `${((o.n / p.total) * 100).toFixed(1)}%` : '', p.avgMs])), [30, 24, 10, 10, 10]);
+  if (pack.programs?.length) d.table(['Program version', 'Decisions', 'First', 'Last'], pack.programs.map(v => [v.version, v.decisions, day(v.first), day(v.last)]), [30, 10, 14, 14]);
   d.h2('6. Model inventory and validation status');
   d.table(['Kind', 'Name', 'Code', 'Owner', 'Status', 'Live version', 'Validation', 'Metrics'],
     pack.inventory.map(i => [i.kind, i.name, i.slug, i.owner, i.status, i.liveVersion ?? '-', i.validation, i.metrics]), [8, 18, 14, 12, 8, 7, 22, 16]);

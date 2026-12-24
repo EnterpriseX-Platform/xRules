@@ -17,7 +17,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny } from '../services/edit-any.js';
-import { assertViewItem, assertViewRun, BY_NAME, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
+import { assertViewItem, assertViewRun, BY_NAME, mayView, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { testConnection } from '../services/connections.service.js';
 import { runDataFlow, emitEvent } from '../data/dataflow.service.js';
@@ -177,7 +177,11 @@ r.get('/datasets/:id/snapshots', authMiddleware, async (req, res, next) => {
 });
 
 r.post('/datasets/:id/snapshots/:sid/activate', authMiddleware, async (req, res, next) => {
-  try { const d = await datasetFor(req.params.id, req.user!, 'write'); await ds.activate(d.id, req.params.sid); ok(res, await ds.listSnapshots(d.id)); } catch (e) { next(e); }
+  try {
+    const d = await datasetFor(req.params.id, req.user!, 'write'); await ds.activate(d.id, req.params.sid);
+    // who may change it and not view it: a report holds what was worked out from the rows
+    const all = await ds.listSnapshots(d.id), may = await mayView('dataset', [d], req.user); ok(res, may(d.id) ? all : all.map(({ qualityReport: _report, ...s }) => s));
+  } catch (e) { next(e); }
 });
 
 r.get('/datasets/:id/snapshots/:sid/rows', authMiddleware, async (req, res, next) => {

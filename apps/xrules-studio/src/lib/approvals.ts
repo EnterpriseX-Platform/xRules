@@ -2,6 +2,7 @@
 // address says, and what an approval really does for each kind of request (services/governance.service decide).
 import type { Act, Area, Where } from './perms';
 import { mayOn, type RequestItem } from './review-area';
+import type { Tried } from './limits';
 
 export type ReviewTab = 'me' | 'waiting' | 'decided';
 /** ?tab= as it is and as it was: History (and "In review") are in menus, saved links and mails. */
@@ -53,6 +54,7 @@ export function approveLabel(r: { targetType: string; snapshot?: any }, time: (i
     case 'experiment': case 'experiment_promote': return s.action === 'pause' ? 'Approve and stop the split' : s.action === 'promote' ? 'Approve and make it the champion' : s.action === 'rollback' ? 'Approve and roll back' : s.action === 'split' ? 'Approve and start the split' : 'Approve';
     case 'model_version': case 'adaptive_snapshot': case 'model_change': return 'Approve and put live';
     case 'release_promote': return `Approve and promote${s.stage ? ` to ${s.stage}` : ''}`;
+    case 'limit': return later(s.definition?.startsAt, now) && !s.definition?.retired ? `Approve, live from ${time(s.definition.startsAt)}` : s.definition?.retired ? 'Approve and end the limit' : 'Approve and put live';
     default: return atOnce && OWN.includes(r.targetType) ? 'Approve and go live' : 'Approve';
   }
 }
@@ -77,6 +79,7 @@ export function approvedWords(r: { targetType: string; title: string; snapshot?:
   switch (r.targetType) {
     case 'model_version': case 'adaptive_snapshot': return `${done} · it is live now`;
     case 'model_change': return `${done} · callers get it now`;
+    case 'limit': return `${done} · ${s.definition?.retired ? 'it no longer counts' : later(s.definition?.startsAt, now) ? `it counts from ${time(s.definition.startsAt)}` : 'every decision has to keep it now'}`;
     case 'release_promote': return `${done} · ${s.release || 'the release'} is live in ${s.stage || 'the next stage'} now`;
     case 'scorecard_version': return `${done} · products can use it now`;
     case 'rule': case 'decision_flow': case 'api_spec': case 'topic': return `${done} · it is the approved version now`;
@@ -124,9 +127,19 @@ export function contractRows(r: { targetType: string; snapshot?: any }): Listed[
   const seg = (c: any) => Object.fromEntries(((c?.segments || []) as any[]).map((x, i) => [x.label || String(i + 1), `${x.when || ''}${x.version ? ` (version ${x.version})` : ''}`]));
   return [...pairs(s.liveContract?.outputs, s.contract.outputs, k => `Gives: ${sayName(k).toLowerCase()}`), ...pairs(seg(s.liveContract), seg(s.contract), k => `Segment ${k}`)];
 }
+/** A limit beside the one that counts now. A limit without a product reaches those that come later too. */
+function limitRows(s: any): Listed[] {
+  const of = (c: any) => c && { name: c.name, when: c.when, effect: c.effect === 'enforce' ? `Changes the decision to ${c.reason?.outcome} (${c.reason?.code} ${c.reason?.text ?? ''})`.replace(/ \)$/, ')') : 'Is recorded', startsAt: c.startsAt ? `${String(c.startsAt).slice(0, 16).replace('T', ' ')} UTC` : null, ends: c.retired ? 'Yes' : null };
+  const WORDS: Record<string, string> = { name: 'Name', when: 'Broken when', effect: 'When it is broken', startsAt: 'Starts', ends: 'Ends' };
+  const products = ((s.products || []) as any[]).map(p => p.product || p.name).filter(Boolean).join(', ');
+  return [...pairs(of(s.live), of(s.definition), k => WORDS[k]), ...(s.live ? [] : [{ name: 'Product', change: 'added' as const, to: s.everyProduct ? `All products${products ? ` (${products})` : ''}` : products }])];
+}
+/** What the last live decisions say about a limit, as counted when it was sent. */
+export const limitEvidence = (r: { targetType: string; snapshot?: any; evidence?: any }): { of: Tried; effect: string } | null => (r.targetType === 'limit' && r.evidence?.limit && !r.snapshot?.definition?.retired ? { of: r.evidence.limit, effect: r.snapshot?.definition?.effect } : null);
 /** A model version beside the one that is live, figure by figure, in the form listedRows reads. null: the request holds none. */
 export function versionRows(r: { targetType: string; snapshot?: any }): Listed[] | null {
   if (r.targetType === 'model_change') return modelRows(r.snapshot || {});
+  if (r.targetType === 'limit') return r.snapshot?.definition ? limitRows(r.snapshot) : null;
   if (r.targetType !== 'model_version' && r.targetType !== 'adaptive_snapshot') return null;
   const s = r.snapshot || {}; const plain = (o: any): [string, any][] => Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object');
   const now = new Map(plain(s.metrics || s.summary)), was = new Map(plain(s.liveMetrics || s.liveSummary));

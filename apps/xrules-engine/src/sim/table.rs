@@ -113,6 +113,14 @@ pub fn day_of(v: &V) -> Option<f64> {
     let (y, m, day) = js::parts(d);
     (format!("{:04}{:02}{:02}", y, m + 1, day) == ymd).then_some(d)
 }
+/// The first and the last day something holds, both included, in UTC milliseconds; None = no such day
+pub type Span = (Option<f64>, Option<f64>);
+/// effective.ts `inForce`
+pub fn in_force(span: &Span, today: f64) -> bool {
+    let early = span.0.is_some_and(|d| today < d);
+    let over = span.1.is_some_and(|d| today >= d + js::DAY);
+    !early && !over
+}
 /// table-eval `cellDay`: the day written in a condition; a date with a time stays text
 fn cell_day(s: &str) -> Option<f64> {
     let t = unq(s);
@@ -434,6 +442,9 @@ impl<'a> Scope for CellScope<'a> {
     fn get(&self, p: &str) -> V {
         as_word_value(getter(self.input, p), None)
     }
+    fn date(&self, p: &str) -> V {
+        getter(self.input, p)
+    }
     fn blank(&self, p: &str) -> bool {
         let x = getter(self.input, p);
         x.is_nullish() || x.is_empty_str()
@@ -590,16 +601,17 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 Kind::Rel {
                     op, rel, f, day, n, ..
                 } => {
-                    let rd = rel.map(|r| rel_to_time(r, sc.today)).or_else(|| {
-                        f.as_ref().and_then(|e| {
-                            if let V::D(t) = formula_value(e, sc) {
-                                Some(t)
-                            } else {
-                                None
-                            }
-                        })
+                    let made = f.as_ref().map(|e| formula_value(e, sc));
+                    let mut rd = rel.map(|r| rel_to_time(r, sc.today));
+                    if let (None, Some(V::D(t))) = (rd, &made) {
+                        rd = Some(*t);
+                    }
+                    // a formula that names a date gives its text: a day all the same
+                    let named = day.or_else(|| match (&made, f) {
+                        (Some(v @ V::S(_)), Some(e)) if expr::names_date(e) => day_of(v),
+                        _ => None,
                     });
-                    let days = match (rd, *day) {
+                    let days = match (rd, named) {
                         (Some(y), _) => match js::to_date(actual) {
                             Some(x) => Some((x, y)),
                             None => return false,
@@ -617,8 +629,8 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     }
                     let mut a = *n;
                     if a.is_nan() {
-                        if let Some(e) = f {
-                            a = tnum(&formula_value(e, sc));
+                        if let Some(v) = &made {
+                            a = tnum(v);
                         }
                     }
                     let v = tnum(actual);
@@ -667,6 +679,27 @@ pub struct Row {
     pub clear: Vec<String>,
     pub decision: Option<String>,
     pub is_else: bool,
+    pub span: Span,
+}
+impl Row {
+    /// a line outside its days is as if it were not in the table
+    fn on(&self, today: f64) -> bool {
+        in_force(&self.span, today)
+    }
+}
+/// One end of the days a line holds (effective.ts): none when it is blank, an error when it is no date
+fn day_at(line: &Value, key: &str) -> Result<Option<f64>, String> {
+    let v = match line.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => js::from_json(v),
+    };
+    if js::to_string(&v).trim().is_empty() {
+        return Ok(None);
+    }
+    match day_of(&v) {
+        Some(d) => Ok(Some(d)),
+        None => Err(format!("\"{}\" is not a date", js::to_string(&v))),
+    }
 }
 pub struct Table {
     pub outs: Vec<String>,
@@ -895,6 +928,7 @@ impl Table {
                 clear,
                 decision,
                 is_else: is_else_row,
+                span: (day_at(&r, "validFrom")?, day_at(&r, "validTo")?),
             });
         }
         Ok(Table {
@@ -960,7 +994,7 @@ impl Table {
     /// a line that gets to a field the row does not hold, or lines that disagree under UNIQUE / ANY
     fn refused(&self, input: &Obj, sc: &CellScope) -> bool {
         let mut hits: Vec<V> = vec![];
-        for r in self.rows.iter().filter(|r| !r.is_else) {
+        for r in self.rows.iter().filter(|r| !r.is_else && r.on(sc.today)) {
             let mut ok = true;
             for c in r.groups.iter().flat_map(|g| &g.cells) {
                 let v = getter(input, &c.name);
@@ -984,7 +1018,7 @@ impl Table {
 
     pub fn evaluate(&self, input: &Obj, today: f64, cat: &super::topic::Catalogue) -> Option<V> {
         let sc = CellScope { input, today };
-        let else_row = self.rows.iter().position(|r| r.is_else);
+        let else_row = self.rows.iter().position(|r| r.is_else && r.on(today));
         if self.strict && self.refused(input, &sc) {
             return None;
         }
@@ -992,7 +1026,7 @@ impl Table {
         let mut all: Vec<V> = vec![];
         let eval_all = self.policy == "EVALUATE_ALL";
         for (i, r) in self.rows.iter().enumerate() {
-            if Some(i) == else_row {
+            if Some(i) == else_row || !r.on(today) {
                 continue;
             }
             let ok = row_matches(r, input, &sc);

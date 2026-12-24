@@ -7,11 +7,13 @@ import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { canOpen, deeper, resolveRef, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { isFresh, memoryOf } from './fresh.js';
-import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
+import { callerLineage, callerText, inMode, isServing, NotPublishedError, OWN_STATUS, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { countedCalls, counting, noCalls, productOfFlow, type OutsideCalls } from './outside-calls.js';
 import { AppError } from '../utils/errors.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
+import { onFlowDay } from './decision-day.js';
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
 type Artifact = { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string };
@@ -44,14 +46,14 @@ export const callsFrom = (run: Run & { projectId: string }, trace: TraceStep[]) 
   callFlow: async (slug: string, sub: any) => {
     const r = await runArtifact(run.projectId, slug, sub, { subflow: isServing(), userId: run.userId, depth: deeper(run).depth });
     trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
-    if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
+    if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, OWN_STATUS[r.failure.code] ?? 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
     return r.output;
   },
 });
 
 export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string;
   /** a served decision that was refused: the code (STEP_FAILED, NOT_PUBLISHED) and the steps that are the reason */
-  failure?: { code: string; details?: FailedStep[] };
+  failure?: { code: string; details?: FailedStep[]; /** what a published API answers with; 500 without one */ status?: number };
   /** the error in words a caller may read (hosts, keys and users stay in error and the trace) */
   callerText?: string;
   /** the priced calls to other systems that were made and left out, sub-flows included; not there when nothing has a price */
@@ -75,11 +77,11 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
     const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
     const { solve, callFlow } = callsFrom(run, trace);
-    const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => counting(sums, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow }))));
+    const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => counting(sums, () => onFlowDay(input, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })))));
     output = await (recordId ? underRecord(o.record!.targetType === 'test' ? null : recordId, work) : work());   // a try is no decision of a caller
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
-    if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };
+    if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }), ...(e.code === 'EMPTY_KEY' && e.statusCode < 500 ? { status: e.statusCode } : OWN_STATUS[e.code] && { status: OWN_STATUS[e.code] }) };
   }
   const ms = Date.now() - t0; const calls = await countedCalls(sums, art.projectId);
   let executionId: string | undefined;
@@ -88,7 +90,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const failed = !!error || (output && (output.passed === false || output.body?.passed === false));
     // the product the flow decided for (a gateway's Product decision step), so logs and Explore can group by product
     const lin = output?.lineage ?? output?.body?.lineage;
-    const { calls: _counted, ...given } = lin || {}; const about = productIn(trace);   // what was counted is written here, not by the flow
+    const { calls: _counted, limits: _broke, turnedBy: _by, ...given } = lin || {}; const about = productIn(trace);   // what was counted is written here, not by the flow
     // answered before its Product decision, to save a priced call: still a decision of that product
     const early = calls && !error && !about.topicId ? await productOfFlow(art.projectId, art.graph) : undefined;
     const lineage = { ...given, ...(early && { topicId: early }), ...about, ...(calls && { calls }), ...(o.record.call && { call: o.record.call }), ...callerLineage(error, text) };
@@ -96,10 +98,10 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
       id: recordId, flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
       findings: findings ?? undefined, lineage: Object.keys(lineage).length ? lineage : undefined,
       status: error ? 'FAILED' : 'SUCCESS', error, duration: ms,
-      environment: process.env.XRULES_ENV || null,
+      environment: process.env.XRULES_ENV || null, programVersion: PROGRAM_VERSION,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
       apiKeyId: o.record.apiKeyId, ipAddress: o.record.ip, userAgent: o.record.ua,
-      ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0),
+      ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0 || !!about.limits),
     } });
     executionId = ex.id;
   }
@@ -123,7 +125,7 @@ async function maybeChallenger(projectId: string, flowId: string, input: any, ch
   const r = await underRecord(null, () => counting(noCalls(), () => runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth })));
   await prisma.execution.create({ data: {
     flowId, flowVersion: r.version, input: input ?? {}, output: r.output ?? undefined, status: r.error ? 'FAILED' : 'SUCCESS', error: r.error, duration: r.ms,
-    targetType: 'challenger', lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)), ...(r.calls && { calls: r.calls }) } as any,
+    targetType: 'challenger', programVersion: PROGRAM_VERSION, lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)), ...(r.calls && { calls: r.calls }) } as any,
   } });
 }
 

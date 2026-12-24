@@ -3,6 +3,7 @@
 // so the OpenAPI document shows the real fields the topic reads and returns.
 import { publicOrigin } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
+import { keepChoice } from '../utils/body-shape.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit } from '../services/_access.js';
@@ -10,6 +11,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts, runArtifact } from './runner.js';
 import { runTopic } from './topic-run.js';
+import { withoutDecisions } from './decision-cases.js';
 
 
 const DESCRIBED: Record<string, string> = {
@@ -63,7 +65,7 @@ async function findExisting(projectId: string, topicId: string) {
 /** Request and response schemas of a topic, from its test cases and their answers. */
 export async function schemasFor(t: { id: string; name: string }) {
   const topicId = t.id;
-  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
+  const cases = withoutDecisions(await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } }));   // an example in the schema of an API is read by every caller
   const inputs = cases.map(c => c.input as any).filter(x => x && typeof x === 'object');
   const sample = inputs.slice(0, 200);   // every case's answer shapes the response schema
   const answers = [] as any[];
@@ -103,9 +105,10 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
     specId = existing.specId; opId = existing.id;
     const live = existing.spec.status === 'PUBLISHED';
     // a live API keeps its address and stays live; its schemas follow the topic's answers again
-    if (live) await prisma.apiOperation.update({ where: { id: opId }, data: { requestSchema: requestSchema as any, responseSchema: responseSchema as any } });
+    const request = keepChoice(requestSchema, existing.requestSchema);
+    if (live) await prisma.apiOperation.update({ where: { id: opId }, data: { requestSchema: request as any, responseSchema: responseSchema as any } });
     else {
-      await specs.updateOperation(opId, { requestSchema, responseSchema, summary: `Decide ${t.name}` }, user);
+      await specs.updateOperation(opId, { requestSchema: request, responseSchema, summary: `Decide ${t.name}` }, user);
       await prisma.flow.update({ where: { id: existing.flowId }, data: { graph: graph as any } });
     }
     // a changed name / address: in place while draft, a new version beside a live API

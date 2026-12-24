@@ -47,6 +47,7 @@ function base(a: any, d: any): string {
   if (act === 'api_key.delete') return [d.prefix, d.systemName].filter(Boolean).join(' · ');
   if (act.startsWith('tenant.safety.')) return `${d.before ? 'on' : 'off'} to ${d.after ? 'on' : 'off'}`;
   if (act === 'tenant.approval_days') return `${d.before ? `${d.before} days` : 'none'} to ${d.after ? `${d.after} days` : 'none'}`;
+  if (act === 'tenant.time_zone') return `${d.before || 'none'} to ${d.after || 'none'}`;
   if (act === 'tenant.decisions_keep') return `${days(d.before)} to ${days(d.after)}`;
   if (act.startsWith('decisions.')) return [records(d.removed), d.before && `from before ${String(d.before).slice(0, 10)}`, d.automatic && 'automatic', d.heldBy?.length && `some kept for ${d.heldBy.length === 1 ? 'a simulation' : `${d.heldBy.length} simulations`}`].filter(Boolean).join(' · ');
   if (d.decisionsRemoved) return `${records(d.decisionsRemoved)} deleted with it`;

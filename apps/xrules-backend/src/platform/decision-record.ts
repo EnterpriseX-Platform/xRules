@@ -5,8 +5,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { cuid } from '../utils/cuid.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 import { clip, type TraceStep } from '../services/flow-runtime.service.js';
 import { callerLineage, callerText, failedSteps } from './served.js';
+import { limitsIn } from './limits-run.js';
 
 // ---------------------------------------------------------------- which record a decision belongs to
 // The id is given out before the run: a champion/challenger decision is kept in its own table as well (experiments.ts) and names the
@@ -29,7 +31,7 @@ export function sampledTrace(trace: TraceStep[], always: boolean): { trace: any;
   return { trace: traceFull ? trace : { summary: trace.map(stepSummary) }, traceFull };
 }
 /** The steps of a product as the pages show a trace; which lines matched and which reasons they gave stay with the step. */
-function productTrace(trace: any[] | undefined): TraceStep[] {
+export function productTrace(trace: any[] | undefined): TraceStep[] {
   return (trace || []).map((x: any, i: number) => {
     const bad = failedSteps([x]); const { id, name, output, callerText: _said, ...rest } = x;
     return { ...rest, seq: i + 1, nodeId: String(id), kind: 'step', label: name, name, status: x.skipped ? 'skipped' : bad.length ? 'error' : 'ok',
@@ -37,9 +39,10 @@ function productTrace(trace: any[] | undefined): TraceStep[] {
   });
 }
 /** The product a flow decided for (its Product decision step, also inside a sub-flow) and the side of a running experiment that answered. */
-export function productIn(trace: TraceStep[] | undefined): { topicId?: string; arm?: string; releaseId?: string; releaseEnv?: string } {
+export function productIn(trace: TraceStep[] | undefined): { topicId?: string; arm?: string; releaseId?: string; releaseEnv?: string; limits?: string[]; turnedBy?: string } {
   for (const t of trace || []) {
-    if (t.output?.topicId) return { topicId: String(t.output.topicId), ...(t.output.arm && { arm: String(t.output.arm) }), ...(t.output.releaseId && { releaseId: String(t.output.releaseId) }), ...(t.output.releaseEnv && { releaseEnv: String(t.output.releaseEnv) }) };
+    if (t.output?.topicId) return { topicId: String(t.output.topicId), ...(t.output.arm && { arm: String(t.output.arm) }), ...(t.output.releaseId && { releaseId: String(t.output.releaseId) }), ...(t.output.releaseEnv && { releaseEnv: String(t.output.releaseEnv) }),
+      ...(Array.isArray(t.output.limits) && t.output.limits.length && { limits: t.output.limits.map(String) }), ...(t.output.turnedBy && { turnedBy: String(t.output.turnedBy) }) };
     const below = productIn(t.children); if (below.topicId) return below;
   }
   return {};
@@ -80,7 +83,7 @@ export async function deleteWithRecords(owner: { ruleId: string[] } | { flowId: 
 // ---------------------------------------------------------------- the row
 /** Write the row of a call that is already decided: when it cannot be written the answer still goes out, and the log says so (never the input). */
 export async function keepRow(data: any): Promise<string | null> {
-  try { return (await prisma.execution.create({ data, select: { id: true } })).id; }
+  try { return (await prisma.execution.create({ data: { programVersion: PROGRAM_VERSION, ...data }, select: { id: true } })).id; }
   catch (e: any) { console.error('[decisions] answered but not recorded', JSON.stringify({ execution: data.id, target: data.targetType, topic: data.lineage?.topicId, rule: data.ruleId, flow: data.flowId, request: data.requestId, why: e?.code || e?.name || 'error' })); return null; }
 }
 
@@ -99,11 +102,12 @@ export function recordDecision(d: Decision): Promise<string | null> {
   const error = failed ? String(failed.message || failed) : undefined;
   // a release says which versions it holds; a challenger runs changes that have no version yet
   const versions = release || experiment?.arm === 'challenger' ? [] : (trace || []).filter((x: any) => typeof x.version === 'number' && !x.error).map((x: any) => [x.id, x.version]);
-  const lineage = { topicId: d.topicId, ...(release && { release: release.name, releaseId: release.id, ...(release.environment && { releaseEnv: release.environment }) }), ...(experiment && { arm: experiment.arm, experimentId: experiment.id }), ...(versions.length && { versions: Object.fromEntries(versions) }),
+  const broke: ReturnType<typeof limitsIn> = failed ? {} : limitsIn(trace);   // no decision, nothing broken
+  const lineage = { topicId: d.topicId, ...(release && { release: release.name, releaseId: release.id, ...(release.environment && { releaseEnv: release.environment }) }), ...(experiment && { arm: experiment.arm, experimentId: experiment.id }), ...(versions.length && { versions: Object.fromEntries(versions) }), ...broke,
     ...d.lineage, ...(failed && callerLineage(error, callerText(failed))) };
   return keepRow({
     ...(d.id && { id: d.id }), projectId: d.projectId, targetType: d.targetType || 'topic', input: d.input ?? {}, output: failed ? undefined : d.output ?? undefined, status: failed ? 'FAILED' : 'SUCCESS', error, duration: Math.round(d.ms),
-    environment: d.environment ?? (process.env.XRULES_ENV || null), lineage, ...sampledTrace(productTrace(trace), !!failed),
+    environment: d.environment ?? (process.env.XRULES_ENV || null), lineage, ...sampledTrace(productTrace(trace), !!failed || !!broke.limits),
     apiKeyId: d.caller?.apiKeyId, requestId: d.caller?.requestId, ipAddress: d.caller?.ip, userAgent: d.caller?.ua,
   });
 }

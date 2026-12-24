@@ -10,3 +10,6 @@ apps/xrules-engine/target
 **/.env
 **/.env.*
 !**/.env.example
+
+# copies of the database made by install.sh
+backups

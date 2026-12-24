@@ -10,6 +10,7 @@ import { SettingRow } from '@/components/settings/SettingRow';
 import { Btn, Input, Notice, Panel, fmtTime } from '@/components/pipeline/ui';
 import { api, tenantApi } from '@/lib/api';
 import { appLocale } from '@/lib/locale';
+import { typedNumber } from '@/lib/typed-number';
 
 const DAY = 86_400_000;
 const daysOf = (n: string) => `${n} day${n === '1' ? '' : 's'}`;
@@ -22,16 +23,16 @@ export default function SafetyPage() {
   const [ask, setAsk] = useState<'approval' | 'keep' | null>(null);
   const flip = useMutation({ meta: { silent: true }, mutationFn: () => tenantApi.update({ requireApproval: !on, confirm: true }), onSuccess: () => { setAsk(null); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
 
-  const [due, setDue] = useState<string | null>(null); const [keep, setKeep] = useState<string | null>(null);
-  const dueWas = String(t?.approvalDays ?? ''), keepWas = String((t as any)?.keepDecisionsDays ?? '');
-  const dueNow = (due ?? dueWas).trim(), keepNow = (keep ?? keepWas).trim(); const n = Number(keepNow);
-  const dueChanged = on && dueNow !== dueWas, keepChanged = keepNow !== keepWas; const changed = dueChanged || keepChanged;
+  const [due, setDue] = useState<string | null>(null); const [keep, setKeep] = useState<string | null>(null); const [key, setKey] = useState<string | null>(null);
+  const dueWas = String(t?.approvalDays ?? ''), keepWas = String((t as any)?.keepDecisionsDays ?? ''), keyWas = String(t?.apiKeyMaxDays ?? '');
+  const dueNow = (due ?? dueWas).trim(), keepNow = (keep ?? keepWas).trim(), keyNow = (key ?? keyWas).trim(); const n = Number(keepNow);
+  const dueChanged = on && dueNow !== dueWas, keepChanged = keepNow !== keepWas, keyChanged = keyNow !== keyWas; const changed = dueChanged || keepChanged || keyChanged;
   // Turning it on or shortening it deletes records for good, so that is confirmed; the server asks for it too.
   // Anything outside 30 to 3650 goes to the server, which says what is wrong.
   const removesMore = keepChanged && Number.isInteger(n) && n >= 30 && n <= 3650 && (!keepWas || n < Number(keepWas));
   const save = useMutation({ meta: { silent: true },
-    mutationFn: () => tenantApi.update({ ...(dueChanged && { approvalDays: dueNow === '' ? null : Number(dueNow) }), ...(keepChanged && { keepDecisionsDays: keepNow === '' ? null : n }), ...(removesMore && { confirm: true }) }),
-    onSuccess: async () => { setAsk(null); await qc.invalidateQueries({ queryKey: ['tenant'] }); setDue(null); setKeep(null); } });
+    mutationFn: () => tenantApi.update({ ...(dueChanged && { approvalDays: dueNow === '' ? null : typedNumber(dueNow) }), ...(keepChanged && { keepDecisionsDays: keepNow === '' ? null : typedNumber(keepNow) }), ...(keyChanged && { apiKeyMaxDays: keyNow === '' ? null : typedNumber(keyNow) }), ...(removesMore && { confirm: true }) }),
+    onSuccess: async () => { setAsk(null); await qc.invalidateQueries({ queryKey: ['tenant'] }); setDue(null); setKeep(null); setKey(null); } });
   const error = save.error ? String((save.error as any).message) : null;
 
   // whole days, as the server removes them; without the scorecards and steps inside a decision, so there are more
@@ -54,6 +55,9 @@ export default function SafetyPage() {
               <Input id="approval-days" label="Days to decide a request (empty: no due date)" value={due ?? dueWas} onChange={setDue} disabled={!admin} className="max-w-[320px]" />
               <div className="mt-1.5 text-[13px] text-[#525252]">{dueWas ? `Now: a request is due ${daysOf(dueWas)} after it was sent.` : 'Now: requests have no due date.'}</div>
             </div>}
+          </Panel>
+          <Panel title="API keys">
+            <Input id="key-days" label="Most days a key may last (empty: no limit)" value={key ?? keyWas} onChange={setKey} disabled={!admin} className="max-w-[320px]" />
           </Panel>
           <Panel title="Keeping decisions">
             <Input id="keep-days" label="Days to keep decisions (empty: keep all)" value={keep ?? keepWas} onChange={setKeep} disabled={!admin} className="max-w-[320px]" />

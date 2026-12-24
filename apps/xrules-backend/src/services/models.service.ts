@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertEditItem, assertView } from './_access.js';
+import { assertNotFrozen } from './freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function formatModel(model: any) {
@@ -105,6 +106,7 @@ export async function updateModel(
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
   await assertEditItem('model', id, user);
+  if (data.config || data.status || data.version || data.artifactUri !== undefined) await assertNotFrozen(model.projectId, user);   // a name and notes answer nobody
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
@@ -136,7 +138,7 @@ export async function updateModel(
 export async function deleteModel(id: string, user: AuthUser) {
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
-  await assertEditItem('model', id, user);
+  await assertEditItem('model', id, user); await assertNotFrozen(model.projectId, user);
   await (await import('../platform/model-changes.js')).assertNotUsed(model);
   const versions = (await prisma.modelVersion.findMany({ where: { modelId: id }, select: { id: true } })).map(v => v.id);
   await prisma.model.delete({ where: { id } });

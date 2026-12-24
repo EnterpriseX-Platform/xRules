@@ -25,7 +25,7 @@ const INSIDE = String.raw`(() => {
   globalThis.DR = { solve: async (slug, input) => { const id = ++n; const text = enc({ v: input }); asked.push({ id, slug: S(slug), input: text }); return new P((yes, no) => waits.set(id, [yes, no])); } };
   globalThis.__xr = {
     run(f) { f().then(v => { done = enc({ v }); }).catch(e => { done = fail(e); }); },
-    answer(t) { const a = dec(t), w = waits.get(a.id); if (!w) return; waits.delete(a.id); if (a.error !== undefined) w[1](new Error(a.error)); else w[0](a.v); },
+    answer(t) { const a = dec(t), w = waits.get(a.id); if (!w) return; waits.delete(a.id); if (a.error === undefined) return w[0](a.v); const e = new Error(a.error); if (a.code) e.code = a.code; w[1](e); },
     take() { const t = stringify({ done, asked, waits: waits.size }); asked = []; return t; },
   };
 })()`;

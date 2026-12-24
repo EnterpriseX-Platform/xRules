@@ -4,6 +4,7 @@
 import { prisma } from '../../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../../services/_access.js';
+import { assertNotFrozen } from '../../services/freeze.js';
 import { assertViewItem, onlySeen } from '../../services/view.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import type { Importer, ImportPlan } from './types.js';
@@ -12,8 +13,10 @@ import { strategyXml } from './strategy-xml.js';
 import { blaze, pega } from './planned.js';
 import { casesFrom, excel, isWorkbook, workbookText } from './excel.js';
 import { getPath, sameValue, tally, type Checked } from './reconcile.js';
+import { FIELDS_MAX } from './pairing.js';
 import { decisionDateIn } from '../../services/table-eval.js';
 import { dayOf, timeOf } from '../shadow.js';
+import { zoneOf, type Zone } from '../decision-day.js';
 
 export { getPath, sameValue };
 export const IMPORTERS: Importer[] = [excel, strategyXml, dmn, blaze, pega];
@@ -59,13 +62,13 @@ async function previewOf(body: FileBody) {
   return { importer: { key: imp.key, name: imp.name }, name: plan.name, summary: summary(plan), report: plan.report,
     topics: plan.topics.map(t => ({ name: t.name, steps: t.steps.map(s => ({ name: s.name, rules: s.rules.map(r => ({ name: r.name, type: r.type })) })) })),
     reference: (plan.reference || []).map(r => ({ name: r.name, type: r.type, rows: r.definition?.rules?.length || 0 })),
-    ...(plan.tables && { tables: plan.tables }), cases: plan.cases?.length || 0 };
+    ...(plan.tables && { tables: plan.tables }), ...(plan.fields?.length && { fields: plan.fields.slice(0, FIELDS_MAX), fieldsLeft: Math.max(0, plan.fields.length - FIELDS_MAX) }), cases: plan.cases?.length || 0 };
 }
 
 /** Create a new project from a file: words, reasons, a steps topic per plan topic, reference tables, and the report. */
 export async function importFile(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
   // who may not make anything of the file has it not read either
-  if (body.projectId) await assertEdit(body.projectId, user, 'products'); else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules');
+  if (body.projectId) { const p = await assertEdit(body.projectId, user, 'products'); await assertNotFrozen(p.id, user); } else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules');
   return inLine(user.userId, () => importOf(body, user, tenant));
 }
 async function importOf(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
@@ -87,7 +90,7 @@ async function importOf(body: FileBody & { projectId?: string }, user: AuthUser,
   if (body.projectId) await (await import('../product-live.js')).keepLive(p.id);
   const res = await applyPlan(p.id, plan, user);
   // the mapping report travels with the topic it made (projects have no settings of their own)
-  const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
+  const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), by: user.email || user.userId, byId: user.userId, summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
   for (const m of res.topics) await prisma.topic.update({ where: { id: m.topicId }, data: { settings: { migration } as any } }).catch(() => {});
   await (await import('../../services/governance.service.js')).audit(p.id, user, 'project.import', 'project', p.id, { file: body.fileName || null, importer: imp.key, products: res.topics.map(t => t.name) });
   // the cases in the file are run at once, so the first thing seen is how far the import answers as the file says
@@ -127,7 +130,7 @@ const pathSafe = (p: string) => String(p).replace(/\s+/g, '_');
 export const casesIn = async (text: string, projectId: string) => casesFrom(text, await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true } }));
 type OldCase = { name?: string; scenario?: string; input: any; expected: Record<string, any>; at?: string };
 /** A case that says when it was decided is decided on that day again, the day it was here, unless its data names a day or the time cannot be read. */
-export function onItsDay<C extends OldCase>(c: C): C { const day = c.at && !decisionDateIn(c.input) ? dayOf(timeOf(c.at)) : null; return day && !isNaN(+day) ? { ...c, input: { ...(c.input || {}), _decisionDate: day.toISOString().slice(0, 10) } } : c; }
+export function onItsDay<C extends OldCase>(c: C, zone?: Zone): C { const day = c.at && !decisionDateIn(c.input) ? dayOf(timeOf(c.at, zone), zone) : null; return day && !isNaN(+day) ? { ...c, input: { ...(c.input || {}), _decisionDate: day.toISOString().slice(0, 10) } } : c; }
 // "New12", "PortfolioMgmt 3: CLOP 80%" → "New", "PortfolioMgmt": the words before the first number
 const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] || '').replace(/[\s:_-]+$/, '').replace(/\s+/g, ' ').trim() || 'Cases';
 
@@ -137,7 +140,9 @@ export const CASE_LIMIT = 2000;
 export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: OldCase[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
-  const sent = (typeof body.base64 === 'string' ? await casesIn(await textOf(body), t.projectId) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]; const cases = sent.slice(0, CASE_LIMIT).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
+  // a product that reads its day from a field of the case is given the case as it is
+  const zone = await zoneOf(t.projectId), dated = (c: OldCase) => ((t.settings as any)?.decisionDateField ? c : onItsDay(c, zone));
+  const sent = (typeof body.base64 === 'string' ? await casesIn(await textOf(body), t.projectId) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]; const cases = sent.slice(0, CASE_LIMIT).map(dated); if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases, makes, topicSettings } = await import('../topic-run.js');
   const set = topicSettings(t), count = tally(set.outputs, set.noReason.outcome);
   const rows: any[] = []; const byField = new Map<string, { pass: number; total: number }>(), groups = new Map<string, { cases: number; allPass: number; checks: number; pass: number }>();
@@ -177,8 +182,10 @@ export async function lastCompare(topicId: string, user: AuthUser) {
 
 export async function projectMigration(projectId: string, user: AuthUser) {
   const p: any = await assertProjectAccess(projectId, user);
-  const topics = await onlySeen('topic', await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, projectId: true, name: true, settings: true }, orderBy: { createdAt: 'asc' } }), user);
-  return { projectId: p.id, topics: topics.map((t: any) => ({ id: t.id, name: t.name, migration: (t.settings as any)?.migration || null, compare: (t.settings as any)?.migrationCompare || null })) };
+  const topics = await onlySeen('topic', await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, projectId: true, name: true, product: true, settings: true }, orderBy: { createdAt: 'asc' } }), user);
+  const { canSign, signOffs } = await import('./report.js'); const imported = topics.filter((t: any) => t.settings?.migration), signed = await signOffs(imported, p.workspaceId);
+  const mine = new Set((await Promise.all(imported.map(async (t: any) => ((await canSign(t, user, p.workspaceId)) ? t.id : null)))).filter(Boolean));
+  return { projectId: p.id, topics: topics.map((t: any) => ({ id: t.id, name: t.name, migration: (t.settings as any)?.migration || null, compare: (t.settings as any)?.migrationCompare || null, signoff: signed.get(t.id)?.[0] ?? null, canSign: mine.has(t.id) })) };
 }
 
 // ---------- AI-assisted field mapping: only the model configured for this workspace, never a hosted cloud model

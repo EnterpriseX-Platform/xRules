@@ -1,12 +1,13 @@
 // Lines read from a sheet (Excel, or rows pasted from it) into a decision table, and written out to one.
 import { cellShort, date8, dateText, holdsCodes, kindOf, readArg, readCond, type Kind, type Names } from './cellText';
+import { anyDated, DATE_TITLES, datesProblem, readDay, withDates } from './lineDates';
 import { parseCellExpression } from './operators';
 import { isNumText, plainNum } from './plainValue';
 import { closesAt, colName, newId, type Line, type Side, type TableDef } from './tableDef';
 
 type Word = { term: string; path: string; type?: string };
 const lc = (x: string) => x.toLowerCase();
-const NOT_DATA = /^(no\.?|reasons?)$/i;
+const NOT_DATA = /^(no\.?|reasons?|valid (from|until))$/i;
 
 /** The rows under the titles that hold anything. */
 export const sheetLines = (sheet: any[][]): any[][] => sheet.slice(1).filter(v => v.some(x => x !== null && x !== undefined && String(x).trim() !== ''));
@@ -41,7 +42,7 @@ export function newColumns(def: TableDef, sheet: any[][], label: (p: string) => 
 }
 
 /** `made`: column title → path of a word just created for it. Titles nobody knows come back in `unknown` unless left out. */
-export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 'add', o: { label: (p: string) => string; terms: Word[]; toPaths?: (v: string) => string; made?: Record<string, string>; kinds?: Record<string, string>; /** what is known about a word, as the table reads its cells */ names?: (path: string) => Names; leaveOut?: boolean; /** column title → a condition, a result, or left out; a condition when nothing is said */ sides?: Record<string, Side | 'out'> }): { unknown?: string[]; def?: TableDef; /** conditions no comparison can read: kept as text, which matches only that text */ unread?: string[] } {
+export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 'add', o: { label: (p: string) => string; terms: Word[]; toPaths?: (v: string) => string; made?: Record<string, string>; kinds?: Record<string, string>; /** what is known about a word, as the table reads its cells */ names?: (path: string) => Names; leaveOut?: boolean; /** column title → a condition, a result, or left out; a condition when nothing is said */ sides?: Record<string, Side | 'out'> }): { unknown?: string[]; def?: TableDef; /** days of a line that are no dates: nothing is brought in until they are */ badDates?: string[]; /** conditions no comparison can read: kept as text, which matches only that text */ unread?: string[] } {
   const { label, terms, toPaths = v => v, made = {}, kinds = {}, sides = {} } = o; const unread: string[] = [];
   const inputs = def.inputs || [], outputs = def.outputs || [], rules = def.rules || [];
   const head = (sheet[0] || []).map((v: any) => String(v ?? '').trim());
@@ -56,6 +57,8 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   const at = (name: string) => { const t = terms.find(x => x.path === name); const mk = Object.keys(made).find(h => made[h] === name); return mk !== undefined && head.includes(mk) ? head.indexOf(mk) : head.findIndex(h => h === name || lc(h) === lc(label(name)) || (!!t && lc(h) === lc(t.term))); };
   // a column of the decision that the sheet leaves out keeps what the line had; on a new line it reads "any" or blank
   const ic = cols.map(c => at(colName(c))), oc = outs.map(c => at(colName(c))), rc = head.findIndex(h => /^reasons?$/i.test(h)), no = head.findIndex(h => /^no\.?$/i.test(h));
+  // the days of a line; under a title that is also a column of the table, the last one of that name
+  const dates = DATE_TITLES.map(t => { const all = head.flatMap((h, i) => (lc(h) === lc(t) ? [i] : [])); return all.length > (mine(t) ? 1 : 0) ? all[all.length - 1] : -1; }); const badDates: string[] = [];
   const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r] as [number, Line]) : []); const used = new Set<string>();
   const known = cols.map((c, k): Names => { const n = o.names?.(colName(c)); return { ...n, kind: kindOf(c.type), codes: holdsCodes(rules.map(r => r.inputs?.[k]), Array.from(n?.exact?.values() || [])) }; });
   // stored as it is written where the server reads it so; a value that looks like a condition or a formula gets its "="
@@ -86,10 +89,12 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
       if (/^[<>]/.test(text) && /^[<>]/.test(got.cell)) return toPaths(text.replace(/^([<>]=?)\s*/, '$1 '));
       return got.cell === `= ${text}` && plain(text) ? toPaths(text) : got.cell;
     });
-    return { ...prev, id, inputs: cells, ...(more !== prev.more && { more: more?.length ? more : undefined }),
+    const [from, to] = dates.map((i, k) => (i < 0 ? prev[k ? 'validTo' : 'validFrom'] || '' : String(cellIn(v[i]) ?? '').trim())); const wrong = datesProblem(from, to); if (wrong) badDates.push(`Line ${at + 1}: ${wrong}`);
+    return { ...withDates(prev, readDay(from) || '', readDay(to) || ''), id, inputs: cells, ...(more !== prev.more && { more: more?.length ? more : undefined }),
       outputs: oc.map((i, k) => { if (i < 0) return prev.outputs?.[k] ?? null; return asResult(cellIn(v[i]), k); }),
       ...(rc >= 0 && { reasons: String(v[rc] ?? '').split(/\s+/).filter(Boolean) }) };
   });
+  if (badDates.length) return { badDates };
   const kept = mode === 'add' ? rules.map(r => ({ ...r, inputs: [...inputs.map((_, i) => r.inputs?.[i] ?? '-'), ...extra.map(() => '-')], ...(results.length && { outputs: outs.map((_, i) => r.outputs?.[i] ?? null) }) })) : [];
   return { def: { ...def, inputs: cols, ...(results.length && { outputs: outs }), rules: [...kept, ...rows] }, ...(unread.length && { unread }) };
 }
@@ -102,9 +107,9 @@ const asIs = (cell: any, kind: Kind): string => {
 /** The conditions of a line as a sheet has them: as they are stored, a range of dates in one text. */
 const lineCells = (def: TableDef, r: Line): string[] => (def.inputs || []).map((c, i) => { const cell = r.inputs?.[i]; const end = closesAt(r, c, cell); return end < 0 ? asIs(cell, kindOf(c.type)) : cellShort(cell, { kind: kindOf(c.type) }, r.more![end].cell); });
 export const sheetOfLines = (def: TableDef, label: (p: string) => string): any[][] => {
-  const outputs = def.outputs || [];
-  return [['No.', ...(def.inputs || []).map(c => label(colName(c))), ...outputs.map(c => label(colName(c))), 'Reasons'],
-    ...(def.rules || []).map((r, i) => [i + 1, ...lineCells(def, r), ...outputs.map((_, oi) => r.outputs?.[oi] ?? ''), (r.reasons || []).join(' ')])];
+  const outputs = def.outputs || []; const dated = anyDated(def.rules || []);
+  return [['No.', ...(def.inputs || []).map(c => label(colName(c))), ...outputs.map(c => label(colName(c))), 'Reasons', ...(dated ? DATE_TITLES : [])],
+    ...(def.rules || []).map((r, i) => [i + 1, ...lineCells(def, r), ...outputs.map((_, oi) => r.outputs?.[oi] ?? ''), (r.reasons || []).join(' '), ...(dated ? [r.validFrom || '', r.validTo || ''] : [])])];
 };
 /** What Find reads of each line: its sentence, and its dates as the table shows them. */
 export const findTexts = (def: TableDef, sentences: string[]): string[] => (def.rules || []).map((r, i) => `${sentences[i] || ''} ${lineCells(def, r).join(' ').replace(/\b\d{8}\b/g, d => dateText(d))}`);

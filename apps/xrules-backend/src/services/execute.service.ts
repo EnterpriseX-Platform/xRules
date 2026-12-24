@@ -7,8 +7,10 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, isNoting, notedAs, noting } from './table-eval.js';
+import { assertInForce, linesInForce } from './effective.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
+import { dateWords } from './date-words.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
 import { approvedCatalogue, approvedWords, calledWith } from '../platform/product-live.js';
@@ -16,9 +18,13 @@ import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chai
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing } from '../platform/reach-out.js';
 import { memoryOf } from '../platform/fresh.js';
+import { onRuleDay } from '../platform/decision-day.js';
 import { assertProjectAccess } from './_access.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 export { asWordValue };
 
+/** The type of each data field, by its path. */
+const typesOf = (words: any[]): Record<string, string> => Object.fromEntries(words.map(w => [String(w.path || ''), String(w.type || '').toLowerCase()]));
 /** The project's reason codes, for tables whose lines add reasons. rule: the one that runs, when it was called and has its own approval. */
 export async function reasonCatalogue(projectId: string, rule?: any) {
   const called = await calledWith(rule); if (called) return called.base;
@@ -26,13 +32,13 @@ export async function reasonCatalogue(projectId: string, rule?: any) {
   const approved = approvedCatalogue(projectId); if (approved) return approved;
   const [list, words, sets] = await Promise.all([
     prisma.reasonCode.findMany({ where: { projectId, deletedAt: null }, select: { code: true, text: true, outcome: true, result: true, priority: true } }),
-    prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, aggregate: true, valueSetId: true } }).catch(() => [] as any[]),
+    prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true } }).catch(() => [] as any[]),
     prisma.valueSet.findMany({ where: { projectId, deletedAt: null } }).catch(() => [] as any[]),
   ]);
   // aggregate words and value sets travel with the catalogue to the table evaluator
   // an approved rule that answers a caller by itself: what is missing in its lists is an error, as in a product
   const strict = isServing() && await (await import('./governance.service.js')).reviewRequired(projectId);
-  const project = { ...(strict && { strict }), aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })) };
+  const project = { ...(strict && { strict }), aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })), types: typesOf(words as any[]) };
   for (const w of words as any[]) {
     if (w.aggregate) project.aggs[w.path] = w.aggregate;
     const vs = w.valueSetId && (sets as any[]).find(s => s.id === w.valueSetId);
@@ -191,7 +197,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
   const names = (def.lines || []).map((l: any) => String(l?.name || '')).filter(Boolean);
-  const paths = [...words, ...names, ...pathsOf(ctx)];
+  // a condition approved with its words (limits-run.ts wordsOf) knows only these: a key of the request named "amount > 5" must not stand for the comparison
+  const paths = (words as any).only ? [...words, ...names] : [...words, ...names, ...pathsOf(ctx)];
   const types: Record<string, string> = (words as any).types || {};
   const raw = getter(ctx); const made = new Set<string>();
   const copies = new Set<string>();   // results that are the plain copy of a text word: they go on as that word
@@ -206,8 +213,11 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
   // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
   const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
+  // the lines that take one date from another: without the dates their result is blank. Any other line that comes to no number (0 / 0) is not,
+  // as approved rules were answered before; in the condition of a limit it always is
+  const gaps = new Set<string>();
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
-  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === ''; } };
+  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === '' || (Number.isNaN(x) && ((words as any).only || gaps.has(w))); } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     at = { line: i + 1, word: name };
@@ -220,7 +230,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
         // a pinned label is compared as it was sent
         const r = evalTable(line.table, w => (w.startsWith('Split.') ? raw(w) : get(w)), name);
         if (r.warning) warn(r.warning);
-        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); ctx[k] = v; out[k] = v; totals.changed(k); }
+        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); gaps.delete(k); ctx[k] = v; out[k] = v; totals.changed(k); }
         if (r.reasons) { made.add(`${name}_reasons`); ctx[`${name}_reasons`] = r.reasons; out[`${name}_reasons`] = r.reasons; }
       } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
       return;
@@ -236,7 +246,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (dep) { waits(name, i, dep); return; }
     try {
       const from = copiedWord(code); const copy = from !== null && isText(from);
-      const v = copy ? raw(from) : evalExpression(textArgs(code), scope);
+      const dated = dateWords(code, w => !made.has(w) && types[w] === 'date'); const v = copy ? raw(from) : evalExpression(textArgs(dated), scope);
+      if (dated.includes('__days(')) gaps.add(name); else gaps.delete(name);
       if (copy) copies.add(name); else copies.delete(name);
       made.add(name); ctx[name] = v; out[name] = v; totals.changed(name);
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
@@ -261,7 +272,7 @@ async function loadWordPaths(projectId: string): Promise<string[]> {
   const ws = await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, type: true, aggregate: true } }).catch(() => [] as any[]);
   // the totals over lists, with the groups their filters may name
   const project = ws.some((w: any) => w.aggregate) ? ((await reasonCatalogue(projectId)) as any).project : undefined;
-  return Object.assign(ws.map((w: any) => w.path), { ...(project && { project }), types: Object.fromEntries(ws.map((w: any) => [w.path, String(w.type || '').toLowerCase()])) });
+  return Object.assign(ws.map((w: any) => w.path), { ...(project && { project }), types: typesOf(ws) });
 }
 
 function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
@@ -360,7 +371,7 @@ export async function runRuleAs(ref: string, input: any, context: any, user: Aut
  *  (then the caller keeps its own record: no lookup, no execution row, no webhook), and who the run is for. */
 export interface Handed { rule?: any; definition?: any; words?: string[]; filled?: boolean; by?: Run }
 
-/** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
+/** Runs a rule with the decision date of its product (or the case's own) unless a run already set one. */
 export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser, handed: Handed = {}) {
   if (!ruleId || !input) {
     throw new ValidationError('Rule ID and input are required');
@@ -369,10 +380,7 @@ export async function executeRule(ruleId: string, input: any, context: any, user
   if (!rule) {
     throw new NotFoundError('Rule');
   }
-  return withTopicDate(input, async () => {
-    const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId, projectId: rule.projectId }, select: { settings: true } }).catch(() => null) : null;
-    return (t?.settings as any)?.decisionDate || null;
-  }, async () => {
+  return onRuleDay(rule, input, async () => {
     // a rule tried by itself says which groups and words nobody holds; inside a product its step does
     if (handed.rule || isServing() || isNoting()) return executeRuleIn(rule, input, callerContext(context), user, handed);
     const notes = new Set<string>(); const res: any = await noting(notes, () => executeRuleIn(rule, input, callerContext(context), user, handed));
@@ -394,6 +402,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
   const startTime = Date.now();
 
   try {
+    assertInForce(rule);
     let output: any;
 
     // 1) In-process executors for non-Rust rule kinds (AI Agent / Scorecard / Script / Lookup)
@@ -457,7 +466,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const execution = await prisma.execution.create({
       data: {
-        targetType, ruleId: rule.id,
+        targetType, ruleId: rule.id, programVersion: PROGRAM_VERSION,
         ruleVersion: rule.version,
         input: input as object,
         output: (output ?? undefined) as object,
@@ -490,7 +499,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const failed = await prisma.execution.create({
       data: {
-        targetType, ruleId: rule.id,
+        targetType, ruleId: rule.id, programVersion: PROGRAM_VERSION,
         ruleVersion: rule.version,
         input: input as object,
         status: 'FAILED',
@@ -531,7 +540,7 @@ function isElseRow(r: any): boolean { return Array.isArray(r?.inputs) && r.input
 export function applyElseRow(rule: any, out: any): any {
   if (rule.type !== 'DECISION_TABLE') return out;
   const def = rule.definition as any;
-  const row = (def?.rules || []).find(isElseRow);
+  const row = linesInForce(def?.rules || []).find(isElseRow);
   const empty = out == null || (Array.isArray(out) && out.length === 0) || (typeof out === 'object' && !Array.isArray(out) && Object.values(out).every(v => v == null));
   if (!row || !empty) return out;
   const names: string[] = (def?.outputs || []).map((o: any) => o.name);
@@ -648,7 +657,7 @@ export function executeDmnLocally(rule: any, input: any, words?: { term: string;
   // a line that gets to a field the request does not hold is refused; "is blank" is a question a missing field answers
   const missing = def.inputs.map((c: any) => !/^(any|all):|\[/.test(String(c.name)) && at(String(c.name)) === undefined);
   const reads = (c: any) => !(c === null || c === undefined || /^(|-|any|!?null|not null)$/i.test(String(c).trim()));
-  if (missing.some(Boolean)) for (const r of def.rules || []) {
+  if (missing.some(Boolean)) for (const r of linesInForce(def.rules || [])) {
     const i = isElseRow(r) ? -1 : missing.findIndex((m: boolean, k: number) => m && reads(r?.inputs?.[k]));
     if (i >= 0 && withWords(words, () => rowMatches(def, { inputs: r.inputs.slice(0, i) }, input))) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
   }

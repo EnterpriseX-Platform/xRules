@@ -15,6 +15,7 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   if (k === 'NOT') return !(Array.isArray(w) ? w : [w]).some((x: any) => fits(row, x));
   if (k === 'project' && w && typeof w === 'object') return fits(db('project').find(p => p.id === row.projectId) || {}, w.is || w);
   if ((k === 'rule' || k === 'flow') && w && typeof w === 'object') { const x = db(k).find(r => r.id === row[`${k}Id`]); return !!x && fits(x, w.is || w); }
+  if (k === 'deliveries' && w?.some) return db('webhookDelivery').some(d => d.webhookId === row.id && fits(d, w.some));
   if (k === 'spec' && w && typeof w === 'object') { const x = db('apiSpec').find(s => s.id === row.specId); return !!x && fits(x, w.is || w); }
   if (k === 'workspace' && w?.members?.some) return db('workspaceMember').some(m => m.workspaceId === row.workspaceId && fits(m, w.members.some));
   if (k === 'workspace' && w?.projects?.some) return db('project').some(p => p.workspaceId === row.workspaceId && fits(p, w.projects.some));
@@ -29,6 +30,7 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
     if (op === 'not' && x === Prisma.AnyNull) return v != null;
     if (op === 'not') return x && typeof x === 'object' ? !fits(row, { [k]: x }) : !same(v, x);
     if (op === 'equals') return w.mode === 'insensitive' ? String(v).toLowerCase() === String(x).toLowerCase() : same(v, x);
+    if (op === 'isEmpty') return Array.isArray(v) && !v.length === x;   // no list is neither, as in the database
     if (op === 'has') return (v || []).includes(x); if (op === 'startsWith') return String(v ?? '').startsWith(x); if (op === 'contains') return String(v ?? '').includes(x);
     if (op === 'gt') return v > x; if (op === 'gte') return v >= x; if (op === 'lt') return v < x; if (op === 'lte') return v <= x;
     throw new Error(`fakes: no filter "${op}" on ${k}; add it in fakes.ts`);                             // never quietly true

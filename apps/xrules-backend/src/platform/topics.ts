@@ -6,12 +6,16 @@ import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } fro
 import { changesOf } from '../utils/changes.js';
 import { cuid } from '../utils/cuid.js';
 import { assertViewItem, mayView, mayViewRows, namesOnly, onlySeen } from '../services/view.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
 import { assertProductNotLive } from './live-use.js';
 import { mayRunTests, rehearse } from './reach-out.js';
 import type { Run } from './scope.js';
+import { onRuleDay, withDateField } from './decision-day.js';
+import { assertInForce } from '../services/effective.js';
+import { openTo } from './decision-cases.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -112,7 +116,7 @@ function cleanStages(input: any[]): Stage[] {
 }
 
 export async function create(data: { projectId: string; name: string; description?: string; goal?: string; shape?: string; stages?: string[]; product?: string }, user: AuthUser) {
-  const p = await assertEdit(data.projectId, user, 'products', { product: data.product?.trim() || null });
+  const p = await assertEdit(data.projectId, user, 'products', { product: data.product?.trim() || null }); await assertNotFrozen(p.id, user);
   const t = await insertTopic(p.id, data, user);
   await log(p.id, user, 'product.create', t.id, { name: t.name, product: t.product });
   return t;
@@ -130,7 +134,7 @@ export async function insertTopic(projectId: string, data: { name: string; descr
 /** Replace the ordered steps of a steps topic (names, order and which decisions each holds). */
 export async function setStages(id: string, data: { stages: any[] }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertEditItem('topic', id, user); await assertNotWaiting({ topicIds: [id] });
+  await assertEditItem('topic', id, user); await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user);
   cleanStages(data.stages); await keepLive(t.projectId, id);
   const out = await writeStages(id, data);
   const of = (l: Stage[]) => l.map(s => `${s.name} (${s.items.length})`);
@@ -150,9 +154,10 @@ export async function update(id: string, data: { name?: string; description?: st
   // another product name can belong to another team: the person needs the right for the old name and for the new one
   const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
   if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
-  const settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  let settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  if (data.settings && 'decisionDateField' in data.settings) settings = await withDateField(t.projectId, settings, data.settings.decisionDateField);
   // the goal and the description are not part of what is approved
-  if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) await assertNotWaiting({ topicIds: [id] });
+  if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) { await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user); }
   await keepLive(t.projectId, id); const kept = keptOf(await prisma.topic.findUnique({ where: { id } }));
   // the address behind the gateway goes with the approved name; the one callers use now goes on answering after that
   const name = data.name !== undefined ? String(data.name).trim() || t.name : t.name; const address = keepAddress(settings ?? t.settings, kept, { name, product });
@@ -162,7 +167,7 @@ export async function update(id: string, data: { name?: string; description?: st
   // without the copy callers get, and without the last try on a data set: get() gives its rows to those who may view it
   const { approved: _a, approvedVersion: _v, lastSimulation: _l, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(address ? { settings: address } : settings !== undefined && { settings }) } });
   if (address) invalidateGateway();
-  const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
+  const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'decisionDateField', 'outputs', 'noReason', 'outcomes'])];
   if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });
   return out;
 }
@@ -188,7 +193,7 @@ function settingsOf(v: any, prev: any) {
 export async function remove(id: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', id, user);
-  await assertNotWaiting({ topicIds: [id] }); await assertProductNotLive(t);
+  await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user); await assertProductNotLive(t);
   const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
   const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -207,7 +212,7 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
   if (data.topicId) { if (!to) throw new NotFoundError('Product'); await assertEditItem('topic', to.id, user); }
   const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
   if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
-  await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
+  await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user); await assertNotFrozen(x.projectId, user);
   if ((x.topicId ?? null) !== (data.topicId ?? null)) await assertNotWaiting({ topicIds: [x.topicId, data.topicId] });
   if (to && to.projectId !== x.projectId) throw new NotFoundError('Product');   // a product holds the rules and flows of its own project
   // what is approved goes on where it runs and does not start where it goes, until each live product is approved
@@ -228,6 +233,7 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
 
 // ---- Simulation in business terms: run the live version and the draft over the same data, then summarise
 async function runRuleDef(rule: any, definition: any, input: any, run: Run) {
+  assertInForce({ name: rule.name, definition });
   const { tryLocalExecutor, applyElseRow, shapeByHitPolicy, transformDefinitionForEngine, executeDmnLocally, powerWords } = await import('../services/execute.service.js');
   const r = { ...rule, definition };
   const { evaluateTable, usesGroupsOrReasons } = await import('../services/table-eval.js');
@@ -303,7 +309,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
       const a = await (async () => { const { executeRule } = await import('../services/execute.service.js'); return ((await rehearse(left, () => executeRule(rule!.id, row, {}, { userId: '__system__', email: 'simulation@xrules', tenantId: '*', roles: ['OWNER'] } as any, { rule, by: run }))) as any).output; })().catch(e => { errors++; firstError ||= String(e?.response?.data?.error?.message || e?.response?.data?.error || e?.message || e); return { error: e.message }; });
       dOut.push(a);
       if (pub) {
-        const b = await rehearse(left, () => runRuleDef(rule, pub.definition, row, run)).catch(e => ({ error: e.message }));
+        const b = await rehearse(left, () => onRuleDay(rule, row, () => runRuleDef(rule, pub.definition, row, run))).catch(e => ({ error: e.message }));
         lOut.push(b);
         if (JSON.stringify(a) !== JSON.stringify(b) && changed.length < 50) changed.push({ name: nameOf(row), input: row, live: b, draft: a });
       }
@@ -359,13 +365,13 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   // what each step did, short: reasons raised / cleared and its values, to say why a case changed
   const steps = (tr: any[]) => new Map((tr || []).map((s: any) => [String(s.name), { added: s.added || [], cleared: s.cleared || [], decision: s.decision ?? null, error: s.error || null, output: s.output && typeof s.output === 'object' ? s.output : {} }]));
   const one = (r: any) => ({ out: pick(r.output), steps: steps(r.trace) });
-  const fail = (e: any) => ({ out: { outcome: 'Error', line: null, reasons: String(e?.message || e) }, steps: new Map() });
-  const rows: any[] = [];
+  const fail = (seen: boolean) => (e: any) => ({ out: { outcome: 'Error', line: null, reasons: seen ? String(e?.message || e) : 'Could not run' }, steps: new Map() });   // the message may name a value of the request
+  const rows: any[] = [], shut: any[] = []; const open = await openTo(cases, user);
   for (const c of cases) {
-    const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail), runTopic(id, c.input, { run }).then(one).catch(fail)]));
+    const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail(open(c))), runTopic(id, c.input, { run }).then(one).catch(fail(open(c)))]));
     const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
     const why: any[] = [];
-    if (changed) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {
+    if (changed && open(c)) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {   // the steps show values of the request
       const x = b.steps.get(name) || {}, y = a.steps.get(name) || {};
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       const diff = (p: string[], q: string[]) => (p || []).filter(v => !(q || []).includes(v));
@@ -375,15 +381,17 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
       why.push({ step: name, raised: diff(y.added, x.added), noLongerRaised: diff(x.added, y.added), cleared: diff(y.cleared, x.cleared), noLongerCleared: diff(x.cleared, y.cleared),
         words, error: y.error || null, inBaseline: b.steps.has(name), now: a.steps.has(name) });
     }
-    rows.push({ id: c.id, name: c.name, before: b.out, after: a.out, changed, why });
+    // a recorded decision this person may not read: that its answer changes, not what it was
+    if (open(c)) rows.push({ id: c.id, name: c.name, before: b.out, after: a.out, changed, why }); else shut.push({ id: c.id, name: c.name, inputHidden: true, before: null, after: null, changed, why });
   }
+  // the figures are of the others only: with them in, the difference would say what a hidden case got
   const sideStats = (k: 'before' | 'after') => {
     const xs = rows.map(r => r[k]); const approved = xs.filter((x: any) => String(x.outcome || '').toLowerCase() === ok);
     const lines = approved.map((x: any) => x.line).filter((v: any) => typeof v === 'number');
     const mix: Record<string, number> = {}; xs.forEach((x: any) => { const o = String(x.outcome ?? 'error'); mix[o] = (mix[o] || 0) + 1; });
-    return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : 0, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
+    return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : null, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
   };
-  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord, notPerformed: [...left] };
+  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: [...rows, ...shut].filter(r => r.changed), hidden: shut.length, lineWord, notPerformed: [...left] };
 }
 
 /** Can this product be submitted: the one check behind the product's single Submit (and the server). */

@@ -2,7 +2,7 @@
 // A decision table as a table: one row per line, conditions on the left, results after the heavy rule. It keeps no copy of
 // the definition: every edit takes the whole one it was given, changes one thing and hands all of it back (tableDef.ts),
 // so what this view does not show (run for each, which line wins, "or" groups) is saved as it was.
-import { useMemo, useRef, useState, useEffect } from 'react';
+import { Fragment, useMemo, useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Modal, TableBox } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
@@ -11,6 +11,7 @@ import { toastRemoved } from '@/lib/listRemove';
 import { valueCode, valueLabel } from '@/lib/terms';
 import { cellArgs, cellShort, cellWrong, compareText, COMPARISONS, exactOf, holdsCodes, kindOf, pickedText, readCond, toRead, type Cond, type Names, type Problem } from './cellText';
 import { EditText, FIELD } from './EditText';
+import { anyDated, DATE_TITLES } from './lineDates';
 import { lineWords, type LineWords } from './lineWords';
 import { threeDigits } from './plainValue';
 import { MenuButton } from './MenuButton';
@@ -24,11 +25,11 @@ const SEL_W = 40, NO_W = 48;
 /** What is known about a word when a condition on it is read: its values with their labels, and the words of the project. */
 export const namesFor = (values: string[], w: LineWords): Names => ({ show: valueLabel, read: v => valueCode(v, values.length ? values : undefined), exact: exactOf(values, valueLabel), has: w.has, toPaths: w.toPaths });
 
-export function TableDesigner({ definition, onChange, shown, label = (k: string) => k, words, reasons = [], valuesOf, changed, hit, sel, onColumn, onCopyLine, onRemoveLines }: {
+export function TableDesigner({ definition, onChange, shown, label = (k: string) => k, words, reasons = [], valuesOf, changed, hit, sel, onColumn, onCopyLine, onRemoveLines, onDates }: {
   definition: TableDef; onChange: (next: TableDef) => void; /** the lines of this page, by index; none = all */ shown?: number[];
   label?: (k: string) => string; words?: LineWords; reasons?: { code: string; text: string }[]; valuesOf?: (name: string) => string[];
   changed?: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit?: Set<number>; sel?: ReturnType<typeof useSelection<string>>;
-  onColumn?: (side: Side, ci: number) => void; onCopyLine?: (ri: number) => void; onRemoveLines?: (at: number[]) => void;
+  onColumn?: (side: Side, ci: number) => void; onCopyLine?: (ri: number) => void; onRemoveLines?: (at: number[]) => void; onDates?: (ri: number) => void;
 }) {
   const readOnly = useReadOnly(); const w = useMemo(() => words || lineWords([]), [words]);
   // Undo and a cell being left run later: they work on the definition as it is then
@@ -37,7 +38,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
   const at = shown || rules.map((_, i) => i);
   // columns for what only some lines have: read here, changed among the sentences
   const some = (f: (r: Line) => any) => rules.some(f);
-  const hasOr = some(r => alsoWhen(r, inputs, () => '')), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0;
+  const hasOr = some(r => alsoWhen(r, inputs, () => '')), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0, hasDays = anyDated(rules);
   // what is known about a word, looked up once for all its cells
   const known = new Map<string, Names>();
   const names = (n: string): Names => { let k = known.get(n); if (!k) { const vs = valuesOf?.(n) || []; k = { ...namesFor(vs, w), kind: kindOf(inputs.find(c => colName(c) === n)?.type) }; known.set(n, k); } return k; };
@@ -84,6 +85,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
             {hasOr && plainHead('Also when', 180)}
             {outputs.map((c, i) => head(c, 'outputs', i))}
             {hasWhy && plainHead('Reasons', 180)}
+            {hasDays && DATE_TITLES.map(t => <Fragment key={t}>{plainHead(t, 96)}</Fragment>)}
             {hasState && plainHead('Change', 80)}
             {plainHead('Note', 140)}
             {!readOnly && <th className="!px-0" style={{ right: 0, zIndex: 3, width: 40, minWidth: 40 }}><span className="sr-only">Actions</span></th>}
@@ -103,10 +105,11 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
                     <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'No data with this name: put text in quotes, or type the name of the data' : resultOf(v) || undefined}
                       className={`${FIELD} !h-10 ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}
                 {hasWhy && <td className={`${td} !px-2`}><span className="block truncate max-w-[260px]" title={why(r)}>{why(r)}</span></td>}
+                {hasDays && [r.validFrom, r.validTo].map((d, i) => <td key={`d${i}`} className={`${td} !px-2 whitespace-nowrap`}>{d || ''}</td>)}
                 {hasState && <td className={`${td} !px-2 text-[13px] ${changed!.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed!.get(ri) || ''}</td>}
                 <td className={td}><EditText value={r.annotation || ''} aria-label={`Note, line ${n}`} title={r.annotation || undefined} className={`${FIELD} !h-10`} onDone={t => onChange(setLine(latest.current, ri, { annotation: t }))} /></td>
                 {!readOnly && <td className={`${td} ${pin}`} style={{ right: 0 }}><MenuButton label={`Change line ${n}`} className="h-10 w-10 flex items-center justify-center hover:bg-[#d1d1d1] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
-                  items={[{ label: 'Duplicate line', onClick: () => onCopyLine?.(ri), hidden: !onCopyLine }, { label: 'Remove line', onClick: () => onRemoveLines?.([ri]), hidden: !onRemoveLines, danger: true }]} /></td>}
+                  items={[{ label: 'Duplicate line', onClick: () => onCopyLine?.(ri), hidden: !onCopyLine }, { label: 'Dates', onClick: () => onDates?.(ri), hidden: !onDates }, { label: 'Remove line', onClick: () => onRemoveLines?.([ri]), hidden: !onRemoveLines, danger: true }]} /></td>}
               </tr>
             ); })}</tbody>
         </table>

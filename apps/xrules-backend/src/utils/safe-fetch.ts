@@ -13,10 +13,12 @@ import zlib from 'node:zlib';
 import { pipeline, Readable } from 'node:stream';
 import { env } from '../config/env.js';
 import { ValidationError } from './errors.js';
+import type { TlsSettings } from './tls-settings.js';
 
 type Address = { address: string; family: number };
-/** allow: hosts (or addresses) the operator set up for this one use. unknownOk: a name that does not resolve yet is not refused (saving a setting). */
-export type OutboundOptions = { allow?: Array<string | undefined>; unknownOk?: boolean };
+/** allow: hosts (or addresses) the operator set up for this one use. unknownOk: a name that does not resolve yet is not refused (saving a setting).
+ *  tls: certificates of the connection the call goes over, for its own address only. */
+export type OutboundOptions = { allow?: Array<string | undefined>; unknownOk?: boolean; tls?: TlsSettings };
 
 const REFUSED = 'This address cannot be called from here';
 const refused = () => new ValidationError(REFUSED);
@@ -132,13 +134,20 @@ export async function assertOutbound(url: string, o: OutboundOptions = {}): Prom
 // ---------------------------------------------------------------- fetch
 const plain = new http.Agent({ keepAlive: true, timeout: 4000 });
 const secure = new https.Agent({ keepAlive: true, timeout: 4000 });
+/** One agent for each set of certificates, so its connections are kept open too; never shared with calls that do not have them. */
+const own = new Map<string, https.Agent>();
+function agentOf(t?: TlsSettings): https.Agent {
+  if (!t) return secure; const hit = own.get(t.id); if (hit) return hit;
+  if (own.size >= 50) own.delete(own.keys().next().value!);                     // calls under way end as they would have; its idle connections close by themselves
+  const agent = new https.Agent({ keepAlive: true, timeout: 4000, secureContext: t.context } as https.AgentOptions); own.set(t.id, agent); return agent;
+}
 const MAX_REDIRECTS = 5;
 // ports of mail, shells and the like: fetch refuses them, and so does this
 const NOT_WEB = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
 
-function send(u: URL, method: string, headers: Headers, body: Buffer | undefined, list: Address[], signal?: AbortSignal | null): Promise<http.IncomingMessage> {
+function send(u: URL, method: string, headers: Headers, body: Buffer | undefined, list: Address[], signal?: AbortSignal | null, certs?: TlsSettings): Promise<http.IncomingMessage> {
   return new Promise((ok, no) => {
-    const r = (u.protocol === 'https:' ? https : http).request(u, { method, headers: Object.fromEntries(headers), agent: u.protocol === 'https:' ? secure : plain, lookup: pinned(list) as any, signal: signal ?? undefined }, ok);
+    const r = (u.protocol === 'https:' ? https : http).request(u, { method, headers: Object.fromEntries(headers), agent: u.protocol === 'https:' ? agentOf(certs) : plain, lookup: pinned(list) as any, signal: signal ?? undefined }, ok);
     r.setTimeout(300_000, () => r.destroy(new Error('No answer in time')));
     r.on('error', e => no(signal?.aborted ? signal.reason : e));
     r.end(body);
@@ -161,7 +170,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, o: Outbound
   if (!u || !/^https?:$/.test(u.protocol)) throw refused();
   const req = new Request(u, init); const signal = init.signal;
   let method = req.method; let body = init.body != null ? Buffer.from(await req.arrayBuffer()) : undefined;
-  const headers = new Headers(req.headers);
+  const headers = new Headers(req.headers); let certs = o.tls;
   for (const h of ['content-length', 'transfer-encoding', 'connection', 'upgrade', 'expect']) headers.delete(h);
   for (const [k, v] of [['accept', '*/*'], ['user-agent', 'node'], ['accept-encoding', 'gzip, deflate']]) if (!headers.has(k)) headers.set(k, v);
   for (let hop = 0; ; hop++) {
@@ -169,7 +178,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, o: Outbound
     const list = await vet(u.hostname, u.port || PORTS[u.protocol], { allow: o.allow });
     signal?.throwIfAborted();
     if (body || ['POST', 'PUT', 'PATCH'].includes(method)) headers.set('content-length', String(body?.length || 0));
-    const r = await send(u, method, headers, body, list, signal);
+    const r = await send(u, method, headers, body, list, signal, certs);
     const to = [301, 302, 303, 307, 308].includes(r.statusCode!) ? r.headers.location : undefined;
     if (!to || req.redirect === 'manual') return toResponse(r, method);
     r.destroy();
@@ -180,7 +189,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, o: Outbound
       method = 'GET'; body = undefined;
       for (const h of ['content-length', 'content-type', 'content-encoding', 'content-language', 'content-location']) headers.delete(h);
     }
-    if (next.origin !== u.origin) for (const h of ['authorization', 'proxy-authorization', 'cookie', 'host']) headers.delete(h);
+    if (next.origin !== u.origin) { certs = undefined; for (const h of ['authorization', 'proxy-authorization', 'cookie', 'host']) headers.delete(h); }
     u = next;
   }
 }

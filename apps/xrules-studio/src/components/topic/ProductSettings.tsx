@@ -15,6 +15,8 @@ import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
 import { mayCell } from '@/lib/settings-cells';
 import { moreHidden } from '@/lib/pick';
+import { useAddress } from '@/lib/address';
+import { Limits } from './Limits';
 
 type Row = { id?: string; key: string; name: string; values: Record<string, any>; hidden?: number; /** a live setting: where approval is needed, its value changes on Live settings */ tunable?: boolean; _removed?: boolean };
 const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
@@ -28,14 +30,17 @@ export function ProductSettings({ projectId }: { projectId: string }) {
   const [draft, setDraft] = useState<Record<string, Row>>({}); const [added, setAdded] = useState<Row[]>([]); const [extraCols, setExtraCols] = useState<string[]>([]);
   const [newCol, setNewCol] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const del = useListRemove<any>({ queryKey: rk, also: [qk], noun: 'setting', name: r => `"${r.name}"`, remove: r => api.post('/platform/settings-table/remove', { ids: [r.id] }), restore: r => api.post('/platform/settings-table/restore', { ids: [r.id] }) });
-  if (!data) return <div className="page-pad"><PageHead title="Settings" sub={<EnvLine projectId={projectId} />} /><div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-[#f4f4f4]" />)}</div></div>;
+  // what is typed in the sheet stays while the limits are open: it is kept here
+  const at = useAddress(); const tab = at.get('tab') === 'limits' ? 'limits' : 'settings'; const top = { title: 'Settings', sub: <EnvLine projectId={projectId} />, tab, onTab: (k: string) => at.set({ tab: k === 'limits' ? k : null }), tabs: [{ key: 'settings', label: 'Settings' }, { key: 'limits', label: 'Limits' }] };
+  const dirty = Object.keys(draft).length > 0 || added.length > 0;
+  if (tab === 'limits') return <div className="page-pad"><PageHead {...top} /><LeaveGuard when={dirty} /><Limits projectId={projectId} /></div>;
+  if (!data) return <div className="page-pad"><PageHead {...top} /><div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-[#f4f4f4]" />)}</div></div>;
   const products: string[] = Array.from(new Set([...(data.products || []), ...extraCols]));
   const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, hidden: r.hidden, tunable: r.tunable, _removed: r._removed }), ...added];
   const may = (product: string) => can('products', 'edit', { product });
   // the name is judged by what is saved: a value typed or cleared here does not change who reads it
   const mayAt = (r: Row, ci: number) => mayCell(may, products, ci || !r.id ? r : { ...r, values: (saved as any[]).find(x => x.id === r.id)?.values || {} }, ci);
   const addCol = () => { const p = (newCol || '').trim(); if (!p || !may(p)) return; setExtraCols(c => (c.includes(p) ? c : [...c, p])); setNewCol(null); };
-  const dirty = Object.keys(draft).length > 0 || added.length > 0;
   const edit = (r: Row, next: Row) => { if (r.id) setDraft(d => ({ ...d, [r.id!]: next })); else setAdded(a => a.map(x => (x.key === r.key ? next : x))); };
   const cell = (r: Row, ci: number) => (ci === 0 ? r.name : String(r.values[products[ci - 1]] ?? ''));
   const withCell = (r: Row, ci: number, v: string): Row => (ci === 0 ? { ...r, name: v } : { ...r, values: { ...r.values, [products[ci - 1]]: v } });
@@ -90,7 +95,7 @@ export function ProductSettings({ projectId }: { projectId: string }) {
 
   return (
     <div className="page-pad">
-      <PageHead title="Settings" sub={<EnvLine projectId={projectId} />} more={ro && !rows.length ? undefined : more} primary={saveBtn}
+      <PageHead {...top} more={ro && !rows.length ? undefined : more} primary={saveBtn}
         actions={!ro && <span className="text-[13px] text-[#525252]">{dirty ? 'Changed, not saved' : 'No changes to save'}</span>} />
       <LeaveGuard when={dirty} />
       {err && <div role="alert" className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}

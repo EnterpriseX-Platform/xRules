@@ -12,6 +12,8 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertNotFrozen } from '../services/freeze.js';
+import { assertInForce, NotInForceError } from '../services/effective.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { hasTeam, TEAMS } from './teams.js';
 import { askFor, decideVersion, endRequest, usesRequests } from './version-requests.js';
@@ -50,8 +52,8 @@ export function inputWords(def: any): string[] {
 
 const pad = (n: number) => { const s = String(Math.floor(Math.abs(n))); return (n < 0 ? '-' : '') + (s.length < 4 ? '0'.repeat(4 - s.length) + s : s); };
 
-/** Run one version of a scorecard on an input, in-process. */
-export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any, approvedOnly = false) {
+/** Run one version of a scorecard on an input, in-process. alone: called by itself, so outside its days there is no answer; the checks also run one that starts later. */
+export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any, approvedOnly = false, alone = false) {
   const c = C(item); if (!c) throw new ValidationError(`${item?.name || 'This'} is not a scorecard`);
   const { runCalc, wordPaths, assertWorkedOut } = await import('../services/execute.service.js');
   const words = await wordPaths(item.projectId).catch(() => [] as string[]);
@@ -73,6 +75,7 @@ export async function evaluate(item: any, version: number | 'latest' | 'draft', 
     if (!rv) throw new NotFoundError(`Scorecard version ${v}`);
     def = rv.definition; ver = rv.version; outputs = (C(rv) || c).outputs;                     // as they were approved with the version that answers
   }
+  if (alone) assertInForce({ name: item.name, definition: def });
   const out = runCalc(def, input, words);
   if (approvedOnly) assertWorkedOut(item, out);
   const score = out[outputs.score]; const band = outputs.band ? out[outputs.band] : null;
@@ -141,6 +144,7 @@ export async function create(data: { ruleId: string; code: string; name?: string
   const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Calculation');
   await assertEdit(r.projectId, user, 'models');
   if (!(await hasTeam(user, r.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes scorecards');
+  await assertNotFrozen(r.projectId, user);
   if (String(r.type).toUpperCase() !== 'FORMULA') throw new ValidationError('A scorecard is a calculation (points table lines and formulas)');
   if (!data.code || !data.outputs?.score) throw new ValidationError('A scorecard needs a code and the data field that holds the score');
   let itemId: string;
@@ -167,6 +171,7 @@ export async function update(id: string, data: { outputs?: Contract['outputs']; 
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user, 'write');
   const c = C(it)!;
   if (!(await hasTeam(user, it.projectId, c.ownerTeam))) throw new ForbiddenError(`Only ${c.ownerTeam} changes this scorecard; products see its contract`);
+  await assertNotFrozen(it.projectId, user);
   const next: Contract = { ...c, ...(data.outputs ? { outputs: data.outputs } : {}), ...(data.segments ? { segments: data.segments } : {}), ...(data.description !== undefined ? { description: data.description } : {}) };
   const def = data.definition ?? it.definition;
   await keepContract(it);                                                     // callers keep the outputs and segments of the version they get
@@ -202,6 +207,7 @@ export async function decide(id: string, version: number, data: { decision: 'app
     if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it');
     // a colleague may have made the version out of this person's edits
     if (data.decision === 'approve' && v.createdById !== user.userId && ws && await (await import('../services/governance.service.js')).wroteRule(it.id, it.projectId, user, ws, v.createdAt) && !(await tm.sodBypass(user, ws, 'own change'))) throw new ForbiddenError('You changed this scorecard since it was last approved; someone else approves it'); }
+  if (data.decision === 'approve') await assertNotFrozen(it.projectId, user, { also: [v.createdById] });
   await settle(v.id, data.decision === 'approve', data.note, user); await endRequest('scorecard_version', v.id, it.projectId, data.decision === 'approve', data.note, user);
   return get(it.id, user);
 }
@@ -236,18 +242,20 @@ export async function impact(id: string, data: { topicId: string; version?: numb
   const defOf = (b: any) => lib.materialize(ref.type, b, r.mode === 'extend' ? r.diff : undefined, product).definition;
   const { runTopic } = await import('./topic-run.js');
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: data.topicId }, orderBy: { createdAt: 'asc' } });
-  const c = C(it)!; const rows: any[] = [];
+  const c = C(it)!; const rows: any[] = []; const { openTo } = await import('./decision-cases.js'); const open = await openTo(cases, user); let seen = 0;
   let approvedOld = 0, approvedNew = 0;
   const approved = (o: any) => /^approve/i.test(String(o?.outcome ?? o?.FinalDecision ?? ''));
   for (const k of cases) {
     const a = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(from) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
     const b = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(to) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
-    if (approved(a.output)) approvedOld++; if (approved(b.output)) approvedNew++;
     const sa = a.output?.[c.outputs.score], sb = b.output?.[c.outputs.score];
     const changed = JSON.stringify([a.output?.outcome, a.output?.[c.outputs.band || '']]) !== JSON.stringify([b.output?.outcome, b.output?.[c.outputs.band || '']]);
+    // a recorded decision this person may not read: that it changes, not what it got; the figures are of the others
+    if (!open(k)) { rows.push({ id: k.id, name: k.name, inputHidden: true, changed }); continue; }
+    seen++; if (approved(a.output)) approvedOld++; if (approved(b.output)) approvedNew++;
     rows.push({ id: k.id, name: k.name, scoreBefore: sa, scoreAfter: sb, bandBefore: a.output?.[c.outputs.band || ''], bandAfter: b.output?.[c.outputs.band || ''], outcomeBefore: a.output?.outcome, outcomeAfter: b.output?.outcome, changed });
   }
-  return { scorecard: c.code, from: from.version, to: to.version, total: rows.length, approvalBefore: rows.length ? approvedOld / rows.length : null, approvalAfter: rows.length ? approvedNew / rows.length : null,
+  return { scorecard: c.code, from: from.version, to: to.version, total: rows.length, hidden: rows.length - seen, approvalBefore: seen ? approvedOld / seen : null, approvalAfter: seen ? approvedNew / seen : null,
     changed: rows.filter(x => x.changed).length, rows, notPerformed: [...left] };
 }
 
@@ -263,7 +271,7 @@ export async function adopt(id: string, data: { topicId: string; version: number
   const t = await prisma.topic.findUnique({ where: { id: data.topicId } });
   const next = lib.materialize(ref.type, { definition: v.definition, version: v.version }, r.mode === 'extend' ? r.diff : undefined, t?.product || '').definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = await dryRunTopic(data.topicId, { [ref.id]: next }, user.userId);
+  const cases = await dryRunTopic(data.topicId, { [ref.id]: next }, user);
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { adopted: false, version: v.version, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks.filter(x => !x.ok).map(x => x.message) })) };
   const waits = await lib.takeVersion(ref, { ...r, pin: v.version }, next);
@@ -284,9 +292,10 @@ export async function score(idOrCode: string, version: string | undefined, input
   const v = version === undefined || version === '' || version === 'latest' ? 'latest' : version === 'draft' ? 'draft' : Number(version);
   if (v !== 'latest' && v !== 'draft' && isNaN(v as number)) throw new ValidationError('v must be a version number');
   const rows = Array.isArray(input) ? input : [input];
+  const { onRuleDay } = await import('./decision-day.js');   // the day of the request, else today in the organization, as for any other rule
   const out = []; for (const x of rows) {
-    try { const { words, ...rest } = await evaluate(it, v as any, x || {}, !scope.user); out.push(rest); }
-    catch (e: any) { if (!Array.isArray(input) || !(e instanceof StepFailedError)) throw e; out.push(asRowError(e)); }   // one row of many: its own error
+    try { const { words, ...rest } = await onRuleDay({ projectId: it.projectId }, x || {}, () => evaluate(it, v as any, x || {}, !scope.user, true)); out.push(rest); }
+    catch (e: any) { if (!Array.isArray(input) || !(e instanceof StepFailedError || e instanceof NotInForceError)) throw e; out.push(asRowError(e)); }   // one row of many: its own error
   }
   return Array.isArray(input) ? out : out[0];
 }

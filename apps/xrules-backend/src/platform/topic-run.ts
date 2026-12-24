@@ -4,12 +4,15 @@
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
+import { outOfDays } from '../services/effective.js';
 import { callerText, failedSteps, inMode, runMode, runnable, REFUSALS, servedPlan, StepFailedError, type ServedPlan } from './served.js';
 import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers, catalogueOf, settingRows, type Catalogue } from './product-live.js';
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { memoryOf } from './fresh.js';
+import { dayFor, NoDecisionDateError } from './decision-day.js';
 import { recordUnder } from './decision-record.js';
+import { applyLimits, type Limit } from './limits-run.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -23,7 +26,8 @@ export const topicSettings = (t: any) => {
   const outcomes: OutcomeRow[] | null = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : null;
   const nrOutcome = s.noReason?.outcome || 'Approve';
   const row = outcomes?.find(o => String(o.name).toLowerCase() === String(nrOutcome).toLowerCase());
-  return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null, reasonText: s.outputs?.reasonText || null } as Record<'result' | 'decision' | 'reasons' | 'reasonText', string | null>,
+  // in it only when it is set: the marks of a result (ran-on.ts) are made of what is in here
+  return { decisionDate: s.decisionDate || null, ...(s.decisionDateField ? { decisionDateField: String(s.decisionDateField) } : {}), outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null, reasonText: s.outputs?.reasonText || null } as Record<'result' | 'decision' | 'reasons' | 'reasonText', string | null>,
     outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome, code: (s.noReason?.code as string) || null } };
 };
 const sameWord = (a: any, b: any) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -61,7 +65,8 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
 /** What a check puts in the place of a rule, whatever its type: the values it gives, or the error it ends with. */
 export type StandIn = { gives?: Record<string, any>; fails?: string };
 export const standIn = (s: StandIn) => ({ __standIn: s });
-type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan };
+type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan; /** The day of a simulation: it counts for every case, whatever the case or the product names. */ day?: string | null;
+  /** The limits a simulation was started with, in the place of the ones in force now. */ limits?: Limit[] };
 
 /** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
 async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
@@ -81,12 +86,12 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!row) throw new NotFoundError('Product');
   if (opts.run) await assertReach(row.projectId, opts.run, 'Product');
-  const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
+  const { onDay } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts, opts.cacheMs);
   // a caller gets the approved steps and settings, the Studio the ones being worked on
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
-  // a case's own decision date wins over the topic's
-  const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || opts.asOf, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
+  const day = await dayFor(t.projectId, input, set, opts).catch((e: any) => { throw e instanceof NoDecisionDateError ? Object.assign(e, { topicId: t.id }) : e; });
+  const res: any = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run, opts.limits)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
   if (opts.serve && plan && opts.scorecards !== false && !rehearsing() && recordUnder() !== null) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
@@ -94,8 +99,8 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
 }
 
 /** Fail closed: a decision with a failed step is not given, because the step could have declined or cut the amount. */
-function assertDecided(trace: any[], topicId: string, release: any) {
-  const failed = failedSteps(trace);
+function assertDecided(judged: any[], topicId: string, release: any, trace = judged) {
+  const failed = failedSteps(judged);
   if (failed.length) throw new StepFailedError(failed, trace, topicId, release);
 }
 
@@ -104,21 +109,24 @@ function assertDecided(trace: any[], topicId: string, release: any) {
 export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!row) throw new NotFoundError('Product');
-  const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
+  const { onDay } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts);
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
+  // read once, so that every row and every product in the rows is held to the same ones
+  const limits = opts.limits ?? await (await import('./limits.js')).limitsFor(t.projectId, t.id);
   const preps = new Map<string, Promise<PreparedSteps>>();
   const prepFor = (product: string | null) => {
-    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
+    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan, limits); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
     return p;
   };
   return {
-    topic: t, set, release: release ? { id: release.id, name: release.name } : null,
+    topic: t, set, release: release ? { id: release.id, name: release.name } : null, plan,
     async decide(input: any, { asOf, ...o }: { lines?: boolean; asOf?: Date; run?: Run } = {}): Promise<{ output: any; trace: any[] }> {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-      const prep = await prepFor(product);
-      const res = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || asOf, () => execSteps(prep, input, set, o)));
-      if (plan) assertDecided(res.trace, t.id, release);
+      const [prep, day] = await Promise.all([prepFor(product), dayFor(t.projectId, input, set, { day: opts.day, asOf })]);
+      const res = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => execSteps(prep, input, set, o)));
+      // of a draft a failed step shows in the trace, and only a limit without an answer takes the decision away: the engine does the same
+      assertDecided(plan ? res.trace : res.trace.filter((x: any) => x.id === 'limits'), t.id, release, res.trace);
       return res;
     },
   };
@@ -134,15 +142,15 @@ function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> 
   return v;
 }
 
-async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, plan: ServedPlan | null = null, run?: Run) {
+async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, plan: ServedPlan | null = null, run?: Run, given?: Limit[]) {
   const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input, plan), input, set, { run });
+  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input, plan, given), input, set, { run });
 }
 
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
-export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; called?: string[]; plan?: ServedPlan | null };
-export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
+export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; called?: string[]; plan?: ServedPlan | null; /** what every decision must keep, and the words the steps work out */ limits?: Limit[]; made?: string[] };
+export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null, given?: Limit[]): Promise<PreparedSteps> {
   const approved = plan?.product ?? null; const t = approved ? asApproved(row, approved) : row;
   const topicId = t.id;
   const { OF_THIS, withSettings } = await import('./product-settings.js');
@@ -185,9 +193,21 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
   const own = approved && catalogueOf(approved, beside);
   const [base, words] = own ? [own.base, own.words] : await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
-  return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan };
+  // approved limits count for every run: a served one, one of an older release, a challenger, a draft. Without them there is no decision
+  const loadLimits = async () => (await import('./limits.js')).limitsFor(t.projectId, topicId);
+  const limits = given ?? await (useCache ? cached(`l|${t.projectId}|${topicId}`, cacheMs, loadLimits) : loadLimits());
+  return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan, limits, ...(limits.length && { made: madeBy(rules, flows) }) };
 }
-const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${p.product?.rev ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
+/** What a served answer depends on, one part each; whatever else can change the answer is added at the end. The steps that a live
+ *  release holds have no version here ("id@", "id@release"): then only the first part, the release, says what they hold. */
+export const planParts = (p: ServedPlan): string[] => [
+  p.release?.id ?? '',
+  String(p.product?.rev ?? ''),
+  Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(','),
+  Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(','),
+];
+/** Two plans with the same key may share what was read for them. */
+export const planKey = (p: ServedPlan) => planParts(p).join('|');
 
 /** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
@@ -197,7 +217,7 @@ export const execSteps = (prep: PreparedSteps, input: any, set: ReturnType<typeo
 async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean; run?: Run }) {
   const { t, rules, flows, order, base, words, plan } = prep;
   const by = deeper({ projectId: t.projectId as string, userId: opts.run?.userId, depth: opts.run?.depth });
-  const [{ executeRule }, { evaluateTable, notedAs, noting, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
+  const [{ executeRule, runCalc }, { evaluateTable, notedAs, noting, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
   const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
   const ctx: any = JSON.parse(JSON.stringify(input || {}));
@@ -239,6 +259,7 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
     const notes = new Set<string>(); const note = <T>(fn: () => T): T => (plan?.product ? fn() : noting(notes, fn));
     try {
       let o: any; let lines: number[] | undefined;
+      const off = r && !(r as any).standIn ? outOfDays(r.definition) : null; if (off) { trace.push({ id, name: r!.name, skipped: off }); continue; }
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
       const standIn = (r as any)?.standIn as StandIn | undefined;
       if (standIn?.fails) throw new Error(standIn.fails);
@@ -288,7 +309,8 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
   if (set.outputs.decision) final[set.outputs.decision] = final.outcome;
   if (set.outputs.reasons) final[set.outputs.reasons] = codes;
   if (set.outputs.reasonText) final[set.outputs.reasonText] = final.reasonText;
-  return { output: final, trace };
+  const judged = applyLimits(prep.limits || [], { ctx, final, set, made: prep.made }, { runCalc, sentAs }); if (judged.trace) trace.push(judged.trace);
+  return { output: judged.output, trace };
 }
 
 /** Bring in many cases at once: each row has input words and expected results (by data path).
@@ -301,20 +323,21 @@ export async function importCases(data: { projectId?: string; topicId?: string; 
   targetId ||= p.id;
   const gone = data.replace ? await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true } }) : [];
   if (gone.length) await (await import('./testing.js')).stampCases(gone.map(c => c.id), user, true);
-  const out = await writeCases({ projectId: p.id, targetType, targetId, rows: data.rows });
+  const out = await writeCases({ projectId: p.id, targetType, targetId, rows: (data.rows || []).map(({ name, input, expected }) => ({ name, input, expected })) });   // where a case comes from is not for the sender to say
   await (await import('../services/governance.service.js')).audit(p.id, user, 'case.import', targetType, targetId, { ...out, removed: gone.length });
   return out;
 }
 /** The cases themselves, without the check: for a project that is being filled by the system (template, import). */
-export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any> }[] }) {
-  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true } });
-  const { NOT_RUN } = await import('./testing.js'); let created = 0, updated = 0;
+export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any>; /** the recorded decision it is made from (decision-cases.ts) */ source?: any }[] }) {
+  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true, source: true } });
+  const { NOT_RUN } = await import('./testing.js'); const mark = await (await import('./decision-cases.js')).markFor(targetType, targetId); let created = 0, updated = 0;
   for (const [i, row] of (rows || []).entries()) {
     const name = String(row.name || `Case ${i + 1}`).trim().slice(0, 200);
-    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value }));
-    const hit = existing.find(e => e.name === name);
-    if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, ...NOT_RUN } }); updated++; }
-    else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any } }); created++; }
+    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value })); const source = row.source ?? mark(row.input);
+    // a recorded decision that has a case is that case, whatever it is called by now
+    const its = row.source ? existing.filter(e => (e.source as any)?.executionId === row.source.executionId) : []; const hit = its.find(e => e.name === name) ?? its[0] ?? existing.find(e => e.name === name);
+    if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, ...NOT_RUN, ...(source && { source }) } }); updated++; }
+    else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any, ...(source && { source }) } }); created++; }
   }
   return { created, updated };
 }
@@ -330,14 +353,21 @@ export function makes(r: any): string[] {
   if (Array.isArray(d.lines)) return d.lines.flatMap((l: any) => [String(l?.name || ''), ...(l?.table?.kind === 'lookup' ? (l.table.outputs || []).map(String) : [])]).filter(Boolean);
   return (d.outputs || []).map((o: any) => String(o?.name || '')).filter(Boolean);
 }
+/** The words the steps of a product work out. */
+export const madeBy = (rules: any[], flows: any[]): string[] => [...new Set([...rules.flatMap(makes), ...flows.flatMap(f => Object.keys(f?.outputSchema?.properties || {}))])];
 function reads(r: any): string { const d: any = r?.definition || {}; return JSON.stringify({ i: d.inputs, r: d.rules, l: (d.lines || []).map((l: any) => (l?.table ? tableWords(l.table).join(' ') : l?.expr)) }); }
-export function byDependency(ids: string[], rules: any[]): string[] {
+/** For each of these rules, those among them that work out a word it reads. */
+export function needsOf(ids: string[], rules: any[]): Map<string, Set<string>> {
   const of = new Map(ids.map(id => [id, rules.find(r => r.id === id)]));
   const needs = new Map<string, Set<string>>();
   for (const a of ids) {
     const ra = of.get(a); const txt = ra ? reads(ra) : '';
     needs.set(a, new Set(ids.filter(b => b !== a && of.get(b) && makes(of.get(b)).some(w => new RegExp(`(?<![\\w.])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(txt)))));
   }
+  return needs;
+}
+export function byDependency(ids: string[], rules: any[]): string[] {
+  const needs = needsOf(ids, rules);
   const out: string[] = []; const seen = new Set<string>(); const busy = new Set<string>();
   const visit = (id: string) => { if (seen.has(id) || busy.has(id)) return; busy.add(id); for (const n of ids) if (needs.get(id)!.has(n)) visit(n); busy.delete(id); seen.add(id); out.push(id); };
   ids.forEach(visit);

@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { withoutParts } from '../platform/decision-cases.js';
 
 export async function listTestCases(ruleId: string, user: AuthUser) {
   const rule = await prisma.rule.findUnique({
@@ -24,7 +25,7 @@ export async function listTestCases(ruleId: string, user: AuthUser) {
     name: t.name,
     input: t.input,
     expected: t.expected,
-    lastResult: t.lastResult,
+    lastResult: withoutParts(t).lastResult,
     lastStatus: t.lastStatus.toLowerCase(),
     createdAt: t.createdAt.toISOString(),
   }));

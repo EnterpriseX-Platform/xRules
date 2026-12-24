@@ -16,6 +16,7 @@ import { NewProductFrom } from '@/components/topic/Library';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { CaseImport } from '@/components/test/CaseImport';
 import { ValueCombo } from '@/components/rule/ValueCombo';
+import { FreezeLine } from '@/components/ProjectFreeze';
 
 export default function TopicsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -60,6 +61,7 @@ export default function TopicsPage() {
     <div className="page-pad">
       <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined}
         primary={mayMake && <Btn onClick={() => start(empty ? 'steps' : 'blank')}>New product</Btn>} />
+      <FreezeLine projectId={projectId} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
       {source && <NewProductFrom topic={source} onClose={() => setSource(null)} onMade={id => { setSource(null); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {empty ? (

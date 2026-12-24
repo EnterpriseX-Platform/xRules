@@ -16,10 +16,11 @@ const stub = (model: string, fns: Record<string, any>) => Object.assign((prisma 
 before(() => {
   const project = { id: 'p1', slug: 'p1', workspaceId: 'w1', settings: {} }; const member = { id: 'm1', userId: 'u1', workspaceId: 'w1', role: 'OWNER' };
   stub('project', { findMany: async () => [project], findUnique: async () => project, findFirst: async () => project });
+  stub('projectFreeze', { findUnique: async () => null });
   stub('workspaceMember', { findUnique: async () => member, findFirst: async () => member, findMany: async () => [member] });
   stub('workspace', { findUnique: async () => ({ id: 'w1', slug: 'w', settings: {} }), findFirst: async () => ({ id: 'w1', slug: 'w', settings: {} }) });
   stub('user', { findUnique: async () => ({ id: 'u1', isSystemAdmin: false }), findFirst: async () => ({ id: 'u1', isSystemAdmin: false }) });
-  stub('rule', { findMany: async () => [] }); stub('productSetting', { findMany: async () => [] }); stub('reviewRequest', { findFirst: async () => null });
+  stub('rule', { findMany: async () => [] }); stub('productSetting', { findMany: async () => [] }); stub('decisionLimit', { findMany: async () => [] }); stub('reviewRequest', { findFirst: async () => null });
   stub('projectMember', { findUnique: async () => null, findFirst: async () => null, findMany: async () => [] });
   stub('topic', { findMany: async () => [], findFirst: async (q: any) => (q.where.id === 't1' ? topic : null), findUnique: async () => topic, update: async (q: any) => Object.assign(topic, q.data) });
   stub('testCase', { findMany: async () => cases, create: async (q: any) => { cases.push(q.data); return q.data; } });

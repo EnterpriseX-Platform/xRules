@@ -1,0 +1,61 @@
+{{- if .Values.identity.enabled -}}
+{{- $url := include "xrules.publicUrl" . }}
+{{- if not (hasPrefix "https://" $url) }}{{ fail "identity.enabled needs an https address: ingress.enabled with ingress.tls.enabled, or publicUrl" }}{{ end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-identity
+  labels: {{- include "xrules.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports: [{ port: 4700, targetPort: 4700, name: http }]
+  selector:
+    {{- include "xrules.selector" (merge (dict "component" "identity") .) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-identity
+  labels: {{- include "xrules.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.identity.replicas }}
+  selector:
+    matchLabels:
+      {{- include "xrules.selector" (merge (dict "component" "identity") .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "xrules.selector" (merge (dict "component" "identity") .) | nindent 8 }}
+    spec:
+      {{- include "xrules.pod" . | nindent 6 }}
+      containers:
+        - name: identity
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.identity.image) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
+          ports: [{ containerPort: 4700, name: http }]
+          env:
+            - { name: XRULES_ENV, value: {{ .Values.environment | quote }} }
+            - { name: TZ, value: {{ .Values.timeZone | quote }} }
+            - { name: IDP_ISSUER, value: "{{ $url }}/idp" }
+            - { name: IDP_OLD_PREFIX, value: "" }
+            - { name: IDP_CLIENT_ID, value: xrules-studio }
+            - { name: IDP_REDIRECT_URIS, value: "{{ $url }}/_studio/auth/sso/callback" }
+            - { name: OPERATOR_2FA, value: {{ .Values.identity.operatorCode | quote }} }
+            {{- include "xrules.fromSecret" (dict "root" . "name" "IDP_CLIENT_SECRET" "key" "SSO_CLIENT_SECRET") | nindent 12 }}
+            {{- range list "DATABASE_URL" "IDP_SIGNING_KEY" "IDP_COOKIE_KEYS" "IDP_STORE_KEY" }}
+            {{- include "xrules.fromSecret" (dict "root" $ "name" .) | nindent 12 }}
+            {{- end }}
+          resources: {{- toYaml .Values.identity.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: 4700 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 4700 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+{{- end }}

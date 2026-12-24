@@ -68,6 +68,8 @@ export async function mayView(kind: Seen, items: Item[], user?: AuthUser | null)
   const see = await eyes(items.map(x => x.projectId), user); if (!see) return () => true;
   const at = await areasOf(kind, uniq(items.map(x => x.id)));
   const yes = new Set([...at].filter(([, { ref: { area, projectId, ...ctx }, any }]) => see.one(projectId!, area, ctx) || (!!any && see.any(projectId!, any))).map(([id]) => id));
+  // rows that are recorded decisions are for whoever may read those decisions
+  if (kind === 'dataset' && yes.size) for (const id of await (await import('../platform/decision-cases.js')).closedSets([...yes], user!)) yes.delete(id);
   return id => !!id && yes.has(id);
 }
 /** The rows a list shows this person. */

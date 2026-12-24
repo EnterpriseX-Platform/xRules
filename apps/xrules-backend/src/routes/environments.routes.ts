@@ -18,8 +18,8 @@ r.post('/', authMiddleware, async (req, res, next) => {
 
 r.post('/:id/pin', authMiddleware, async (req, res, next) => {
   try {
-    const { releaseId } = req.body;
-    res.json({ success: true, data: await svc.pinRelease(req.params.id, releaseId, req.user!) });
+    const { releaseId, note } = req.body;
+    res.json({ success: true, data: await svc.pinRelease(req.params.id, releaseId, req.user!, note) });
   } catch (e) { next(e); }
 });
 

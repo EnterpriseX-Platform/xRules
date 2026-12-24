@@ -5,7 +5,7 @@ import { isAllProjects, pageBase, pathForProject } from './project-switch';
 
 test('another project keeps the page', () => {
   assert.equal(pathForProject('/p/a/releases', 'b'), '/p/b/releases'); assert.equal(pathForProject('/p/a/monitor/alerts', 'b'), '/p/b/monitor/alerts');
-  assert.equal(pathForProject('/p/a/vocabulary/reasons', 'b'), '/p/b/vocabulary/reasons'); assert.equal(pathForProject('/p/a/access', 'b'), '/p/b/access');
+  assert.equal(pathForProject('/p/a/vocabulary/reasons', 'b'), '/p/b/vocabulary/reasons'); assert.equal(pathForProject('/p/a/vocabulary/segments', 'b'), '/p/b/vocabulary/segments'); assert.equal(pathForProject('/p/a/access', 'b'), '/p/b/access');
 });
 test('an item of the old project opens the list it belongs to', () => {
   assert.equal(pathForProject('/p/a/rules/r1/tests', 'b'), '/p/b/rules'); assert.equal(pathForProject('/p/a/topics/t1', 'b'), '/p/b/topics');

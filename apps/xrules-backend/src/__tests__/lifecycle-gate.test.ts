@@ -11,6 +11,7 @@ const WS = 'ws1', P = 'p1';
 let settings: any = {}; let cases: any[] = []; let ofProduct: any[] = []; let topicId: string | null = null; let stages = [{ name: 'Decide', items: ['r1'] }]; let definition: any = { rules: [1] };
 const me = { userId: 'u1', email: 'owner@x', tenant: { id: WS, slug: 'demo', role: 'OWNER' } } as any;
 const fake: Record<string, any> = {
+  projectFreeze: { findUnique: async () => null },
   workspace: { findMany: async () => [], findUnique: async () => ({ id: WS, slug: 'demo', settings }) , update: async () => ({}) },
   workspaceMember: { findFirst: async () => ({ workspaceId: WS, userId: 'u1', role: 'OWNER' }) },
   user: { findUnique: async () => ({ id: 'u1', isSystemAdmin: false }) },
@@ -20,7 +21,7 @@ const fake: Record<string, any> = {
   flow: { findMany: async () => [] }, flowVersion: { groupBy: async () => [] },
   ruleVersion: { findFirst: async () => null, findMany: async () => [], groupBy: async () => [] },
   topic: { findUnique: async () => null, findFirst: async () => ({ id: 't1', projectId: P, shape: 'steps', stages }), findMany: async () => [] },
-  reasonCode: { findMany: async () => [] }, vocabularyTerm: { findMany: async () => [] }, valueSet: { findMany: async () => [] }, productSetting: { findMany: async () => [] },
+  reasonCode: { findMany: async () => [] }, vocabularyTerm: { findMany: async () => [] }, valueSet: { findMany: async () => [] }, productSetting: { findMany: async () => [] }, decisionLimit: { findMany: async () => [] },
   reviewRequest: { findMany: async () => [], count: async () => 0 },
   testCase: { count: async (q: any) => (q.where.targetType !== 'topic' ? cases : ofProduct).length, findMany: async (q: any) => { const all = (q.where.targetType !== 'topic' ? cases : ofProduct).map((c, i) => ({ id: `c${i}`, ...c }));
     if (JSON.stringify(q.where).includes('"onRequest"')) return []; /* no result is kept beside the last one */ return q.where.targetType === 'topic' && q.where.AND ? all.filter(c => c.ranOnThis) : all; } },

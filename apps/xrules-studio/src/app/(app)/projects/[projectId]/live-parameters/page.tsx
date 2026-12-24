@@ -12,13 +12,14 @@ import { api, projectsApi } from '@/lib/api';
 import { PageHead, Btn, Input, Modal, Notice, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Empty, WorkArea } from '@/components/ui/frame';
+import { dayWord } from '@/lib/when-words';
 import { settingSource, sourceText } from '@/lib/setting-source';
 import { showValue } from '@/lib/product-test';
 import { usePerms, useCan } from '@/lib/perms';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const key = (id: string, p: string) => `${id}|${p}`;
-const stateOf = (r: any): [tone: 'green' | 'blue' | 'orange' | 'red' | 'gray', word: string, since?: string] => r.status === 'APPROVED' ? (r.snapshot?.applied ? ['green', 'Live', `since ${fmtTime(r.snapshot.appliedAt)}`] : ['blue', 'Approved', `live at ${fmtTime(r.snapshot?.effectiveAt)}`])
+const stateOf = (r: any): [tone: 'green' | 'blue' | 'orange' | 'red' | 'gray', word: string, since?: string] => r.status === 'APPROVED' ? (r.snapshot?.applied ? ['green', 'Live', `since ${fmtTime(r.snapshot.appliedAt)}`] : ['blue', 'Approved', r.snapshot?.waited ? `waits for the freeze that ends on ${dayWord(r.snapshot.waited.until)}` : `live at ${fmtTime(r.snapshot?.effectiveAt)}`])
   : r.status === 'PENDING' ? ['orange', 'Waiting for approval'] : r.status === 'REJECTED' ? ['red', 'Rejected'] : ['gray', 'Withdrawn'];
 const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[12.5px] leading-[18px] text-[#525252]';
 
@@ -29,7 +30,7 @@ export default function LiveParametersPage() {
   const perms = usePerms(); const can = useCan({ projectId }); const mayPropose = (product: string) => can('live_params', 'propose', { product }); const qc = useQueryClient();
   const { data, error } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [when, setWhen] = useState('');
+  const [when, setWhen] = useState(''); const [noWhen, setNoWhen] = useState(false);
   const [note, setNote] = useState('');
   const [only, setOnly] = useState('');
   const [marking, setMarking] = useState(false);
@@ -71,7 +72,7 @@ export default function LiveParametersPage() {
         tabs={[{ key: 'values', label: 'Values' }, { key: 'requests', label: 'Requests', count: waiting || undefined }, { key: 'history', label: 'History' }]}
         more={perms.admin ? [{ label: 'Choose live settings', onClick: () => setMarking(true) }] : undefined}
         actions={proposes && tab === 'values' && !changes.length && <span id="lp-first" className="text-[13px] text-[#525252]">Change a value first</span>}
-        primary={proposes && tab === 'values' && <Btn onClick={() => request.mutate()} disabled={!changes.length || request.isPending} aria-describedby={changes.length ? undefined : 'lp-first'}>{request.isPending ? 'Sending' : 'Ask to change'}</Btn>} />
+        primary={proposes && tab === 'values' && <Btn onClick={() => request.mutate()} disabled={!changes.length || noWhen || request.isPending} aria-describedby={changes.length ? undefined : 'lp-first'}>{request.isPending ? 'Sending' : 'Ask to change'}</Btn>} />
       {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
       {msg && <div role="status" className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
 
@@ -89,7 +90,7 @@ export default function LiveParametersPage() {
           <ul className="m-0 p-0 list-none">{changes.map(c => { const r = rows.find(x => x.id === c.settingId); return <li key={key(c.settingId, c.product)} className="py-2 border-b border-[#e0e0e0]">{r?.name}, {c.product}<div className="tabular-nums"><span className="text-[#525252]">{String(r?.values?.[c.product] ?? '—')} to</span> {c.to}</div></li>; })}</ul>
           <Input id="lp-note" label="Why" value={note} onChange={setNote} />
           <details className="group" open={!!when || undefined}><summary className="h-8 flex items-center gap-2 cursor-pointer text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />More options</summary>
-            <div className="mt-2"><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="lp-when" value={when} onChange={setWhen} /></div></details>
+            <div className="mt-2"><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="lp-when" value={when} onChange={setWhen} onBad={setNoWhen} /></div></details>
           <div className="flex gap-2"><Btn kind="tertiary" onClick={() => impact.mutate()} disabled={impact.isPending}>{impact.isPending ? 'Running the cases' : 'See the effect'}</Btn>
             <Btn kind="ghost" onClick={() => { setEdits({}); impact.reset(); }}>Discard</Btn></div>
           {(impact.error || request.error) && <div className="text-[#da1e28]">{String(((impact.error || request.error) as any).message)}</div>}
@@ -131,7 +132,7 @@ export default function LiveParametersPage() {
       </Table>}
 
       {tab === 'history' && <Table head={['Change', { label: 'What', width: '190px' }, { label: 'By', width: '22%' }, { label: 'When', width: '180px' }]} empty={!data || data.audit?.length ? null : <Empty>Nothing has changed yet</Empty>}>
-        {(data?.audit || []).map((a: any, i: number) => <tr key={i}><Td className={cell}>{whatOf(a) || '—'}</Td><Td className={cell}>{a.action === 'live_param.apply' ? 'Went live' : a.action === 'live_param.request' ? 'Asked for' : a.action === 'live_param.tunable' ? (a.details?.tunable ? 'Made a live setting' : 'No longer a live setting') : 'Changed'}</Td>
+        {(data?.audit || []).map((a: any, i: number) => <tr key={i}><Td className={cell}>{whatOf(a) || '—'}</Td><Td className={cell}>{a.action === 'live_param.apply' ? 'Went live' : a.action === 'live_param.request' ? 'Asked for' : a.action === 'live_param.waits' ? 'Waits for the end of a freeze' : a.action === 'live_param.tunable' ? (a.details?.tunable ? 'Made a live setting' : 'No longer a live setting') : 'Changed'}</Td>
           <Td className={cell}>{a.by || a.details?.approvedBy || '—'}</Td><Td>{fmtTime(a.at)}</Td></tr>)}
       </Table>}
     </div>

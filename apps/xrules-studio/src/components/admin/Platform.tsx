@@ -142,8 +142,9 @@ export function Health() {
       <PageHead title="Health" sub={h ? `Checked ${fmtTime(h.at)} · read again every 15 seconds` : undefined} />
       {error && <div className="mb-4"><Notice kind="error">{(error as any).message}</Notice></div>}
       {!h ? !error && <div className="h-60 bg-white" /> : <Table search={false} head={[{ label: 'Part', width: '300px' }, 'Now']}>
+        {h.version && row('Program', true, h.version)}
         {row('Database', h.db === 'ok', h.db === 'ok' ? `Up · ${h.dbMs} ms` : 'Down')}
-        {row('Engine', h.engine === 'ok', h.engine === 'ok' ? `Up · ${h.engineMs} ms` : 'Down')}
+        {row('Engine', h.engine === 'ok', h.engine === 'ok' ? ['Up', `${h.engineMs} ms`, h.engineVersion].filter(Boolean).join(' · ') : 'Down')}
         {row('Decisions a second, last 5 minutes', true, String(h.tps))}
         {row('Errors, last hour', h.errorsLastHour ? 'warn' : true, String(h.errorsLastHour))}
         {row('Background jobs', h.queue.failed24 ? 'warn' : true, `${h.queue.ready} waiting · ${h.queue.running} running · ${h.queue.failed24} failed in 24 hours`)}

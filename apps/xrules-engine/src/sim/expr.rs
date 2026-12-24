@@ -46,6 +46,7 @@ pub enum F {
     Months,
     Years,
     AddDays,
+    DaysLess,
     Left,
     Right,
     Mid,
@@ -87,6 +88,8 @@ pub enum F {
 pub enum E {
     Lit(Lit),
     Get(String),
+    /// a word that is a date, read as it was sent
+    Date(String),
     Call(F, Vec<E>),
     Arr(Vec<E>),
     Not(Box<E>),
@@ -109,6 +112,7 @@ fn func(name: &str, fl: Flavor) -> Option<F> {
         "MONTHS" => Some(Months),
         "YEARS" => Some(Years),
         "ADD_DAYS" => Some(AddDays),
+        "__days" => Some(DaysLess),
         "LEFT" => Some(Left),
         "RIGHT" => Some(Right),
         "MID" => Some(Mid),
@@ -505,11 +509,12 @@ impl<'a> P<'a> {
                 if !self.eat("(") {
                     return Err(format!("unknown name {}", name));
                 }
-                if name == "__get" {
+                if name == "__get" || name == "__date" {
                     let a = self.args()?;
                     return match a.as_slice() {
+                        [E::Lit(Lit::S(p))] if name == "__date" => Ok(E::Date(p.clone())),
                         [E::Lit(Lit::S(p))] => Ok(E::Get(p.clone())),
-                        _ => Err("__get takes one word".into()),
+                        _ => Err(format!("{} takes one word", name)),
                     };
                 }
                 let f = func(&name, self.fl).ok_or_else(|| format!("unknown function {}", name))?;
@@ -535,6 +540,10 @@ pub fn parse(src: &str, fl: Flavor) -> Result<E, String> {
 /// What a formula reads: words, blank checks, ASSIGN's context and the decision date.
 pub trait Scope {
     fn get(&self, path: &str) -> V;
+    /// a word that is a date: its text is no number, also when it is 20250301
+    fn date(&self, path: &str) -> V {
+        self.get(path)
+    }
     /// a word handed to a text function: a text word keeps its text
     fn text(&self, path: &str) -> V {
         self.get(path)
@@ -558,6 +567,20 @@ fn text_arg(f: F, i: usize) -> bool {
     }
 }
 
+/// Does a formula name a word that is a date? The text it gives is a day then
+pub fn names_date(e: &E) -> bool {
+    match e {
+        E::Date(_) => true,
+        E::Lit(_) | E::Get(_) => false,
+        E::Call(_, a) | E::Arr(a) => a.iter().any(names_date),
+        E::Not(x) | E::Neg(x) | E::Pos(x) | E::Member(x, _) => names_date(x),
+        E::Bin(_, a, b) | E::And(a, b) | E::Or(a, b) | E::Index(a, b) => {
+            names_date(a) || names_date(b)
+        }
+        E::Cond(a, b, c) => names_date(a) || names_date(b) || names_date(c),
+    }
+}
+
 pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
     match e {
         E::Lit(l) => match l {
@@ -568,6 +591,7 @@ pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
             Lit::S(x) => V::s(x),
         },
         E::Get(p) => s.get(p),
+        E::Date(p) => s.date(p),
         E::Arr(a) => V::A(Rc::new(a.iter().map(|x| eval(x, s, fl)).collect())),
         E::Not(x) => V::B(!eval(x, s, fl).truthy()),
         E::Neg(x) => V::F(-js::to_number(&eval(x, s, fl))),
@@ -866,6 +890,18 @@ fn minus(x: &V, y: &V) -> V {
     V::F(js::to_number(x) - js::to_number(y))
 }
 
+/// table-eval `__days`: "-" between two date words, no number when either of them is blank
+fn less(x: &V, y: &V) -> V {
+    let none = |v: &V| v.is_nullish() || v.is_empty_str();
+    if none(x) || none(y) {
+        return V::F(f64::NAN);
+    }
+    match (super::table::day_of(x), super::table::day_of(y)) {
+        (Some(a), Some(b)) => V::F(js::js_round((a - b) / js::DAY)),
+        _ => minus(x, y),
+    }
+}
+
 fn as_word_value_untyped(v: V) -> V {
     super::table::as_word_value(v, None)
 }
@@ -992,6 +1028,7 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
             Some(x) => V::D(x + js::to_number(&arg(a, 1)) * js::DAY),
             None => V::N,
         },
+        DaysLess => less(&arg(a, 0), &arg(a, 1)),
         Left => V::s(&slice(&txt(&arg(a, 0)), 0.0, Some(cnt(&arg(a, 1), 1.0)))),
         Right => {
             let t = txt(&arg(a, 0));

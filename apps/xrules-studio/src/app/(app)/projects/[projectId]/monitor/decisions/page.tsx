@@ -3,7 +3,7 @@
 // First approval rate and score, now beside before; then what moved most, with the distribution of the one chosen beside the
 // list; then both over time. Outcomes and the seven days of all flows are tabs. What is chosen lives in the address (lib/monitor: readLive).
 // Every number comes from hourly rollups on the server, so the page reads a few hundred rows at most.
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,10 +13,11 @@ import { lastTopic } from '@/lib/carry';
 import { toastChanged } from '@/lib/listRemove';
 import { pageBase } from '@/lib/project-switch';
 import { useCan } from '@/lib/perms';
-import { isFew, liveQuery, middleBand, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
+import { isFew, liveQuery, middleBand, movedMost, psiWord, readCount, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, DropZone, fileToBase64, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { LiveSegments } from '@/components/segments/Segments';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const RANGES: [string, string, number][] = [['24h', 'Last 24 hours', 24], ['7d', 'Last 7 days', 168], ['30d', 'Last 30 days', 720]];
@@ -104,6 +105,7 @@ export default function DecisionsPage() {
                 </tr>))}
             </Table>
             {!every && moved.length > TOP && <button type="button" className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(true)}>Show all {moved.length}</button>}
+            <LiveSegments rows={d.segments} />
             <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4 mt-6">
               <Panel title={<h2>Approval rate over time</h2>}><RateLine rows={d.series} base={d.baseline?.approvalRate ?? null} /></Panel>
               <Panel title={<h2>Decisions over time</h2>}><HourBars rows={d.series} /></Panel>
@@ -140,6 +142,8 @@ function Measures({ d, onSettings }: { d: any; onSettings?: () => void }) {
       {row('Decisions', null, n0(c.n), n0(b?.n), b?.from ? rel(c.n, b.n) : '—')}
       {row('Average limit', d.profile.limitField || null, n0(c.avgLimit), n0(b?.avgLimit), rel(c.avgLimit, b?.avgLimit))}
       {row('Errors', null, errors(c), errors(b), pts(share(c), share(b)))}
+      {d.review && row('Manual review', d.review.capacity ? `${n0(Math.max(0, ...d.review.days.map((x: any) => x.n)))} on the busiest day, ${n0(d.review.capacity)} a day are possible` : null, `${n0(d.review.n)} (${p1(d.review.share)})`, p1(d.review.before), pts(d.review.share, d.review.before))}
+      {(d.limits?.rows || []).map((l: any) => <Fragment key={l.id}>{row(`Broke limit "${l.name}"`, l.effect === 'enforce' ? 'Changes the decision' : null, `${n0(l.n)} (${p1(l.share)})`, n0(l.before), l.before === null ? '—' : `${l.n < l.before ? '−' : l.n > l.before ? '+' : ''}${n0(Math.abs(l.n - l.before))}`)}</Fragment>)}
     </Table>
   </>);
 }
@@ -234,16 +238,19 @@ function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSave
   const p = d.profile;
   const [score, setScore] = useState(p.scoreField || ''); const [limit, setLimit] = useState(p.limitField || '');
   const [approve, setApprove] = useState((p.approveOutcomes || []).join(', '));
+  const [review, setReview] = useState((p.reviewOutcomes || []).join(', ')); const [capacity, setCapacity] = useState(p.reviewCapacity ? String(p.reviewCapacity) : '');
   const [keys, setKeys] = useState((p.keyFields || []).join('\n'));
   const [exp, setExp] = useState<Record<string, string>>(() => typedRates(p.expectedBad?.byBand));
+  const given = useRef(exp);   // the rates nobody typed over here: they are not sent back
   const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
   const save = useMutation({ mutationFn: () => api.put<any>(`/platform/monitor/live/${d.topic.id}/settings`, {
       scoreField: score, limitField: limit, approveOutcomes: approve.split(',').map((s: string) => s.trim()).filter(Boolean),
+      reviewOutcomes: review.split(',').map((s: string) => s.trim()).filter(Boolean), reviewCapacity: capacity.trim() ? readCount(capacity) ?? capacity : null,
       keyFields: keys.split('\n').map((s: string) => s.trim()).filter(Boolean),
-      expectedBad: { byBand: Object.fromEntries(Object.entries(exp).filter(([, v]) => v !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v) / 100])) } }),
+      ...(exp !== given.current && { expectedBad: { byBand: Object.fromEntries(Object.entries(exp).filter(([, v]) => v !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v) / 100])) } }) }),
     onSuccess: (r: any) => { toastChanged(r.recounting ? 'Saved. Counting the last 30 days again; refresh in a minute.' : 'Saved the monitoring settings'); onSaved(); onClose(); }, onError: (e: any) => setErr(e.message) });
   const take = useMutation({ mutationFn: (source: string) => api.post<any>(`/platform/monitor/live/${d.topic.id}/expected`, { source }),
-    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)${r.recounting ? '. Bands set again. Counting the last 30 days again; refresh in a minute.' : ''}`); if (r.expectedBad) setExp(typedRates(r.expectedBad.byBand)); onSaved(); }, onError: (e: any) => setErr(e.message) });
+    onSuccess: (r: any) => { setMsg(`Expected distribution taken from ${r.source === 'backtest' ? `backtest "${r.name}"` : 'the test cases'} (${r.n} decisions)${r.recounting ? '. Bands set again. Counting the last 30 days again; refresh in a minute.' : ''}`); if (r.expectedBad) setExp(given.current = typedRates(r.expectedBad.byBand)); onSaved(); }, onError: (e: any) => setErr(e.message) });
   return (
     <Modal title={`Monitoring settings for ${d.topic.product || d.topic.name}`} wide onClose={onClose} onSubmit={() => { setErr(null); setMsg(null); save.mutate(); }} submitDisabled={save.isPending} error={err}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -251,6 +258,10 @@ function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSave
         <Input id="dm-limit" label="Limit (name in the answer)" mono value={limit} onChange={setLimit} />
       </div>
       <Input id="dm-appr" label="Outcomes that count as approved" value={approve} onChange={setApprove} />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Input id="dm-review" label="Outcomes for manual review" value={review} onChange={setReview} placeholder="Refer, Review, Manual, Pending" />
+        <Input id="dm-capacity" label="Manual reviews possible a day" value={capacity} onChange={setCapacity} />
+      </div>
       <TextArea id="dm-keys" label="Input fields to watch (one per line)" rows={6} value={keys} onChange={setKeys} />
       <fieldset><legend className="text-[12px] text-[#525252] mb-1.5">Expected bad rate by score band (%)</legend>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

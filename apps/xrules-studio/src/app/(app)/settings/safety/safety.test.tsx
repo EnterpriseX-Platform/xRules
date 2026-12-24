@@ -36,6 +36,9 @@ test('the days decisions are kept: turning on and shortening are confirmed, keep
   await show(); refuse = 'Decisions are kept for 30 to 3650 days, or for good'; await save('5'); assert.equal(document.querySelector('[role=dialog]'), null); assert.match(document.querySelector('[role=alert]')!.textContent!, /30 to 3650/);
   refuse = null; await save(''); assert.deepEqual(sent.at(-1), { keepDecisionsDays: null }); assert.doesNotMatch(text(), /are deleted from/);
 
+  await type('key-days', '90'); await act(async () => { box('key-days').closest('form')!.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); }); await settle(); assert.deepEqual(sent.at(-1), { apiKeyMaxDays: 90 });
+  await save('90 days'); assert.deepEqual(sent.at(-1), { keepDecisionsDays: '90 days' }, 'never sent as no limit');
+
   heldAsked = 0; tenant = { ...tenant, keepDecisionsDays: 90, decisionsCleanFrom: '2026-01-01T00:00:00.000Z' }; await show(); await until(() => heldAsked > 0); await settle(); assert.doesNotMatch(text(), /simulation still reads/);
   held = [{ id: 'b1', name: 'Lower limit', from: '2025-01-01T00:00:00.000Z', until: '2025-01-08T00:00:00.000Z' }]; await show(); await until(() => /simulation still reads/.test(text())); assert.match(text(), /Some older decisions are kept because a simulation still reads them.*Lower limit: decisions from .*2025.* to .*2025/);
   heldAsked = 0; tenant = { ...tenant, role: 'MEMBER' }; await show(); assert.equal(heldAsked, 0, 'only an administrator may ask'); assert.equal(box('keep-days').disabled, true); assert.equal(Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'Save'), false);

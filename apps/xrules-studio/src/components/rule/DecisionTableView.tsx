@@ -21,8 +21,9 @@ import { ImportLines } from './ImportLines';
 import { lineWords } from './lineWords';
 import { MenuButton } from './MenuButton';
 import { RuleSentences } from './RuleSentences';
+import { LineDates } from './Dates';
 import { ColumnForm, namesFor, TableDesigner } from './TableDesigner';
-import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
+import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setLineDates, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
 import { exportLines, findTexts } from './tableSheet';
 import type { Finding } from './tableChecks';
 import { useOpenCase } from './useOpenCase';
@@ -81,6 +82,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const per: string = def.perItem?.list || '';
   const [open, setOpen] = useState<'setup' | 'total' | 'import' | null>(null);
   const [column, setColumn] = useState<{ side: Side; ci: number | null } | null>(null);
+  const [dates, setDates] = useState<number | null>(null);
 
   // many lines: find, changed only, paging; what changed since the live version
   const [find, setFind] = useState(''); const [changedOnly, setChangedOnly] = useState(false); const [page, setPage] = useState(0);
@@ -165,8 +167,8 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
         </div>}
       <FindingsLine about={about} onAbout={readOnly ? undefined : () => setOpen('setup')} removed={changes.removed} findings={findings} onLine={goLine} used={oc.named ? { name: oc.open?.name || 'The open case', lines: oc.lines } : null} />
       {view === 'sentence'
-        ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} onAskFor={askFor} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
-        : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} />}
+        ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} onAskFor={askFor} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} onDates={setDates} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
+        : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} onDates={setDates} />}
       {!shown.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]"><p className="m-0 mb-3">{none}</p>
         {rules.length ? <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={() => { setFind(''); setChangedOnly(false); }}>Show all lines</button>
           : !readOnly && <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={() => add()}>Add line</button>}</div>}
@@ -182,6 +184,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
       {open === 'total' && <AggregateWord projectId={projectId} onClose={() => setOpen(null)} />}
       {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} names={n => namesFor(term(n)?.values || [], words)} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={imported} />}
       {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} ask={(name, onDone, onClose) => <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={name} onDone={onDone} onClose={onClose} />} />}
+      {dates !== null && rules[dates] && <LineDates n={dates + 1} line={rules[dates]} onClose={() => setDates(null)} onSave={(from, to) => { change(setLineDates(latest.current, dates, from, to)); setDates(null); }} />}
       {ask && <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={ask.name} onDone={path => { setAsk(null); ask.done(path); }} onClose={() => { setAsk(null); ask.done(null); }} />}
     </div>
   );

@@ -61,7 +61,7 @@ function tableLines(d: any, label: Label): Item[] {
   // cells by the name of their column, so a column put elsewhere is not a change of every line; "-" is the same as nothing
   const cells = (names: string[], xs: any[], any: boolean) => Object.fromEntries(names.map((n, i) => [n, any && /^\s*(-|any)?\s*$/i.test(String(xs?.[i] ?? '')) ? null : xs?.[i]]));
   return ((d?.rules || []) as any[]).map((r, i) => { const { id, inputs, outputs, ...rest } = r || {};
-    return { keys: id ? [`id:${id}`] : [], no: String(i + 1), text: text[i], ordered: true, said: ['inputs', 'outputs', 'or', 'match', 'more', 'reasons', 'clear', 'decision'],
+    return { keys: id ? [`id:${id}`] : [], no: String(i + 1), text: text[i], ordered: true, said: ['inputs', 'outputs', 'or', 'match', 'more', 'reasons', 'clear', 'decision', 'validFrom', 'validTo'],
       raw: { ...noted(rest), inputs: cells(cols('inputs'), inputs, true), outputs: cells(cols('outputs'), outputs, false) } }; });
 }
 

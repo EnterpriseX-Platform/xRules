@@ -41,12 +41,15 @@ import eventsRoutes from './events.routes.js';
 import tenantRoutes from './tenant.routes.js';
 import migrateRoutes from './migrate.routes.js';
 import { shadowPublic, shadowRoutes } from './shadow.routes.js';
+import decisionCopiesRoutes from './decision-copies.routes.js';
 import { tenantGuard } from '../middleware/tenant.js';
 import { experimentsRoutes, decideRoutes } from './experiments.routes.js';
 import { adaptiveRoutes, adaptivePublic } from './adaptive.routes.js';
 
 import journeyRoutes from './journey.routes.js';
 import { studio as gateStudioRoutes, pub as gatePublicRoutes } from './gate.routes.js';
+import limitsRoutes from './limits.routes.js';
+import segmentsRoutes from './segments.routes.js';
 const router = Router();
 
 // Auth
@@ -76,6 +79,8 @@ router.use('/api-keys', apikeysRoutes);
 router.use('/projects', projectsRoutes);
 router.use('/migrate', migrateRoutes);
 router.use('/shadow', shadowRoutes);
+router.use('/platform/explore/decisions', decisionCopiesRoutes);
+router.use('/platform/segments', segmentsRoutes);
 router.use('/rules', rulesRoutes);
 router.use('/rules', testcasesRoutes);
 router.use('/flows', flowsRoutes);
@@ -119,6 +124,7 @@ router.use('/releases', releasesRoutes);
 router.use('/environments', environmentsRoutes);
 router.use('/simulations', simulationsRoutes);
 router.use('/optimisations', optimiseRoutes);
+router.use('/limits', limitsRoutes);
 
 // Phase 4-5 features
 router.use('/jobs', jobsRoutes);

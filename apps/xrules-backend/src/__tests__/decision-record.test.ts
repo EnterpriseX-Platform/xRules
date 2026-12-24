@@ -108,6 +108,15 @@ test('the product a flow decided for is found in a flow it calls, with the side 
 });
 
 // ---------------------------------------------------------------- who sees it
+test('the limits a product broke inside a flow, and the one that changed the decision, come with it', () => {
+  const step = (output: any) => ({ seq: 1, nodeId: 'p', kind: 'topicCall', name: 'p', status: 'ok', output }) as any;
+  assert.deepEqual(productIn([step({ topicId: 't9', limits: ['l1', 'l2'], turnedBy: 'l2' })]), { topicId: 't9', limits: ['l1', 'l2'], turnedBy: 'l2' }); assert.deepEqual(productIn([step({ topicId: 't9', limits: [] })]), { topicId: 't9' });
+});
+test('a flow cannot say by itself which limits were broken', async () => {
+  script('says', 'return { limits: ["x"], turnedBy: "x", by: "core" }'); flow('f2', [{ type: 'ruleCall', data: { ruleSlug: 'says', outputAs: 'lineage' } }]);
+  const r = await call(publicExecute, '/flows/f2/execute', { key: key('core'), body: {}, headers: { 'x-audit': 'true' } }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const { lineage } = rows().find(e => e.flowId === 'f2'); assert.deepEqual([lineage.by, lineage.limits, lineage.turnedBy], ['core', undefined, undefined]);
+});
 test('the key that decided reads it back; other keys, other projects and other organizations find nothing', async () => {
   const k = key('core'); const id = (await call(decideRoutes, '/topics/t1/decide', { key: k, body: { input: { age: 30 } } })).body.execution_id; db('workspace').find(w => w.id === 'ws1').slug = 'bank-one';
   const real = 'c' + 'a'.repeat(24); rows()[0].id = real;                       // the public address takes ids of the usual shape only

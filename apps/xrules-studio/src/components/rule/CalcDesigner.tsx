@@ -13,7 +13,7 @@ import { RequestData } from '@/components/topic/RequestData';
 import { AskForData } from '@/components/vocab/AskForData';
 import { missingName, putField, suggest, take, type Offer, type Suggestion } from '@/lib/suggest';
 import { WorkArea } from '@/components/ui/frame';
-import { compileExpr, getter, pathsOf, asWordValue, minus, minusCalls } from '@/lib/expr';
+import { compileExpr, getter, pathsOf, asWordValue, dateDays, days, minus, minusCalls } from '@/lib/expr';
 import { wordsInline } from '@/lib/formulaWords';
 import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
 import { useTopicMakes } from '@/lib/topicMakes';
@@ -82,7 +82,7 @@ const F: Record<string, any> = {
   MONTHS: (a: any, b?: any) => { const x = toDate(a), y = b === undefined ? F.TODAY() : toDate(b); return x && y ? (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + (y.getUTCMonth() - x.getUTCMonth()) - (y.getUTCDate() < x.getUTCDate() ? 1 : 0) : null; },
   YEARS: (a: any, b?: any) => { const m = F.MONTHS(a, b); return m === null ? null : Math.floor(m / 12); },
   ADD_DAYS: (a: any, n: any) => { const x = toDate(a); return x ? new Date(x.getTime() + Number(n) * 86400000) : null; },
-  __minus: minus,
+  __minus: minus, __days: days,
   SPLIT: (v: any, sep: any = ':') => (Array.isArray(v) ? v : txt(v).split(txt(sep) || ':').map((x: string) => x.trim()).filter((x: string) => x !== '')),
   CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map((x: any) => txt(x).trim()).includes(txt(v).trim()) : textHas(txt(list), txt(v))),
   ITEM: (list: any, i: any, sep: any = ':') => { const xs = Array.isArray(list) ? list : txt(list).split(txt(sep) || ':').map((x: string) => x.trim()); const k = Number(i); return !isNaN(k) && k >= 1 ? xs[k - 1] ?? null : k < 0 ? xs[xs.length + k] ?? null : null; },
@@ -94,7 +94,7 @@ const F: Record<string, any> = {
   ZIP: (a: any, b: any, na = 'code', nb = 'date') => { const x = asList(a), y = asList(b); return x.map((v: any, i: number) => ({ [na]: v, [nb]: y[i] ?? null })); },
   ANY_PAIR: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n) > 0,
   COUNT_PAIRS: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n),
-  ISBLANK: (v: any) => v === null || v === undefined || v === '',
+  ISBLANK: (v: any, gap = false) => v === null || v === undefined || v === '' || (gap && Number.isNaN(v)),
   WORST: (t: any, n?: any) => histDigits(t, n).reduce((m: number, d: number) => Math.max(m, d), 0),
   COUNT_AT_LEAST: (t: any, level: any, n?: any) => histDigits(t, n).filter((d: number) => d >= Number(level)).length,
 };
@@ -115,11 +115,13 @@ function toDate(v: any): Date | null {
 }
 const getPath = readPath;
 // the same formula language as the API: if … then … else, quoted text, words with dots and spaces
-function evaluate(expr: string, scope: Record<string, any>, words: string[] = [], /** words of type date: 20250301 is a day there, not a number */ dates: string[] = []) {
-  const code = minusCalls(compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F)));
+function evaluate(expr: string, scope: Record<string, any>, words: string[] = [], /** words of type date: 20250301 is a day there, not a number */ dates: string[] = [], /** words an earlier line works out */ made?: Set<string>, /** those that take one date from another: blank without the dates, where any other result that is no number is not */ gaps?: Set<string>) {
+  const plain = minusCalls(dateDays(compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F)), w => dates.includes(w) && !made?.has(w)));
+  const code = plain.replace(/ISBLANK\(\s*__get\(("(?:[^"\\]|\\.)*")\)\s*\)/g, (all, w) => (gaps?.has(JSON.parse(w)) ? `ISBLANK(__get(${w}), true)` : all));
   // eslint-disable-next-line no-new-func
   const get = getter(scope);
-  return new Function('__get', 'Math', ...Object.keys(F), `"use strict"; return (${code});`)((p: string) => (dates.includes(p) ? get(p) : asWordValue(get(p))), Math, ...Object.values(F));
+  const value = new Function('__get', 'Math', ...Object.keys(F), `"use strict"; return (${code});`)((p: string) => (dates.includes(p) ? get(p) : asWordValue(get(p))), Math, ...Object.values(F));
+  return { value, days: code.includes('__days(') };
 }
 /** Replace outside quoted text only. */
 const outsideQuotes = (s: string, fn: (x: string) => string) => s.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((p, i) => (i % 2 ? p : fn(p))).join('');
@@ -258,7 +260,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const readOnly = useReadOnly();
   // work the sample through the lines
   const scope: Record<string, any> = { ...sample };
-  const failed = new Set<string>();
+  const failed = new Set<string>(), gaps = new Set<string>(), made = new Set<string>();   // a word that a line works out is what that line gives, whatever its type
   const tableGet = (w: string) => { const v = getPath(scope, w); return v === undefined || v === '' ? undefined : asWordValue(v, term(w)?.type); };
   const results = lines.map(l => {
     if (l.table && l.name) {
@@ -273,7 +275,10 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     // nothing to show until every value the line uses has been given
     const needs = (l.expr.match(/[A-Za-z_][\w.]*/g) || []).filter(w => !F[w.split('.')[0]] && w !== 'true' && w !== 'false');
     if (needs.some(w => getPath(scope, w) === undefined || getPath(scope, w) === '')) return { ok: true, value: undefined as any };
-    try { const v = evaluate(l.expr, scope, terms.map(t => t.path), terms.filter(t => String(t.type).toLowerCase() === 'date').map(t => t.path)); scope[l.name] = v; return { ok: true, value: v }; }
+    try {
+      const { value: v, days } = evaluate(l.expr, scope, terms.map(t => t.path), terms.filter(t => String(t.type).toLowerCase() === 'date').map(t => t.path), made, gaps);
+      scope[l.name] = v; made.add(l.name); if (days) gaps.add(l.name); else gaps.delete(l.name); return { ok: true, value: v };
+    }
     catch (e: any) { failed.add(l.name); return { ok: false, error: String(e?.message || e) }; }
   });
 

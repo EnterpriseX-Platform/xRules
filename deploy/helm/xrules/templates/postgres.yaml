@@ -1,8 +1,12 @@
 {{- if .Values.postgres.enabled -}}
+{{- $name := printf "%s-postgres" .Release.Name }}
+{{- /* One made by chart 0.1 keeps its data in the root of the volume: it is not moved */}}
+{{- $old := lookup "apps/v1" "StatefulSet" .Release.Namespace $name }}
+{{- $inRoot := and $old (not (contains "PGDATA" (toJson $old))) }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Release.Name }}-postgres
+  name: {{ $name }}
   labels:
     {{- include "xrules.labels" . | nindent 4 }}
 spec:
@@ -14,11 +18,11 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ .Release.Name }}-postgres
+  name: {{ $name }}
   labels:
     {{- include "xrules.labels" . | nindent 4 }}
 spec:
-  serviceName: {{ .Release.Name }}-postgres
+  serviceName: {{ $name }}
   replicas: 1
   selector:
     matchLabels:
@@ -28,20 +32,39 @@ spec:
       labels:
         {{- include "xrules.selector" (merge (dict "component" "postgres") .) | nindent 8 }}
     spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.postgres.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 60
       containers:
         - name: postgres
-          image: {{ .Values.postgres.image }}
+          image: {{ .Values.postgres.image | quote }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
-          ports: [{ containerPort: 5432 }]
+          {{- include "xrules.container" . | nindent 10 }}
+          ports: [{ containerPort: 5432, name: postgres }]
           env:
             - { name: POSTGRES_USER,     value: {{ .Values.postgres.user     | quote }} }
             - { name: POSTGRES_DB,       value: {{ .Values.postgres.database | quote }} }
-            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: POSTGRES_PASSWORD } } }
+            {{- if not $inRoot }}
+            # a volume may come with a lost+found folder, and initdb wants an empty one
+            - { name: PGDATA,            value: /var/lib/postgresql/data/pgdata }
+            {{- end }}
+            {{- include "xrules.fromSecret" (dict "root" . "name" "POSTGRES_PASSWORD") | nindent 12 }}
           volumeMounts:
             - { name: data, mountPath: /var/lib/postgresql/data }
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
           readinessProbe:
-            exec: { command: ["pg_isready", "-U", {{ .Values.postgres.user | quote }}] }
+            exec: { command: ["pg_isready", "-U", {{ .Values.postgres.user | quote }}, "-d", {{ .Values.postgres.database | quote }}] }
             periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", {{ .Values.postgres.user | quote }}, "-d", {{ .Values.postgres.database | quote }}] }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

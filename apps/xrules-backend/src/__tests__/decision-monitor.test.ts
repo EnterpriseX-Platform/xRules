@@ -8,6 +8,7 @@ import { prisma } from '../config/database.js';
 import * as monitor from '../platform/decision-monitor.js';
 import { evaluateAll } from '../platform/monitor.js';
 import { badField, emptyRollup } from '../platform/drift.js';
+import { savedRates } from '../platform/expected-bad.js';
 import platformRoutes from '../routes/platform.routes.js';
 
 const HOUR = 3_600_000; const hourAgo = (h: number) => new Date(Math.floor((Date.now() - h * HOUR) / HOUR) * HOUR);
@@ -37,6 +38,40 @@ beforeEach(() => {
 });
 const refused = (p: Promise<any>, code: number, why?: RegExp) => assert.rejects(p, (e: any) => { assert.equal(e.statusCode, code, e.stack); if (why) assert.match(e.message, why); return true; });
 const file = (text: string) => ({ base64: Buffer.from(text).toString('base64'), fileName: 'outcomes.csv' });
+
+// ---------------------------------------------------------------- limits
+const limit = (id: string, name: string, o: any = {}) => db('decisionLimit').push({ id, projectId: 'p1', topicId: T, draft: null, live: { name, when: 'income > 1', effect: 'record', reason: null, startsAt: null, owner: 'ann', reads: { words: ['income'], types: {}, blanks: [] } }, version: 1, deletedAt: null, createdAt: new Date(), ...o });
+test('the page says how often each limit was broken, also one that is gone, and none against the test cases', async () => {
+  limit('a', 'Highest amount'); limit('b', 'Old one', { deletedAt: new Date() }); limit('x', 'Of another product', { topicId: 'other' });
+  roll(30, 10, {}); Object.assign(db('decisionRollup')[0].limits, { a: 1, '(any)': 1 }); roll(1, 20, {}); Object.assign(db('decisionRollup')[1].limits, { a: 5, b: 2, '(any)': 6 });
+  const of = async (baseline: any) => (await monitor.live(T, { from: hourAgo(24), to: new Date(), baseline }, ann)).limits;
+  assert.deepEqual(await of('previous'), { any: 6, rows: [{ id: 'a', name: 'Highest amount', effect: 'record', n: 5, share: 0.25, before: 1 }, { id: 'b', name: 'Old one', effect: 'record', n: 2, share: 0.1, before: 0 }] });
+  assert.equal((await of('expected')).rows[0].before, null);
+});
+test('an alert on a broken limit fires at the first one, without a baseline, and watches the limit it was made for', async () => {
+  limit('a', 'Highest amount'); limit('b', 'Lowest age'); roll(0, 3, {}); Object.assign(db('decisionRollup')[0].limits, { b: 1, '(any)': 1 });
+  const all = await monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1 }, ann), one = await monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1, limitId: 'a' }, ann);
+  assert.deepEqual([(all.config as any).limitId, (one.config as any).limitId, (one.config as any).minDecisions], [undefined, 'a', 1]); assert.equal(one.name, 'Gold Card: limit "Highest amount" broken by 1 decision or more');
+  assert.deepEqual([(await monitor.measureDecision(all)).value, (await monitor.measureDecision(one)).value], [1, 0]); assert.match((await monitor.measureDecision(one)).message, /0 of 3 decisions broke the limit "Highest amount"/);
+  for (const r of db('alertRule')) Object.assign(r, { enabled: true, channels: [] }); await evaluateAll(); assert.deepEqual(db('alertEvent').map(e => [e.ruleId, e.status ?? 'FIRING', e.message]), [[all.id, 'FIRING', 'Gold Card: 1 of 3 decisions broke a limit']]);
+  await refused(monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1, limitId: 'nothing' }, ann), 404, /Limit/);
+});
+
+// ---------------------------------------------------------------- manual review
+test('manual review: the share now and before, by the usual words or those that were chosen, beside the capacity', async () => {
+  roll(30, 10, {}); db('decisionRollup')[0].outcomes = { Approve: 9, Refer: 1 }; roll(1, 20, {}); db('decisionRollup')[1].outcomes = { Approve: 10, Refer: 5, 'Call customer': 5 };
+  const of = async () => (await monitor.live(T, { from: hourAgo(24), to: new Date(), baseline: 'previous' }, ann)).review;
+  const usual = await of(); assert.deepEqual([usual.outcomes, usual.capacity, usual.n, usual.share, usual.before], [[], null, 5, 0.25, 0.1]); assert.deepEqual(usual.days.map(d => [d.n, d.over]), [[5, null]]);
+  await monitor.setProfile(T, { reviewOutcomes: [' refer ', 'Call customer', ''], reviewCapacity: '8' }, ann); assert.deepEqual([profile().reviewOutcomes, profile().reviewCapacity], [['refer', 'Call customer'], 8]);
+  const chosen = await of(); assert.deepEqual([chosen.n, chosen.share, chosen.days.map(d => [d.n, d.over])], [10, 0.5, [[10, 2]]]);
+  for (const reviewCapacity of [0, -1, 1.5, 'many']) await refused(monitor.setProfile(T, { reviewCapacity }, ann), 400, /whole number above 0/);
+  await monitor.setProfile(T, { reviewCapacity: null }, ann); assert.equal(profile().reviewCapacity, null); await monitor.setProfile(T, { approveOutcomes: ['Approve'] }, ann); assert.deepEqual(profile().reviewOutcomes, ['refer', 'Call customer']);
+});
+test('an alert on manual reviews reads today against the capacity, and says nothing without one', async () => {
+  roll(0, 20, {}); db('decisionRollup')[0].outcomes = { Approve: 8, Refer: 12 }; const rule = alert('decision_review_load', { minDecisions: 1 }, { threshold: 100 });
+  assert.equal((await monitor.measureDecision(rule)).noData, true);
+  await monitor.setProfile(T, { reviewCapacity: 10 }, ann); const m = await monitor.measureDecision(rule); assert.equal(m.value, 120); assert.equal(m.message, 'Gold Card: 12 for manual review today, 10 a day are possible'); assert.equal(m.details.n, 20);
+});
 
 // ---------------------------------------------------------------- outcomes
 test('a file of outcomes finds the latest decision by a field of the request, and names every line it did not store', async () => {
@@ -115,6 +150,22 @@ test('rows of the past that say who turned bad give the expected bad rate of eac
   await monitor.takeExpected(T, 'backtest', ann); assert.notEqual(profile().expectedBad.from, 'bad_flag', 'typed rates are carried over, not replaced');
   profile().expectedBad = null; await monitor.takeExpected(T, 'backtest', ann); const e = profile().expectedBad; assert.equal(e.from, 'bad_flag'); assert.deepEqual([e.byBand[0], e.byBand[1], e.byBand[2], e.byBand[9]], [0.5, 0.5, 0, 0]);
   db('bulkRunRow').forEach(r => { r.input.bad_flag = 0; }); await monitor.takeExpected(T, 'backtest', ann); assert.equal(profile().expectedBad.byBand[0], 0, 'a later backtest replaces what an earlier one gave');
+});
+test('saving another setting keeps the rates a backtest worked out and where they came from; a rate that is typed counts as typed', async () => {
+  backtest(300); db('bulkRunRow').forEach((r, i) => { r.input.bad_flag = i < 7 ? 1 : 0; }); profile().expectedBad = { overall: 0.02 }; await monitor.takeExpected(T, 'backtest', ann);
+  const worked = structuredClone(profile().expectedBad); assert.deepEqual([worked.from, worked.byBand[0], worked.overall], ['bad_flag', 0.2333, 0.02]);
+  // what the form sends: every band in percent with one decimal, and no word of where they came from
+  const form = (o: any = {}) => ({ byBand: { ...Object.fromEntries(Object.entries<number>(worked.byBand).map(([k, v]) => [k, Number(String(Math.round(v * 1000) / 10)) / 100])), ...o } });
+  await monitor.setProfile(T, { keyFields: ['income', 'age'], expectedBad: form() }, ann); assert.deepEqual(profile().expectedBad, worked); assert.deepEqual(profile().keyFields, ['income', 'age']);
+  await monitor.setProfile(T, { expectedBad: { ...form(), from: 'made up' } }, ann); assert.equal(profile().expectedBad.from, 'bad_flag');
+  await monitor.setProfile(T, { expectedBad: form({ 0: 0.2334 }) }, ann); const typed = profile().expectedBad; assert.deepEqual(['from' in typed, typed.byBand[0], typed.overall], [false, 0.2334, 0.02]);
+  db('bulkRunRow').forEach(r => { r.input.bad_flag = 0; }); await monitor.takeExpected(T, 'backtest', ann); assert.equal(profile().expectedBad.byBand[0], 0.2334, 'a backtest does not replace what was typed');
+});
+test('a band that is emptied counts as typed, and what is no list of bands is kept as it is sent', () => {
+  const was = { byBand: { 0: 0.1333, 1: 0.05 }, from: 'bad_flag', overall: 0.08 };
+  assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 1: 0.05 } }), was); assert.deepEqual(savedRates(was, { byBand: { 0: 0.133 } }), { byBand: { 0: 0.133 }, overall: 0.08 });
+  assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 2: 0.05 } }), { byBand: { 0: 0.133, 2: 0.05 }, overall: 0.08 }); assert.deepEqual(savedRates(was, { byBand: { 0: 0.133, 1: 0.05 }, overall: 0.1 }), { ...was, overall: 0.1 });
+  assert.equal(savedRates(was, 0.02), 0.02); assert.equal(savedRates(was, null), null); assert.deepEqual(savedRates(null, { byBand: { 0: 0.1 }, from: 'x' }), { byBand: { 0: 0.1 } }); assert.deepEqual(savedRates(0.02, { byBand: {} }), { byBand: {} });
 });
 test('the field that says who turned bad is found by its name and its values', () => {
   assert.equal(badField([{ score: 1, bad_flag: 0 }, { score: 0, bad_flag: 1 }]), 'bad_flag'); assert.equal(badField([{ 'customer.isBad': 'yes' }, { 'customer.isBad': 'no' }]), 'customer.isBad');

@@ -6,6 +6,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { fitterOf, type Fitter } from './body-contract.js';
 import { closeJobs, enqueue, onLost, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
 import { UnknownReferenceError } from './call-chain.js';
@@ -13,6 +14,7 @@ import { inMode, servedRule, StepFailedError } from './served.js';
 import { readSheet } from '../data/files.js';
 import { resolveBySlug } from '../services/connections.service.js';
 import { query } from '../data/connectors.js';
+import { countingOf, statsBeside } from './bulk-stats.js';
 
 const CHUNK = 200;
 const MAX_ROWS = 500_000;
@@ -87,7 +89,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   const { checkWriteBack } = await import('./integration.js');
   const writeBack = checkWriteBack(data.writeBack);
   if (writeBack) { const { assertWritable } = await import('../data/writers.js'); try { assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); } catch (e: any) { throw new ValidationError(e.message); } }
-  let targetId = data.target; let targetVersion: number | undefined;
+  let targetId = data.target; let targetVersion: number | undefined; let fit: Fitter | null = null;
   if (data.targetType === 'topic') {
     // a whole product: every step in order, the final outcome and reason per row
     const t = await prisma.topic.findFirst({ where: { projectId: p.id, deletedAt: null, OR: [{ id: data.target }, { name: data.target }] } });
@@ -99,7 +101,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     targetVersion = (data.source?.draft ? r : await servedRule(r)).version;
   } else {
     let flowRef = data.target;
-    if (data.targetType === 'operation') { const op = await prisma.apiOperation.findUnique({ where: { id: data.target } }); if (!op) throw new NotFoundError('Operation'); flowRef = op.flowId; }
+    if (data.targetType === 'operation') { const op = await prisma.apiOperation.findUnique({ where: { id: data.target }, include: { spec: true } }); if (!op) throw new NotFoundError('Operation'); flowRef = op.flowId; fit = fitterOf(op.spec.projectId, op.requestSchema, op.spec.components); }
     // found anywhere in the organization; one of another organization, or of a project this person cannot open, is the same as none
     const art = await loadFlow(p.id, flowRef, { draft: !!data.source?.draft }).catch(e => { throw e instanceof UnknownReferenceError ? new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow') : e; });
     if (art.projectId !== p.id) await assertProjectAccess(art.projectId, user).catch(() => { throw new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow'); });
@@ -127,6 +129,12 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   const rows = await loadRows(p.id, data.source, user);
   if (!rows.length) throw new ValidationError('No rows to run');
   if (rows.length > MAX_ROWS) throw new ValidationError(`At most ${MAX_ROWS} rows per run`);
+  // an API that takes its body flat or nested gets each row as a caller's would arrive; one that cannot be put into shape stops the run, as in a batch of the API
+  const inputOf = (row: any) => applyMapping(row, data.mapping) ?? {}; const fitted: any[] = [];
+  if (fit) for (const [i, row] of rows.entries()) {
+    const r = await fit(inputOf(row), {}); if ('problems' in r) throw new ValidationError(`Row ${i + 1}: ${r.problems[0].field} ${r.problems[0].message}`);
+    fitted.push(r.body);
+  }
   const { contentBase64: _drop, rows: _r, ...rest } = data.source || {};
   // write-back settings travel with the run (no extra columns): source.writeBack
   const sourceMeta = writeBack ? { ...rest, writeBack } : rest;
@@ -135,7 +143,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     total: rows.length, concurrency: Math.min(Math.max(data.concurrency || 8, 1), 32), createdBy: user.email || user.userId, compareToId: data.compareToId,
   } });
   for (let i = 0; i < rows.length; i += 1000) {
-    await prisma.bulkRunRow.createMany({ data: rows.slice(i, i + 1000).map((r, k) => ({ runId: run.id, idx: i + k, input: applyMapping(r, data.mapping) ?? {} })) });
+    await prisma.bulkRunRow.createMany({ data: rows.slice(i, i + 1000).map((r, k) => ({ runId: run.id, idx: i + k, input: fit ? fitted[i + k] : inputOf(r) })) });
   }
   await enqueue('bulk.run', { runId: run.id }, { dedupeKey: `bulk:${run.id}:start` });
   return run;
@@ -194,7 +202,7 @@ async function processRun(runId: string, job?: { id: string; last?: boolean }) {
     await prisma.$transaction(rows.map((r, k) => prisma.bulkRunRow.update({ where: { id: r.id }, data: { output: results[k].output ?? undefined, status: results[k].status, error: results[k].error, ms: results[k].ms } })));
     await refreshCounts(runId);
   }
-  const summary: any = await summarize(runId);
+  const summary: any = await summarize(run);
   const cur = await prisma.bulkRun.findUnique({ where: { id: runId }, select: { summary: true } });
   if ((cur?.summary as any)?.writeBack) summary.writeBack = (cur!.summary as any).writeBack;
   await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'COMPLETED', finishedAt: new Date(), summary } });
@@ -224,18 +232,20 @@ async function refreshCounts(runId: string) {
   await prisma.bulkRun.update({ where: { id: runId }, data: { passed: c.PASSED || 0, failed: c.FAILED || 0, errored: c.ERROR || 0, processed: (c.PASSED || 0) + (c.FAILED || 0) + (c.ERROR || 0) } });
 }
 
-async function summarize(runId: string) {
-  const byRule: Record<string, Record<string, number>> = {};
-  let cursor: string | undefined;
+/** What a finished run says as a whole: the findings by rule, and where the rows tell who turned bad, how well that was seen (bulk-stats.ts). */
+export async function summarize(run: { id: string; targetType: string; targetId: string; source: any }) {
+  const byRule: Record<string, Record<string, number>> = {}; const PAGE = 2000;
+  const stats = await countingOf(run); let cursor: string | undefined;
   for (;;) {
-    const rows = await prisma.bulkRunRow.findMany({ where: { runId, status: { in: ['FAILED', 'PASSED'] } }, take: 2000, orderBy: { idx: 'asc' }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true, output: true } });
+    const rows: { id: string; output: any; input?: any }[] = await prisma.bulkRunRow.findMany({ where: { runId: run.id, status: { in: ['FAILED', 'PASSED'] } }, take: PAGE, orderBy: { idx: 'asc' }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true, output: true, ...(stats.reads() && { input: true }) } });
     if (!rows.length) break;
-    for (const r of rows) for (const f of ((r.output as any)?.findings || [])) {
+    for (const r of rows) for (const f of (r.output?.findings || [])) {
       byRule[f.ruleCode] = byRule[f.ruleCode] || {}; byRule[f.ruleCode][f.severity] = (byRule[f.ruleCode][f.severity] || 0) + 1;
     }
+    stats.add(rows); if (rows.length < PAGE) break;
     cursor = rows[rows.length - 1].id;
   }
-  return { byRule };
+  const s = stats.done(); return { byRule, ...(s && { stats: s }) };
 }
 
 registerHandler('bulk.run', async (p, job) => processRun(p.runId, job));
@@ -316,14 +326,14 @@ export async function* resultsCsv(id: string, user: AuthUser) {
 }
 /** Rows whose result differs between two runs over the same input order. */
 export async function compare(id: string, otherId: string, user: AuthUser) {
-  await rowsFor(id, user); await runFor(otherId, user);
+  await rowsFor(id, user); const [run, other] = [await runFor(id, user), await runFor(otherId, user)];
   const diff = await prisma.$queryRawUnsafe<any[]>(`
     SELECT a.idx, a.status AS "now", b.status AS "before", a.input
     FROM bulk_run_rows a JOIN bulk_run_rows b ON b."runId" = $2 AND b.idx = a.idx
     WHERE a."runId" = $1 AND a.status <> b.status ORDER BY a.idx LIMIT 1000`, id, otherId);
   const counts: Record<string, number> = {};
   for (const d of diff) counts[`${d.before}→${d.now}`] = (counts[`${d.before}→${d.now}`] || 0) + 1;
-  return { changed: diff.length, counts, rows: diff };
+  return { changed: diff.length, counts, rows: diff, stats: statsBeside(run.summary, other.summary) };
 }
 
 /** Synchronous batch for the gateway: up to 1,000 items, run with limited concurrency. ids[k] is the record of item k. */
@@ -338,11 +348,11 @@ export async function runBatch(projectId: string, flowId: string, items: any[], 
 }
 
 /** Backtest: run the published version and the draft over the same past inputs, then compare. */
-export async function backtest(data: { projectId: string; flow: string; since?: string; limit?: number; operationId?: string }, user: AuthUser) {
+export async function backtest(data: { projectId: string; flow: string; since?: string; limit?: number; operationId?: string; stats?: { score?: string; bad?: string } }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
   const f = await prisma.flow.findFirst({ where: { projectId: p.id, OR: [{ id: data.flow }, { slug: data.flow }] } });
   if (!f) throw new NotFoundError('Flow');
-  const src = { kind: 'executions', flowId: f.id, operationId: data.operationId, since: data.since, limit: data.limit || 2000 };
+  const src = { kind: 'executions', flowId: f.id, operationId: data.operationId, since: data.since, limit: data.limit || 2000, ...(data.stats && { stats: data.stats }) };
   const live = await createBulkRun({ projectId: p.id, name: `Backtest: ${f.slug} (live)`, targetType: 'decision_flow', target: f.id, source: src }, user);
   const draft = await createBulkRun({ projectId: p.id, name: `Backtest: ${f.slug} (draft)`, targetType: 'decision_flow', target: f.id, source: { ...src, draft: true }, compareToId: live.id }, user);
   return { liveRunId: live.id, draftRunId: draft.id, compareUrl: `/platform/bulk/${draft.id}/compare/${live.id}` };

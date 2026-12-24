@@ -74,23 +74,23 @@ Three services. One PostgreSQL. That's it.
 ### Option 1 — Docker Compose (recommended)
 
 ```bash
-git clone https://github.com/hacka/xrules.git
+git clone https://github.com/EnterpriseX-Platform/xRules.git xrules
 cd xrules
-
-# Spin up everything (Postgres + backend + studio + engine)
-docker compose -f docker-compose.production.yml up -d
+./install.sh          # makes the secrets, builds, starts, says where the first password is
 
 # Open the studio
 open http://localhost:3000
 ```
 
-Demo credentials are seeded automatically:
+`./install.sh --demo` also adds demo data, for a try on your own machine. Its accounts have published passwords:
 
 | User | Password | Role |
 |---|---|---|
-| `admin@example.com` | `admin123` | Owner |
+| `admin@example.com` | `admin123`, unless it is your first administrator | Owner |
 | `editor@example.com` | `editor123` | Editor |
 | `viewer@example.com` | `viewer123` | Viewer |
+
+Upgrades, a reverse proxy, copies of the database: [Installing XRules](docs/deployment/docker.md).
 
 ### Option 2 — Local development
 
@@ -128,12 +128,15 @@ npm run dev          # :3000
 
 ### Option 3 — Helm (Kubernetes)
 
+Build the images, push them to your registry, then:
+
 ```bash
-helm install xrules deploy/helm/xrules \
-  --set postgres.password=$(openssl rand -hex 16) \
-  --set encryption.connectionKey=$(openssl rand -hex 32) \
-  --set jwt.secret=$(openssl rand -hex 32)
+helm install xrules deploy/helm/xrules -n xrules --create-namespace \
+  --set global.imageRegistry=registry.example.com \
+  --set ingress.enabled=true --set ingress.host=xrules.example.com
 ```
+
+The chart makes the secrets. The steps and values are in [Installing XRules](docs/deployment/docker.md#kubernetes).
 
 ## Concepts
 

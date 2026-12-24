@@ -9,6 +9,7 @@ import { api, rulesApi } from '@/lib/api';
 import { isReleased, isScorecard, namesOf, type Named } from '@/lib/pick';
 import { Dropdown } from './Dropdown';
 import { PriceField } from './OutsideCalls';
+import { RefuseEmptyKey } from './RefuseEmptyKey';
 import { ConditionBuilder, parseCondition } from './ConditionBuilder';
 
 type Branch = { id: string; label?: string; condition?: string; product?: string; auto?: boolean };
@@ -292,6 +293,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <div className="space-y-1.5"><Lbl>Table</Lbl><In label="Table" mono value={d.table} onChange={v => set({ table: v })} /></div>
         <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="column" b="from" aLabel="Column" bLabel="From field" />
         <div className="space-y-1.5"><Lbl>Update the row with the same (columns, comma list)</Lbl><In label="Key columns" mono value={(d.key || []).join(', ')} onChange={v => set({ key: v.split(',').map(x => x.trim()).filter(Boolean) })} /></div>
+        <RefuseEmptyKey data={d} set={set} />
       </>}
       <div className="space-y-1.5">
         <Lbl>Colour</Lbl>

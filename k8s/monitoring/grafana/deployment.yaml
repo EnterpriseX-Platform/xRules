@@ -43,13 +43,11 @@ spec:
                 secretKeyRef:
                   name: grafana-secrets
                   key: admin-user
-                  optional: true
             - name: GF_SECURITY_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: grafana-secrets
                   key: admin-password
-                  optional: true
             - name: GF_INSTALL_PLUGINS
               value: "grafana-clock-panel,grafana-simple-json-datasource"
           resources:

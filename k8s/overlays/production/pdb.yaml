@@ -1,47 +1,15 @@
+# One pod of each part stays while machines are emptied
 apiVersion: policy/v1
 kind: PodDisruptionBudget
-metadata:
-  name: xrules-engine-pdb
-  namespace: xrules-production
-  labels:
-    app.kubernetes.io/name: xrules-engine
-    app.kubernetes.io/component: pdb
-    app.kubernetes.io/part-of: xrules-v2
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: xrules-engine
-      app.kubernetes.io/component: engine
+metadata: { name: xrules-engine }
+spec: { minAvailable: 1, selector: { matchLabels: { app.kubernetes.io/name: xrules-engine } } }
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
-metadata:
-  name: xrules-api-pdb
-  namespace: xrules-production
-  labels:
-    app.kubernetes.io/name: xrules-api
-    app.kubernetes.io/component: pdb
-    app.kubernetes.io/part-of: xrules-v2
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: xrules-api
-      app.kubernetes.io/component: api
+metadata: { name: xrules-api }
+spec: { minAvailable: 1, selector: { matchLabels: { app.kubernetes.io/name: xrules-api } } }
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
-metadata:
-  name: xrules-studio-pdb
-  namespace: xrules-production
-  labels:
-    app.kubernetes.io/name: xrules-studio
-    app.kubernetes.io/component: pdb
-    app.kubernetes.io/part-of: xrules-v2
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: xrules-studio
-      app.kubernetes.io/component: studio
+metadata: { name: xrules-studio }
+spec: { minAvailable: 1, selector: { matchLabels: { app.kubernetes.io/name: xrules-studio } } }

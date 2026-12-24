@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { isMainThread } from 'node:worker_threads';
+import { AppError } from '../utils/errors.js';
 import { CHILD_SOURCE } from './sandbox-child.js';
 
 const SIZE = isMainThread ? Math.max(1, Number(process.env.SCRIPT_PROCESSES) || 3) : 1;   // scripts at the same time
@@ -97,7 +98,7 @@ function onMessage(p: Proc, m: any) {
   const id = p.id;
   for (const a of Array.isArray(m.asked) ? m.asked : []) {
     const reply = (r: any) => { if (p.job === job && p.id === id && procs.has(p)) { p.waiting = false; tell(p, { id, answer: encode({ id: a.id, ...r }) }); } };
-    const say = (e: any) => reply({ error: String(e?.message ?? e) });
+    const say = (e: any) => reply({ error: String(e?.message ?? e), ...(e instanceof AppError && { code: e.code }) });   // no code of a database or a connection
     if (typeof a?.input !== 'string') continue;
     job.inCaller(() => LEVEL.run(job.level + 1, async () => job.solve(String(a.slug), decode(a.input).v))).then(v => { try { reply({ v }); } catch (e) { say(e); } }, say);
   }

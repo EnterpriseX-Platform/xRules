@@ -85,8 +85,6 @@ export function binLabels(cut: Cut): { bin: string; label: string }[] {
   return cut.values.map(v => ({ bin: v, label: v }));
 }
 
-export function addBins(a: Bins, b: Bins | null | undefined) { for (const [k, v] of Object.entries(b || {})) a[k] = (a[k] || 0) + Number(v || 0); return a; }
-
 /**
  * Population stability index between two binned counts: Σ (a − e) · ln(a / e) over shares.
  * Empty bins count as 0.0001 so a bin that appears or disappears adds a large but finite amount.
@@ -151,9 +149,21 @@ export function outcomeLines(rows: any[][], matchBy = ''): OutcomeLine[] {
   return rows.flatMap((r, i) => (i <= top || !r.some(c => cellSays(c)) ? [] : [outcomeLine(i + 1, r[key], r[word], r[flag], r[date])]));
 }
 
+// The columns of a rollup (decision_rollups): totals, and maps that count by name. A new map is one name here (and its column):
+// emptyRollup, mergeRollup, fold and rebuild (decision-monitor.ts) all go by these lists.
+const TOTALS = { n: 0, errors: 0, approved: 0, limitSum: 0, limitN: 0 };
+const MAPS = { outcomes: {} as Bins, reasons: {} as Bins, score: {} as Bins, fields: {} as Record<string, Bins>, limits: {} as Bins, segments: {} as Record<string, Bins> };
+/** The maps of a rollup that count by name, some of them a level deeper (fields: per field and bin). */
+export const COUNT_MAPS = Object.keys(MAPS) as (keyof typeof MAPS)[];
+/** Those sorted by the cut points of the profile: they say nothing any more once the cut points change. */
+const CUT_MAPS: (keyof typeof MAPS)[] = ['score', 'fields'];
+const emptied = (names: (keyof typeof MAPS)[]) => Object.fromEntries(names.map(k => [k, {}]));
+/** What rebuild leaves of them in hours whose decisions are gone. */
+export const emptyCuts = () => emptied(CUT_MAPS);
+
 /** Hourly rollup of one decision. */
-export interface Rollup { n: number; errors: number; approved: number; limitSum: number; limitN: number; outcomes: Bins; reasons: Bins; score: Bins; fields: Record<string, Bins> }
-export const emptyRollup = (): Rollup => ({ n: 0, errors: 0, approved: 0, limitSum: 0, limitN: 0, outcomes: {}, reasons: {}, score: {}, fields: {} });
+export type Rollup = typeof TOTALS & typeof MAPS;
+export const emptyRollup = (): Rollup => ({ ...TOTALS, ...emptied(COUNT_MAPS) }) as Rollup;
 
 /** The score of one decision: a word the decision answered, else the field the caller sent (a score worked out elsewhere). */
 export function scoreOf(field: string, input: any, output: any): any {
@@ -163,9 +173,13 @@ export function scoreOf(field: string, input: any, output: any): any {
 
 export interface Profile { scoreField: string | null; limitField: string | null; approveOutcomes: string[]; keyFields: string[]; cuts: Record<string, Cut> }
 
-export function addDecision(r: Rollup, p: Profile, input: any, output: any, failed: boolean) {
+/** Decisions that broke a limit, whichever: one that broke two of them is one decision. */
+export const ANY_LIMIT = '(any)';
+/** limits: the ids of the limits it broke (limits-run.ts). */
+export function addDecision(r: Rollup, p: Profile, input: any, output: any, failed: boolean, limits: string[] = []) {
   r.n++;
   if (failed) { r.errors++; return; }
+  for (const id of new Set(limits.length ? [...limits, ANY_LIMIT] : [])) r.limits[id] = (r.limits[id] || 0) + 1;
   const a = answer(output);
   const oc = a.outcome ?? 'No outcome';
   r.outcomes[oc] = (r.outcomes[oc] || 0) + 1;
@@ -181,10 +195,14 @@ export function addDecision(r: Rollup, p: Profile, input: any, output: any, fail
   }
 }
 
+/** Adds the counts of b to a, at any depth. */
+function addCounts(a: any, b: any) {
+  for (const [k, v] of Object.entries(b || {})) { if (v && typeof v === 'object') addCounts(a[k] ||= {}, v); else a[k] = (a[k] || 0) + Number(v || 0); }
+}
+/** Adds b to a. b can be a row of decision_rollups, or figures kept before a map was there. */
 export function mergeRollup(a: Rollup, b: Partial<Rollup>) {
-  a.n += b.n || 0; a.errors += b.errors || 0; a.approved += b.approved || 0; a.limitSum += b.limitSum || 0; a.limitN += b.limitN || 0;
-  addBins(a.outcomes, b.outcomes); addBins(a.reasons, b.reasons); addBins(a.score, b.score);
-  for (const [f, bins] of Object.entries(b.fields || {})) addBins(a.fields[f] ||= {}, bins);
+  for (const k of Object.keys(TOTALS) as (keyof typeof TOTALS)[]) a[k] += Number(b[k] || 0);
+  for (const k of COUNT_MAPS) addCounts(a[k], b[k]);
   return a;
 }
 

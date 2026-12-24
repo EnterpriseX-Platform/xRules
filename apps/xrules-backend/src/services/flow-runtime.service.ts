@@ -20,7 +20,9 @@ import * as datasets from '../data/datasets-runtime.js';
 import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
 import { callerText, failedSteps, isServing, REFUSALS, StepFailedError } from '../platform/served.js';
+import { NoDecisionDateError } from '../platform/decision-day.js';
 import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
+import { assertKey, isEmptyKey } from '../platform/empty-key.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
@@ -28,6 +30,7 @@ import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
 import { isFresh } from '../platform/fresh.js';
 import { keepValue, keptValue } from '../platform/kept-values.js';
 import { bought, tallied, type Tally } from '../platform/outside-calls.js';
+import { limitsIn } from '../platform/limits-run.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -381,7 +384,7 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
-        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}), ...releaseIn(r.release) };
+        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}), ...releaseIn(r.release), ...limitsIn(r.trace) };
         break;
       }
 
@@ -468,7 +471,7 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
         const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Number(data.timeoutMs) || 10_000);
         const undo = bought(opts.__calls, cur);
         try {
-          const r = await safeFetch(url, over ? { method, body, signal: ac.signal, headers: over.headers, redirect: 'manual' } : { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } })
+          const r = await safeFetch(url, over ? { method, body, signal: ac.signal, headers: over.headers, redirect: 'manual' } : { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } }, { tls: over?.tls })
             .catch(e => { if (e instanceof ValidationError) undo(); throw e; });   // refused before it was sent
           const text = await r.text();
           let parsed: any = text; try { parsed = JSON.parse(text); } catch {}
@@ -573,11 +576,12 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
       case 'dbwrite': {
         // one row to a table: [{ column, from | value }], upsert on key columns when given
         if (!data.connection || !data.table) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`); }
+        const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
+        assertKey(String(stepLabel(cur) || cur.id), data, row);   // a simulation says it too
         if (left()) break;
         const { resolveBySlug } = await import('./connections.service.js');
         const { writeRows } = await import('../data/writers.js');
         const rc = await resolveBySlug(home(opts, 'Write to database'), String(data.connection));
-        const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
         const n = await writeRows(rc, String(data.table), [row], { key: data.key?.length ? data.key : undefined });
         stepOut = { written: n };
         break;
@@ -891,14 +895,16 @@ async function walk(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOpti
       if (tooDeep(err)) { pushTrace(opts, cur, kind, t0, 'error', { note: err.message }); throw err; }
       // "Try again": a failing step runs again up to data.retries times, waiting data.retryWaitMs between tries
       const tries = (attempts.get(cur.id) || 0);
-      if (Math.min(MAX_RETRIES, Number(data.retries) || 0) > tries && !isCallLoop(err)) {
+      if (Math.min(MAX_RETRIES, Number(data.retries) || 0) > tries && !isCallLoop(err) && !isEmptyKey(err)) {
         attempts.set(cur.id, tries + 1);
         pushTrace(opts, cur, kind, t0, 'error', { note: `${err?.message} · trying again (${tries + 1} of ${data.retries})` });
         await new Promise(r => setTimeout(r, Math.min(10_000, Number(data.retryWaitMs) || 200)));
         visited.delete(cur.id); step--; continue;
       }
       // a product that could not decide: the trace keeps its steps; its half-made answer goes nowhere
-      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
+      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...releaseIn(err.release), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }),
+        // no day to decide for: no step ran, but the call is one of that product
+        ...(err instanceof NoDecisionDateError && err.topicId && { output: { topicId: err.topicId, ...((err as any).experiment && { arm: (err as any).experiment.arm }) } }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
       if (onErr && nodeById.get(onErr.target)) { opts.__calls?.failed.add(cur.id); ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }

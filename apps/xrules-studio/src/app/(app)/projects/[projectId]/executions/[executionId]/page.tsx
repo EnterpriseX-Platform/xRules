@@ -49,7 +49,7 @@ export default function ExecutionDetailPage() {
                 <span className="flex items-center gap-2 font-mono text-[13px]">{String(v).startsWith('v') ? v : fmtTime(v)}{(lin.stale || []).includes(k) && <Tag tone="orange">Stale</Tag>}</span></div>
             ))}
             {(lin.stale || []).length > 0 && <div className="text-[12px] text-[#525252] pt-1">Stale: the latest data flow run failed, so the data before it was used</div>}
-            {[['Call id', e.id], ['Request id', e.requestId]].filter(x => x[1]).map(([k, v]) => <div key={k} className="flex justify-between gap-2 text-[13px]"><span className="shrink-0 text-[#525252]">{k}</span><span className="min-w-0 break-all text-right font-mono text-[12px] text-[#525252]">{v}</span></div>)}
+            {[['Program', e.programVersion], ['Call id', e.id], ['Request id', e.requestId]].filter(x => x[1]).map(([k, v]) => <div key={k} className="flex justify-between gap-2 text-[13px]"><span className="shrink-0 text-[#525252]">{k}</span><span className="min-w-0 break-all text-right font-mono text-[12px] text-[#525252]">{v}</span></div>)}
           </div>
           {e.inputHidden ? <div className="border-t border-[#e0e0e0] mt-4 pt-4 text-[14px] text-[#525252]" data-testid="inputs-hidden">Inputs hidden: your team has no access to decision inputs here</div> : (
           <details className="border-t border-[#e0e0e0] mt-4 pt-4" data-testid="inputs"><summary className="flex items-center text-[14px] text-[#0f62fe] cursor-pointer">Input JSON</summary>

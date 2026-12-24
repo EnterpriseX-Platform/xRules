@@ -26,6 +26,7 @@ import { JOURNEY, type JourneyStep, StepBar, StepMissing, DataStep, ReasonsStep,
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
+import { DecisionDateFrom } from '@/components/rule/Dates';
 import { useTerms } from '@/lib/terms';
 import { useDevMode } from '@/lib/devmode';
 import { NewProductFrom } from '@/components/topic/Library';
@@ -191,6 +192,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
             {field("tp-asof", "Decision date (blank = today)", <>{canWrite
               ? <input id="tp-asof" className={`${box} tabular-nums`} placeholder="Today" value={d ?? (settings.decisionDate || '')} onChange={e => setD(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { e.stopPropagation(); setD(null); } }} />
               : show(settings.decisionDate && fmtDate(settings.decisionDate), 'Today')}</>)}
+            <DecisionDateFrom terms={terms} value={settings.decisionDateField} label={label} canWrite={canWrite} onChange={v => onSave({ decisionDateField: v })} />
           </section>}
           {parts.includes('noReason') && <section className="space-y-3">
             {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo block id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason is given" values={(topic.outcomes || []).map((x: any) => x.name).concat(OUTS.filter(x => !(topic.outcomes || []).some((y: any) => y.name === x)))} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}

@@ -1,0 +1,55 @@
+# Trains and scores models. It has no sign-in of its own: only the backend may call it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: xrules-ml
+  labels: { app.kubernetes.io/name: xrules-ml }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: xrules-ml }
+  ports: [{ port: 4600, targetPort: 4600, name: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xrules-ml
+  labels: { app.kubernetes.io/name: xrules-ml }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: xrules-ml }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: xrules-ml }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: xrules-ml
+          image: xrules/ml
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          ports: [{ containerPort: 4600, name: http }]
+          resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { cpu: "2", memory: 2Gi } }
+          readinessProbe:
+            httpGet: { path: /health, port: 4600 }
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 4600 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: xrules-ml
+  labels: { app.kubernetes.io/name: xrules-ml }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: xrules-ml }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: xrules-api } } }]
+      ports: [{ port: 4600 }]

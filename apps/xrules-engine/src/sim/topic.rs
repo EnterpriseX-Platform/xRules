@@ -4,7 +4,9 @@
 
 use super::expr::{self, Flavor, Scope, E};
 use super::js::{self, Obj, V};
-use super::table::{self, Table};
+use super::limits::{Broke, Limits};
+use super::segments::Segments;
+use super::table::{self, Span, Table};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +50,8 @@ pub struct CalcLine {
     pub name: String,
     pub code: Option<E>,
     pub uses: Vec<String>,
+    /// takes one date from another (`__days`)
+    pub days: bool,
 }
 pub enum Step {
     Calc {
@@ -168,8 +172,18 @@ pub struct Plan {
     /// the answer each row already carries (live traffic: what was decided then, in `__recorded`)
     pub recorded: bool,
     pub steps: Vec<Step>,
+    /// for each step the days it runs
+    pub spans: Vec<Span>,
+    /// what every answer must keep, looked at after the last step
+    pub limits: Option<Limits>,
+    /// the segments the rows of the run are counted by, the same in every version
+    pub segments: Option<Segments>,
     pub cat: Catalogue,
     pub types: HashMap<String, String>,
+    /// the day every row is decided for, whatever the row or the topic names
+    pub day: Option<f64>,
+    /// the word the decision date is read from
+    pub day_field: Option<String>,
     pub decision_date: Option<Value>,
     pub today: f64,
     pub outcomes: Option<Vec<(String, Option<String>)>>,
@@ -187,9 +201,18 @@ fn s_of(v: Option<&Value>) -> Option<String> {
         Some(x) => Some(js::to_string(&js::from_json(x))),
     }
 }
+/// `valid` of a dated step: its first and last day as days since 1970, null where there is none
+fn span_of(v: Option<&Value>) -> Span {
+    let day = |i: usize| {
+        v.and_then(|x| x.get(i))
+            .and_then(|x| x.as_f64())
+            .map(|d| d * js::DAY)
+    };
+    (day(0), day(1))
+}
 fn gets(e: &E, out: &mut Vec<String>) {
     match e {
-        E::Get(p) => out.push(p.clone()),
+        E::Get(p) | E::Date(p) => out.push(p.clone()),
         E::Call(_, a) | E::Arr(a) => a.iter().for_each(|x| gets(x, out)),
         E::Not(x) | E::Neg(x) | E::Pos(x) | E::Member(x, _) => gets(x, out),
         E::Bin(_, a, b) | E::And(a, b) | E::Or(a, b) | E::Index(a, b) => {
@@ -209,7 +232,28 @@ impl Plan {
     pub fn load(p: &Value) -> Result<Plan, String> {
         let arr = |v: Option<&Value>| v.and_then(|x| x.as_array()).cloned().unwrap_or_default();
         let mut steps = vec![];
+        let mut spans = vec![];
+        let mut limits = None;
+        let mut segments = None;
         for st in arr(p.get("steps")) {
+            // a step of a kind of its own, so that an engine from before the limits refuses the plan
+            if st.get("kind").and_then(|k| k.as_str()) == Some("limits") {
+                limits = Some(Limits::load(&st)?);
+                continue;
+            }
+            // the same for the named segments: an engine from before them would leave their figures out
+            if st.get("kind").and_then(|k| k.as_str()) == Some("segments") {
+                segments = Some(Segments::load(&st)?);
+                continue;
+            }
+            // a plan with dates has them around a step of a kind of its own: an engine from before them refuses it
+            let dated = st.get("kind").and_then(|k| k.as_str()) == Some("dated");
+            spans.push(span_of(st.get("valid")));
+            let st = if dated {
+                st.get("step").cloned().unwrap_or(Value::Null)
+            } else {
+                st
+            };
             let kind = st.get("kind").and_then(|k| k.as_str()).unwrap_or("");
             let name = st
                 .get("name")
@@ -225,7 +269,9 @@ impl Plan {
                             .and_then(|n| n.as_str())
                             .unwrap_or("")
                             .to_string();
-                        let code = match l.get("code").and_then(|c| c.as_str()) {
+                        let text = l.get("code").and_then(|c| c.as_str());
+                        let days = text.is_some_and(|c| c.contains("__days("));
+                        let code = match text {
                             Some(c) => Some(
                                 expr::parse(c, Flavor::Calc)
                                     .map_err(|e| format!("{} · {}: {}", name, ln, e))?,
@@ -240,11 +286,13 @@ impl Plan {
                             name: ln,
                             code,
                             uses,
+                            days,
                         });
                     }
                     steps.push(Step::Calc { lines });
                 }
-                "table" => {
+                // a table with dates on its lines has a kind of its own for the same reason
+                "table" | "table_dated" => {
                     let mut fx = HashMap::new();
                     if let Some(m) = st.get("formulas").and_then(|f| f.as_object()) {
                         for (k, c) in m {
@@ -328,9 +376,19 @@ impl Plan {
                     .collect()
             })
             .unwrap_or_default();
+        let day = match p.get("day").filter(|d| !d.is_null()) {
+            Some(d) => {
+                let d = js::to_date(&js::from_json(d));
+                Some(d.ok_or("the day of the run is not a date")?)
+            }
+            None => None,
+        };
         Ok(Plan {
             recorded: p.get("recorded").and_then(|r| r.as_bool()).unwrap_or(false),
             steps,
+            spans,
+            limits,
+            segments,
             cat: Catalogue {
                 list,
                 by_code,
@@ -340,6 +398,8 @@ impl Plan {
                 },
             },
             types,
+            day,
+            day_field: s_of(t.get("decisionDateField")).filter(|f| !f.is_empty()),
             decision_date: t.get("decisionDate").cloned().filter(|d| !d.is_null()),
             today: p.get("today").and_then(|x| x.as_f64()).unwrap_or(0.0),
             outcomes,
@@ -367,8 +427,12 @@ impl Plan {
         V::s(outcome)
     }
 
-    /// the decision date of a row: its own "decision date" word, else the topic's, else today
-    fn today_for(&self, input: &Obj) -> f64 {
+    /// the decision date of a row, as decision-day.ts finds it: the day of the run, the row's own "decision date" word,
+    /// the word the topic reads it from, the topic's day, else today
+    fn today_for(&self, input: &Obj) -> Result<f64, String> {
+        if let Some(d) = self.day {
+            return Ok(d);
+        }
         static R: OnceLock<Regex> = OnceLock::new();
         let r = R.get_or_init(|| {
             Regex::new(r"(?i)^(_|as[ _-]?of[ _-]?)?decision[ _-]?date$|^as[ _-]?of$").unwrap()
@@ -378,33 +442,59 @@ impl Plan {
         let own = input
             .iter()
             .find(|(k, _)| r.is_match(&ws.replace_all(k, " ")))
-            .map(|(_, v)| v.clone());
-        let d = match own {
-            Some(v) if v.truthy() => Some(v),
-            _ => self
-                .decision_date
-                .as_ref()
-                .map(js::from_json)
-                .filter(|v| v.truthy()),
-        };
-        match d {
-            Some(v) => js::to_date(&v).unwrap_or(self.today),
-            None => self.today,
+            .map(|(_, v)| v.clone())
+            .filter(|v| v.truthy());
+        if let Some(d) = own.as_ref().and_then(js::to_date) {
+            return Ok(d);
         }
+        let fixed = self
+            .decision_date
+            .as_ref()
+            .map(js::from_json)
+            .filter(|v| v.truthy());
+        if let Some(f) = &self.day_field {
+            let v = table::getter(input, f);
+            let blank = v.is_nullish() || v.as_str().is_some_and(|s| s.trim().is_empty());
+            if !blank {
+                let day = match &v {
+                    V::A(_) | V::O(_) => None,
+                    _ => table::day_of(&v),
+                };
+                return day.ok_or_else(|| format!("\"{}\" is not a date", f));
+            }
+            if fixed.is_none() {
+                return Err(format!("\"{}\" is missing", f));
+            }
+        }
+        // a row that names a day nobody can read is decided today, not on the topic's day
+        let fixed = fixed.filter(|_| own.is_none());
+        Ok(fixed.as_ref().and_then(js::to_date).unwrap_or(self.today))
     }
 
     /// One applicant through every step. Returns the final output (outcome, reason, reasons and every word set).
     pub fn decide(&self, input: &V) -> Result<Obj, String> {
-        if self.recorded {
-            return match input.prop("__recorded") {
-                V::O(o) => Ok((*o).clone()),
-                _ => Err("no recorded answer".into()),
-            };
-        }
-        let input_obj: Obj = match input {
+        self.decide_counted(input).map(|(o, _)| o)
+    }
+
+    /// The same, with the limits it broke.
+    pub fn decide_counted(&self, input: &V) -> Result<(Obj, Broke), String> {
+        let mut input_obj: Obj = match input {
             V::O(o) => (**o).clone(),
             _ => Obj::new(),
         };
+        if self.recorded {
+            let V::O(o) = input.prop("__recorded") else {
+                return Err("no recorded answer".into());
+            };
+            let mut fin = (*o).clone();
+            let Some(l) = &self.limits else {
+                return Ok((fin, Broke::default()));
+            };
+            input_obj.shift_remove("__recorded");
+            let today = self.today_for(&input_obj).unwrap_or(self.today);
+            let broke = l.apply(&input_obj, &mut fin, &self.outputs, today, true)?;
+            return Ok((fin, broke));
+        }
         if let Some(p) = input_obj
             .get("product")
             .and_then(|p| p.as_str())
@@ -418,7 +508,7 @@ impl Plan {
                 ));
             }
         }
-        let today = self.today_for(&input_obj);
+        let today = self.today_for(&input_obj)?;
         let mut ctx = input_obj;
         let mut out = Obj::new();
         let mut codes: Vec<String> = vec![];
@@ -452,8 +542,9 @@ impl Plan {
             );
         };
         so_far(&mut ctx, &codes);
-        for st in &self.steps {
+        for (st, span) in self.steps.iter().zip(&self.spans) {
             let o = match st {
+                _ if !table::in_force(span, today) => None,
                 Step::Fails => None,
                 Step::Calc { lines } => Some(self.run_calc(lines, &ctx, today)),
                 Step::Table(t) => t.evaluate(&ctx, today, &self.cat),
@@ -536,7 +627,11 @@ impl Plan {
                 V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())),
             );
         }
-        Ok(fin)
+        let broke = match &self.limits {
+            Some(l) => l.apply(&ctx, &mut fin, &self.outputs, today, false)?,
+            None => Broke::default(),
+        };
+        Ok((fin, broke))
     }
 
     fn take(
@@ -620,6 +715,8 @@ impl Plan {
             ctx: Obj::new(),
             made: HashSet::new(),
             copies: HashSet::new(),
+            gaps: HashSet::new(),
+            limit: false,
             types: &self.types,
             today,
         };
@@ -649,6 +746,11 @@ impl Plan {
                         sc.copies.remove(name);
                     }
                     let v = copied.unwrap_or_else(|| expr::eval(code, &sc, Flavor::Calc));
+                    if l.days {
+                        sc.gaps.insert(name.to_string());
+                    } else {
+                        sc.gaps.remove(name);
+                    }
                     sc.made.insert(name.to_string());
                     sc.ctx.insert(Rc::from(name), v.clone());
                     out.insert(Rc::from(name), v);
@@ -676,12 +778,34 @@ fn clear_reasons(codes: &mut Vec<String>, specs: &[String], cat: &Catalogue) {
     });
 }
 
+/// One formula with types of its own, as a calculation with this one line works it out.
+pub(super) fn calc_one(code: &E, base: &Obj, types: &HashMap<String, String>, today: f64) -> V {
+    let sc = CalcScope {
+        base,
+        ctx: Obj::new(),
+        made: HashSet::new(),
+        copies: HashSet::new(),
+        gaps: HashSet::new(),
+        limit: true,
+        types,
+        today,
+    };
+    match code {
+        E::Get(p) if sc.is_text(p) => sc.raw(p),
+        _ => expr::eval(code, &sc, Flavor::Calc),
+    }
+}
+
 struct CalcScope<'a> {
     base: &'a Obj,
     ctx: Obj,
     made: HashSet<String>,
     /// results that are the plain copy of a text word: they go on as that word
     copies: HashSet<String>,
+    /// results of a line with `__days`: without the dates they are blank, where any other NaN is not
+    gaps: HashSet<String>,
+    /// the condition of a limit: every NaN is blank
+    limit: bool,
     types: &'a HashMap<String, String>,
     today: f64,
 }
@@ -744,7 +868,8 @@ impl<'a> Scope for CalcScope<'a> {
     }
     fn blank(&self, p: &str) -> bool {
         let x = self.raw(p);
-        x.is_nullish() || x.is_empty_str()
+        let nan = matches!(x, V::F(f) if f.is_nan());
+        x.is_nullish() || x.is_empty_str() || (nan && (self.limit || self.gaps.contains(p)))
     }
     fn assign_ctx(&self, name: &str) -> (V, String) {
         let all = self.merged();

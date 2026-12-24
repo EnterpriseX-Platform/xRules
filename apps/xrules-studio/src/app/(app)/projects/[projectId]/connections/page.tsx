@@ -11,6 +11,7 @@ import { Empty, OverflowMenu, Status, TabRow } from '@/components/ui/frame';
 import { timeAgo } from '@/lib/when-words';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
+import { ConnectionTls } from '@/components/integration/ConnectionTls';
 
 // the kinds the server has a connector for (data/connectors); `later` = what most systems of that kind do not need
 type Field = readonly [key: string, label: string, secret?: 1];
@@ -47,7 +48,8 @@ export default function ConnectionsPage() {
           const t = c.meta?.lastTest;
           return (
             <tr key={c.id}>
-              <Td className="py-1.5 !whitespace-normal min-w-[200px]"><div className="font-semibold break-words">{c.name}</div><div className="text-[12px] text-[#525252]">{typeLabel(c.type)} · <span className="font-mono">{c.slug}</span></div></Td>
+              <Td className="py-1.5 !whitespace-normal min-w-[200px]"><div className="font-semibold break-words">{c.name}</div><div className="text-[12px] text-[#525252]">{typeLabel(c.type)} · <span className="font-mono">{c.slug}</span></div>
+                {c.uncheckedTls?.length > 0 && <Status tone="attn">Server certificate not checked{c.uncheckedTls.some(Boolean) ? `: ${c.uncheckedTls.filter(Boolean).join(', ')}` : ''}</Status>}</Td>
               <Td className="py-1.5 !whitespace-normal max-w-[380px]">{t ? <>
                 <Status tone={t.ok ? 'pass' : 'fail'}>{t.ok ? 'Answers' : 'Does not answer'}</Status>
                 {!t.ok && t.error && <div className="text-[12px] text-[#a2191f] line-clamp-2 break-words" title={t.error}>{t.error}</div>}
@@ -82,7 +84,7 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
   const [name, setName] = useState(connection?.name || '');
   const [type, setType] = useState<string>(connection?.type || 'oracle');
   const [env, setEnv] = useState('UAT');
-  const [vals, setVals] = useState<Record<string, Record<string, string>>>({});
+  const [vals, setVals] = useState<Record<string, Record<string, any>>>({});
   const [allowed, setAllowed] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const t = TYPES.find(x => x.value === type);
@@ -120,6 +122,9 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
       <input id={`cn-${k}`} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} className="input w-full font-mono" placeholder={secret && isStored(env, k) ? 'Stored' : undefined}
         value={secret ? vals[env]?.[k] || '' : val(env, k)} onChange={e => { const x = e.target.value; setVals(v => ({ ...v, [env]: { ...v[env], [k]: x } })); }} /></div>
   );
+  // TLS and certificates; a stored key is not shown, only what is typed now
+  const was = saved?.envs?.[env] || {}; const now: Record<string, any> = { ...was, ...vals[env], privateKey: vals[env]?.privateKey, privateKeyPassphrase: vals[env]?.privateKeyPassphrase };
+  const tls = (type === 'postgres' || type === 'http') && <ConnectionTls type={type} values={now} wasOn={!!(was.ssl || was.ca || was.clientCert)} keyStored={isStored(env, 'privateKey')} passStored={isStored(env, 'privateKeyPassphrase')} set={o => setVals(v => ({ ...v, [env]: { ...v[env], ...o } }))} />;
   const waiting = edit && !isFetched; const tests = settings && (!lost || typed);
   return (
     <Modal title={edit ? `Edit ${connection.name}` : 'New connection'} onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}
@@ -131,7 +136,7 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
           {settings && t && <>
           <TabRow tabs={envs} tab={env} onTab={setEnv} />
           {t.fields.map(field)}
-          {t.later && <MoreOptions key={`${type}-${env}`} open={t.later.some(([k]) => !!val(env, k))}>{t.later.map(field)}</MoreOptions>}
+          {(t.later || tls) && <MoreOptions key={`${type}-${env}`} open={!!(t.later || []).some(([k]) => !!val(env, k)) || !!(now.ssl || now.ca || now.clientCert)}>{(t.later || []).map(field)}{tls}</MoreOptions>}
           {type !== 'http' && type !== 'kafka' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
             <input id="cn-allow" className="input w-full font-mono" value={allowedText} onChange={e => setAllowed(e.target.value)} placeholder="APP.PRICE_V, APP.REQUEST_V" /></div>}
           </>}

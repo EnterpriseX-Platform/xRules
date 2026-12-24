@@ -61,7 +61,7 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
   const k = useKeptRun(`impact:${topic.id}`, [stamp]); const r = k.result;
   const go = () => k.run(() => api.post<any>(`/platform/topics/${topic.id}/impact`, {}));
   const btn = (kind: string) => <Btn kind={kind} disabled={k.running} onClick={go}>{k.running ? 'Comparing' : 'Compare'}</Btn>;
-  const sel = r?.changed.find((c: any) => c.id === a.caseId); const same = r ? r.before.cases - r.changed.length : 0;
+  const sel = r?.changed.find((c: any) => c.id === a.caseId); const all = r ? r.before.cases + (r.hidden || 0) : 0; const same = all - (r?.changed.length || 0);
   const outcomes: string[] = r ? Array.from(new Set([...Object.keys(r.before.outcomes || {}), ...Object.keys(r.after.outcomes || {})])) : [];
   const empty = (text: React.ReactNode, action?: React.ReactNode) => <Empty boxed action={action}>{text}</Empty>;
   const figure = (name: string, x: string | number, y: string | number, d: string) => <tr key={name}><Td className="!px-2 !whitespace-normal text-[13px]">{name}</Td><Td className="!px-2 text-right text-[13px]">{x}</Td><Td className="!px-2 text-right text-[13px]">{y}</Td><Td className="!px-2 text-right text-[13px]">{d}</Td></tr>;
@@ -74,8 +74,9 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
         : !saved.length ? empty('No cases to compare', <Btn kind="tertiary" onClick={() => a.set({ compare: null, case: null })}>Go to cases</Btn>)
         : k.running ? empty(`Running ${saved.length} case${saved.length === 1 ? '' : 's'} on both`)
         : !r ? empty('Not compared yet, or something changed since', headSlot === undefined && btn('tertiary')) : <>
-        <div className="mb-3 text-[14px] text-[#161616]"><span className="font-semibold">{r.changed.length} of {r.before.cases} cases changed</span> · approval {pc(r.before.approvalRate)} to {pc(r.after.approvalRate)} · average credit line {money(r.before.avgApprovedLine)} to {money(r.after.avgApprovedLine)}
-          <div className="text-[13px] text-[#525252]">Rules changed since the baseline: {r.changedDecisions.length ? r.changedDecisions.map((d: any) => `${d.name} (${d.change === 'added' ? 'new' : 'edited'})`).join(', ') : 'none'}</div></div>
+        <div className="mb-3 text-[14px] text-[#161616]"><span className="font-semibold">{r.changed.length} of {all} cases changed</span> · approval {pc(r.before.approvalRate)} to {pc(r.after.approvalRate)} · average credit line {money(r.before.avgApprovedLine)} to {money(r.after.avgApprovedLine)}
+          <div className="text-[13px] text-[#525252]">Rules changed since the baseline: {r.changedDecisions.length ? r.changedDecisions.map((d: any) => `${d.name} (${d.change === 'added' ? 'new' : 'edited'})`).join(', ') : 'none'}</div>
+          {r.hidden > 0 && <div className="text-[13px] text-[#525252]" data-testid="cases-hidden">{r.hidden === 1 ? '1 recorded decision is' : `${r.hidden} recorded decisions are`} not in the figures: you may not see {r.hidden === 1 ? 'its' : 'their'} data</div>}</div>
         <NotPerformed of={r.notPerformed} />
         <WorkArea width={400} asideTitle={sel ? sel.name : 'Before and after'} asideKey={sel?.id} onClose={sel ? () => a.set({ case: null }) : undefined} closable={sel ? undefined : 'product-compare'} asideFlush={!sel}
           aside={sel ? <ChangedCase projectId={projectId} topic={topic} c={sel} line={r.lineWord} label={label} />
@@ -92,8 +93,8 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
               {r.changed.map((c: any) => { const why = (c.why || []).map((w: any) => `${w.step}: ${whyParts(w, label).join(', ')}`); return (
                 <tr key={c.id} aria-current={sel?.id === c.id ? 'true' : undefined} onClick={() => a.set({ case: sel?.id === c.id ? null : c.id })} className={`cursor-pointer ${sel?.id === c.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`}>
                   <td className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{c.name}</button></td>
-                  <td className={`${cell} tabular-nums`} title={sideText(c.before, c.after)}>{sideText(c.before, c.after)}</td><td className={`${cell} tabular-nums`} title={sideText(c.after, c.before)}>{sideText(c.after, c.before)}</td>
-                  <td className={`${cell} text-[13px]`} title={why.join('\n')}>{why[0] || '—'}{why.length > 1 ? ` and ${why.length - 1} more` : ''}</td></tr>); })}
+                  {c.inputHidden ? <td colSpan={3} className={`${cell} text-[#525252]`}>{HIDDEN}</td> : <><td className={`${cell} tabular-nums`} title={sideText(c.before, c.after)}>{sideText(c.before, c.after)}</td><td className={`${cell} tabular-nums`} title={sideText(c.after, c.before)}>{sideText(c.after, c.before)}</td>
+                  <td className={`${cell} text-[13px]`} title={why.join('\n')}>{why[0] || '—'}{why.length > 1 ? ` and ${why.length - 1} more` : ''}</td></>}</tr>); })}
               <tr><td colSpan={4} className={`${cell} text-[#525252]`}>{!same ? 'Every case changed' : !r.changed.length ? 'Every case gets the same answer as the baseline' : `${same} case${same === 1 ? '' : 's'} with the same answer`}</td></tr>
             </tbody></table></TableBox></div>
         </WorkArea></>}
@@ -101,8 +102,11 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
   );
 }
 
+const HIDDEN = 'Recorded decision: you may not see its data';
+
 function ChangedCase({ projectId, topic, c, line, label }: { projectId: string; topic: any; c: any; line?: string; label: Label }) {
   const row = (name: string, x: any, y: any) => <tr key={name} className={showValue(x) === showValue(y) ? '' : 'font-semibold'}><td className="py-1 pr-2 font-normal text-[#525252]">{name}</td><td className="py-1 pr-2 tabular-nums break-words">{showValue(x)}</td><td className="py-1 tabular-nums break-words">{showValue(y)}</td></tr>;
+  if (c.inputHidden) return <div className="text-[14px] text-[#525252]">{HIDDEN}</div>;
   return (
     <div className="space-y-4">
       <table className="w-full table-fixed text-[14px]"><thead><tr className="!bg-white text-[12px] text-[#525252]"><th className="text-left font-normal pb-1"><span className="sr-only">Value</span></th><th className="text-left font-normal pb-1">Baseline</th><th className="text-left font-normal pb-1">Now</th></tr></thead>

@@ -34,8 +34,9 @@ export function TestPanel({ projectId, rule, topic, canWrite = true, canWritePro
   const { data: topicCases = [], isFetched: topicKnown } = useTestCases('topic', topicId);
   const { data: ruleCases = [], isFetched: ruleKnown } = useTestCases('rule', rule?.id);
   const casesKnown = (!topicId || topicKnown) && (!rule || ruleKnown);
+  // a recorded decision this person may not read has no values here: there is nothing to compare it with
   const saved: SCase[] = useMemo(() => [
-    ...(topicCases as any[]).filter(c => !c._removed).map(c => ({ id: c.id, name: c.name, input: c.input || {}, scope: 'topic' as const, expect: expOf(c), status: c.lastStatus })),
+    ...(topicCases as any[]).filter(c => !c._removed && !c.inputHidden).map(c => ({ id: c.id, name: c.name, input: c.input || {}, scope: 'topic' as const, expect: expOf(c), status: c.lastStatus })),
     ...(ruleCases as any[]).filter(c => !c._removed).map(c => ({ id: c.id, name: c.name, input: c.input || {}, scope: 'rule' as const, expect: expOf(c), status: c.lastStatus })),
   ], [topicCases, ruleCases]);
 
@@ -46,7 +47,7 @@ export function TestPanel({ projectId, rule, topic, canWrite = true, canWritePro
   }, [rule, rules, topic, links, saved]);
 
   const own = useTryOwn({ projectId, ...(rule ? { ruleId: rule.id } : { topicId }) });
-  const names = saved.filter(c => c.scope === (rule ? 'rule' : 'topic')).map(c => c.name);
+  const names = ((rule ? ruleCases : topicCases) as any[]).filter(c => !c._removed).map(c => c.name);
   const try_ = { title: rule && topicId ? 'Your own input, this rule alone' : 'Your own input', actions: <TryOwnButtons own={own} />, body: <TryOwnBody own={own} fields={fields} label={label} decisions={topic?.decisions} names={names} canKeep={canWrite} /> };
 
   // a rule's own cases, run with the rule alone

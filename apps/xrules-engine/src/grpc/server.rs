@@ -1,3 +1,4 @@
+use crate::api::health::program_version;
 use crate::grpc::proto::{
     engine_service_server::EngineService, EngineInfo as GrpcEngineInfo, ExecuteRequest,
     ExecuteResponse, HealthCheckRequest, HealthCheckResponse, InferenceRequest, InferenceResponse,
@@ -198,7 +199,7 @@ impl EngineService for GrpcEngineService {
         Ok(Response::new(HealthCheckResponse {
             status: "healthy".to_string(),
             service: "xrules-engine-hub".to_string(),
-            version: "0.1.0".to_string(),
+            version: program_version(),
             engines: engines.into_iter().map(|e| e.name).collect(),
             uptime_seconds: 0, // TODO: track actual uptime
         }))

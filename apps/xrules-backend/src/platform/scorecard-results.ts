@@ -2,6 +2,7 @@
 // scorecard's own answer (score, band, reasons) as an execution of the scorecard item (targetType 'scorecard').
 // The model validation report reads these for performance, stability (PSI) and version use.
 import { prisma } from '../config/database.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 
 const cache = new Map<string, { at: number; map: Map<string, { itemId: string; version: number | null }> }>();
 
@@ -25,7 +26,7 @@ export async function recordScorecards(topicId: string, trace: any[], release?: 
   const rows = (trace || []).filter(t => refs.has(t.id) && t.output && !t.error).map(t => {
     const ref = refs.get(t.id)!;
     return { ruleId: ref.itemId, ruleVersion: typeof ref.version === 'number' ? ref.version : null, input: {}, output: t.output, status: 'SUCCESS' as const,
-      targetType: 'scorecard', lineage: { topicId, productRuleId: t.id, release: release ?? null }, environment: process.env.XRULES_ENV || null };
+      targetType: 'scorecard', lineage: { topicId, productRuleId: t.id, release: release ?? null }, environment: process.env.XRULES_ENV || null, programVersion: PROGRAM_VERSION };
   });
   if (rows.length) await prisma.execution.createMany({ data: rows as any });
   return rows.length;

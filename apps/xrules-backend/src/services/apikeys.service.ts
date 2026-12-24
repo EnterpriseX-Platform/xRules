@@ -4,6 +4,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ForbiddenError, UnauthorizedError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
+import { endOf, iso, keyAudit, maxDays, newEnd, newKeysOf } from './apikey-life.js';
 
 const KEY_PREFIX = 'xr_live_';
 
@@ -14,6 +15,14 @@ function generateKey(): string {
 function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
 }
+
+/** A new key: itself, what is stored of it, and the start by which people tell it from others. */
+export function newKey() { const key = generateKey(); return { key, keyHash: hashKey(key), prefix: key.substring(0, KEY_PREFIX.length + 8) + '...' }; }
+/** A key just made. The raw key is in this answer only: never stored, never shown again. */
+export const shownOnce = (k: any, key: string) => ({
+  id: k.id, name: k.name, key, prefix: k.prefix, scopes: k.scopes, specIds: k.specIds, operationIds: k.operationIds || [],
+  rateLimitPerMin: k.rateLimitPerMin, systemName: k.systemName, expiresAt: iso(k.expiresAt), createdAt: k.createdAt.toISOString(),
+});
 
 export async function listApiKeys(workspaceSlug: string, user: AuthUser, projectIdOrSlug?: string, q: Record<string, any> = {}) {
   const workspace = await prisma.workspace.findUnique({ where: { slug: workspaceSlug } });
@@ -47,6 +56,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     include: { createdBy: { select: { id: true, name: true, email: true } } },
   });
 
+  const there = await newKeysOf(workspace.id, keys);
   const items = keys.map((k: any) => ({
     id: k.id,
     name: k.name,
@@ -58,6 +68,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     systemName: k.systemName,
     expiresAt: k.expiresAt?.toISOString() || null,
     lastUsedAt: k.lastUsedAt?.toISOString() || null,
+    replacedById: there.has(k.replacedById) ? k.replacedById : null,
     createdBy: k.createdBy,
     projectIds: k.projectIds,
     createdAt: k.createdAt.toISOString(),
@@ -66,7 +77,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
 }
 
 export async function createApiKey(
-  data: { name: string; scopes?: string[]; expiresInDays?: number; workspaceSlug?: string; specIds?: string[]; operationIds?: string[]; rateLimitPerMin?: number; systemName?: string },
+  data: { name: string; scopes?: string[]; expiresInDays?: number | null; workspaceSlug?: string; specIds?: string[]; operationIds?: string[]; rateLimitPerMin?: number; systemName?: string },
   user: AuthUser,
 ) {
   if (!data.name) throw new ValidationError('Name is required');
@@ -83,46 +94,34 @@ export async function createApiKey(
   }
   await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: workspace.id });
 
-  const rawKey = generateKey();
-  const keyHash = hashKey(rawKey);
-  const prefix = rawKey.substring(0, KEY_PREFIX.length + 8) + '...';
+  const expiresAt = endOf(data.expiresInDays, await maxDays(workspace.id));
+  const { key: rawKey, keyHash, prefix } = newKey();
 
-  const expiresAt = data.expiresInDays
-    ? new Date(Date.now() + data.expiresInDays * 86400000)
-    : null;
-
-  const apiKey = await prisma.apiKey.create({
-    data: {
-      name: data.name,
-      keyHash,
-      prefix,
-      scopes: data.scopes || ['execute'],
-      expiresAt,
-      specIds: data.specIds || [], operationIds: data.operationIds || [],
-      rateLimitPerMin: data.rateLimitPerMin || 600,
-      systemName: data.systemName,
-      workspaceId: workspace.id,
-      createdById: user.userId,
-    },
+  // the key and its audit entry go together, as in deleting one: the raw key is not lost to an entry that could not be written
+  const apiKey = await prisma.$transaction(async tx => {
+    const k = await tx.apiKey.create({
+      data: {
+        name: data.name,
+        keyHash,
+        prefix,
+        scopes: data.scopes || ['execute'],
+        expiresAt,
+        specIds: data.specIds || [], operationIds: data.operationIds || [],
+        rateLimitPerMin: data.rateLimitPerMin || 600,
+        systemName: data.systemName,
+        workspaceId: workspace.id,
+        createdById: user.userId,
+      },
+    });
+    await tx.auditLog.create(keyAudit('create', k, user, { systemName: k.systemName, scopes: k.scopes, expiresAt: iso(k.expiresAt) }));
+    return k;
   });
 
-  // Return the raw key ONLY on creation (never stored, never shown again)
-  return {
-    id: apiKey.id,
-    name: apiKey.name,
-    key: rawKey,
-    prefix: apiKey.prefix,
-    scopes: apiKey.scopes,
-    specIds: apiKey.specIds, operationIds: (apiKey as any).operationIds || [],
-    rateLimitPerMin: apiKey.rateLimitPerMin,
-    systemName: apiKey.systemName,
-    expiresAt: apiKey.expiresAt?.toISOString() || null,
-    createdAt: apiKey.createdAt.toISOString(),
-  };
+  return shownOnce(apiKey, rawKey);
 }
 
 /** A key of the tenant the request is in, for a user who may manage keys. A key of another tenant is not found. */
-async function managedKey(id: string, user: AuthUser, tenantId: string | undefined, verb: string) {
+export async function managedKey(id: string, user: AuthUser, tenantId: string | undefined, verb: string) {
   const apiKey = tenantId ? await prisma.apiKey.findFirst({ where: { id, workspaceId: tenantId } }) : null;
   if (!apiKey) throw new NotFoundError('API Key');
   const membership = await prisma.workspaceMember.findFirst({ where: { workspaceId: apiKey.workspaceId, userId: user.userId } });
@@ -134,11 +133,16 @@ async function managedKey(id: string, user: AuthUser, tenantId: string | undefin
 
 /** Change which APIs a key may call, its limit, expiry, or switch it on/off. */
 export async function updateApiKey(id: string, data: { specIds?: string[]; operationIds?: string[]; rateLimitPerMin?: number; active?: boolean; systemName?: string; expiresAt?: string | null; name?: string }, user: AuthUser, tenantId?: string) {
-  await managedKey(id, user, tenantId, 'change');
+  const was = await managedKey(id, user, tenantId, 'change');
   const u: any = {};
   for (const k of ['specIds', 'operationIds', 'rateLimitPerMin', 'active', 'systemName', 'name'] as const) if ((data as any)[k] !== undefined) u[k] = (data as any)[k];
-  if (data.expiresAt !== undefined) u.expiresAt = data.expiresAt ? new Date(data.expiresAt) : null;
-  const k = await prisma.apiKey.update({ where: { id }, data: u });
+  if (data.expiresAt !== undefined) u.expiresAt = newEnd(data.expiresAt, was.expiresAt, await maxDays(was.workspaceId));
+  const fields = Object.keys(u).filter(f => JSON.stringify((was as any)[f] ?? null) !== JSON.stringify(u[f] ?? null));
+  const k = await prisma.$transaction(async tx => {
+    const now = await tx.apiKey.update({ where: { id }, data: u });
+    if (fields.length) await tx.auditLog.create(keyAudit('update', now, user, { fields, active: now.active, expiresAt: iso(now.expiresAt) }));
+    return now;
+  });
   forgetApiKeys();
   return { id: k.id, name: k.name, prefix: k.prefix, specIds: k.specIds, operationIds: (k as any).operationIds || [], rateLimitPerMin: k.rateLimitPerMin, active: k.active, systemName: k.systemName, expiresAt: k.expiresAt?.toISOString() || null, lastUsedAt: k.lastUsedAt?.toISOString() || null };
 }

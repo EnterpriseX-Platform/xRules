@@ -1,7 +1,7 @@
 // npx tsx --test src/__tests__/drift.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreOf, inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict, isIdentifier, carryRates, outcomeWord, outcomeLines } from '../platform/drift.js';
+import { scoreOf, inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, emptyCuts, ANY_LIMIT, COUNT_MAPS, mergeRollup, isBad, pickKeyFields, verdict, isIdentifier, carryRates, outcomeWord, outcomeLines } from '../platform/drift.js';
 
 test('PSI is 0 for the same shape and grows with a shift', () => {
   assert.equal(psi({ a: 50, b: 50 }, { a: 500, b: 500 }), 0);
@@ -44,6 +44,22 @@ test('a rollup counts approvals, limits, reasons, score and field bins, and merg
   assert.deepEqual(r.score, { 1: 1, 0: 1 }); assert.deepEqual(r.fields['A.age'], { 0: 1, 1: 1 }); assert.deepEqual(r.reasons, { '(none)': 1, X: 1 });
   const m = mergeRollup(emptyRollup(), r); mergeRollup(m, r);
   assert.equal(m.n, 6); assert.equal(m.fields['A.age']['1'], 2);
+});
+
+test('a broken limit is counted by its id, and a decision that broke two of them is one decision', () => {
+  const p = { scoreField: null, limitField: null, approveOutcomes: ['Approve'], keyFields: [], cuts: {} }; const r = emptyRollup();
+  addDecision(r, p, {}, { outcome: 'Approve' }, false, ['a', 'b']); addDecision(r, p, {}, { outcome: 'Approve' }, false, ['a']); addDecision(r, p, {}, { outcome: 'Approve' }, false); addDecision(r, p, {}, null, true, ['a']);
+  assert.deepEqual(r.limits, { a: 2, b: 1, [ANY_LIMIT]: 2 });
+});
+
+test('every map of a rollup is added, at any depth; nothing is shared with what was added', () => {
+  const part: any = { n: 1, limitSum: '2.5', updatedAt: new Date(), ...Object.fromEntries(COUNT_MAPS.map(k => [k, { x: 1 }])), fields: { age: { 0: 1 } }, segments: { s: { n: 1, approved: 1 } } };
+  const m = mergeRollup(mergeRollup(emptyRollup(), part), part);
+  assert.deepEqual(m, { n: 2, errors: 0, approved: 0, limitSum: 5, limitN: 0, outcomes: { x: 2 }, reasons: { x: 2 }, score: { x: 2 }, fields: { age: { 0: 2 } }, limits: { x: 2 }, segments: { s: { n: 2, approved: 2 } } });
+  assert.deepEqual([part.outcomes, part.fields, part.segments], [{ x: 1 }, { age: { 0: 1 } }, { s: { n: 1, approved: 1 } }]);
+  // figures kept before a map was there
+  assert.deepEqual(mergeRollup(emptyRollup(), { n: 3, score: { 1: 3 } }), { ...emptyRollup(), n: 3, score: { 1: 3 } });
+  assert.deepEqual(emptyCuts(), { score: {}, fields: {} });
 });
 
 test('outcome words and key fields', () => {

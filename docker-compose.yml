@@ -6,8 +6,9 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: xrules-postgres
+    # the password stands in this repository, so only this machine may connect
     ports:
-      - "5461:5432"
+      - "127.0.0.1:5461:5432"
     environment:
       POSTGRES_USER: xrules
       POSTGRES_PASSWORD: xrules_secret

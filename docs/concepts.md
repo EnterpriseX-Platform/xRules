@@ -36,10 +36,28 @@ Orchestrates rules. Two kinds:
 
 Flows are graphs of nodes (input, transform, rule call, HTTP, condition, switch, loop, llm prompt, ml model, …).
 
+## Decision date
+The day a case is decided for. "Today" in a rule, and the dates of lines and rules, are read against it. It comes from the request, from a data field the product names, or from a fixed date; otherwise it is today in the time zone of the organization. See [The decision date](api-reference.md#the-decision-date).
+
+A line of a decision table, and a whole rule, may have a first and a last day (`validFrom`, `validTo`). A case of last year is decided with the lines of last year.
+
+## Limit
+What no decision of a product, or of any product of a project, may do, for example an approved line above a fixed amount. A limit is **recorded** (counted, the decision stays) or **enforced** (the decision gets the outcome of a reason, and only a stricter one). It is approved like a rule, belongs to no release, and holds for every way a product is decided.
+
+## Segment
+A name for the requests of a project that meet a few conditions, such as "New customers". A simulation and the live decisions show their figures for it, and a data set can hold only its requests. It decides nothing itself. See [Segments](api-reference.md#segments).
+
+## Freeze
+From one day to another the rules of a project stay as they are, for instance while its answers are compared with those of the system it moves from. Named people may change them all the same. Rolling back, decisions on calls and testing go on. See [Freeze of a project](api-reference.md#freeze-of-a-project).
+
 ## Test Suite + Dataset + Test Case
 - A **Test Case** is a single input/expected pair attached to a rule.
 - A **Dataset** is a CSV/JSONL file of input rows.
 - A **Test Suite** binds {rules} × {dataset} → runs them all and aggregates pass/fail/error.
+
+A test case and a data set can be made from recorded decisions. Only people who may see the inputs of those decisions can read them, they never leave the installation in an export, and they are deleted with the decisions.
+
+A case that passed before and fails now says what is different since then, and who changed it. See [Why a test case fails](api-reference.md#why-a-test-case-fails).
 
 ## Release + Environment
 A **Release** is a manifest of `{ruleId, version}[]` (plus flows + models). Releases are immutable.
@@ -47,13 +65,13 @@ A **Release** is a manifest of `{ruleId, version}[]` (plus flows + models). Rele
 An **Environment** (e.g. `dev`, `staging`, `production`) pins exactly one Release. The Solver API resolves `X-Environment: production` → that release's pinned versions.
 
 ## Connection
-External system credential (HTTP, Postgres, Redis, Kafka, S3). Encrypted at rest with `CONNECTION_ENC_KEY`. Used by Flow nodes and AI Agents as model connectors.
+External system credential (HTTP, Postgres, Redis, Kafka, S3), with values for each environment. Encrypted at rest with `CONNECTION_ENC_KEY`. HTTP and Postgres connections can hold a CA to trust and a client certificate. Used by Flow nodes and AI Agents as model connectors.
 
 ## Webhook
-Outbound event subscriptions. Events: `execute.success`, `execute.error`, more. HMAC-SHA256 signed. Per-rule filtering supported.
+Outbound event subscriptions. Events: `execute.success`, `execute.error`, `rule.published`, `monitoring.alert`, more. HMAC-SHA256 signed. Per-rule filtering supported. A message that was not received is tried again for about 21 hours, and every delivery is listed. See [Webhooks](api-reference.md#webhooks).
 
 ## API Key
-Authenticates the public Solver API (`/api/v1/...`). Created in Studio → Integrations. Sent as `X-API-Key`.
+Authenticates the public Solver API (`/api/v1/...`). Created in Studio → Integrations. Sent as `X-API-Key`. A key can be replaced by a new one while the old one still works for up to 30 days; an organization can limit how long a new key lasts.
 
 ## Solver headers
 Per-call hints sent as `X-Context-<Key>: <Value>` headers. Available to rules via `context` parameter.
