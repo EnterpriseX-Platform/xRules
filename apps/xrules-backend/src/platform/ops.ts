@@ -799,13 +799,16 @@ export async function requestChange(data: { projectId: string; changes: Change[]
 }
 
 // the audit trail of live parameters (audit_logs: resource live_param, resourceId = project)
-async function logParam(projectId: string, user: AuthUser | { email?: string | null }, action: string, meta: any) {
-  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); if (!p) return;
+async function paramEntry(projectId: string, user: AuthUser | { email?: string | null }, action: string) {
+  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); if (!p) return null;
   let userId = (user as any).userId as string | undefined;
   if (!userId || userId === '__system__') userId = (await prisma.user.findFirst({ where: { email: String((user as any).email || '') } }))?.id;
-  if (!userId) return;
-  const teams = await (await import('../services/access.service.js')).teamNames(p.workspaceId, { userId, email: '' }).catch(() => []);
-  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId, action, resource: 'live_param', resourceId: projectId, details: { projectId, ...(teams.length ? { teams } : {}), ...meta } } }).catch(() => {});
+  if (!userId) return null;
+  const by = userId, teams = await (await import('../services/access.service.js')).teamNames(p.workspaceId, { userId: by, email: '' }).catch(() => []);
+  return (meta: any) => ({ workspaceId: p.workspaceId, userId: by, action, resource: 'live_param', resourceId: projectId, details: { projectId, ...(teams.length ? { teams } : {}), ...meta } });
+}
+async function logParam(projectId: string, user: AuthUser | { email?: string | null }, action: string, meta: any) {
+  const entry = await paramEntry(projectId, user, action); if (entry) await prisma.auditLog.create({ data: entry(meta) }).catch(() => {});
 }
 
 /** Put approved changes live once their effective time has come. Called on approval and every minute. One request that cannot be carried
@@ -818,11 +821,10 @@ export async function applyDueChanges(onlyId?: string, approver?: AuthUser) {
     try {
       const freeze = await frozenChange(r, approver);
       if (freeze) { if (await markWaiting(r.id, freeze.to)) await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.waits', { request: r.id, changes: (r.snapshot as any)?.changes, until: freeze.to, reason: freeze.reason }); continue; }
-      const made = await carryOutDue(r.id);
+      const entry = await paramEntry(r.projectId, { email: r.reviewedBy }, 'live_param.apply');
+      const made = await carryOutDue(r.id, entry && (m => entry({ request: r.id, changes: m.changes, ...(m.skipped.length && { skipped: m.skipped }), approvedBy: r.reviewedBy, requestedBy: r.submittedBy })));
       const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts();   // also when another copy of the server made it
-      if (!made) continue;
-      await logParam(r.projectId, { email: r.reviewedBy }, 'live_param.apply', { request: r.id, changes: made.changes, ...(made.skipped.length && { skipped: made.skipped }), approvedBy: r.reviewedBy, requestedBy: r.submittedBy });
-      n++;
+      if (made) n++;
     } catch (e: any) {
       if (onlyId) throw e;
       console.error('[live settings]', r.id, 'not applied', e?.message || e);

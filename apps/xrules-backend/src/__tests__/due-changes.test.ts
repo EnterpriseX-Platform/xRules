@@ -45,3 +45,14 @@ test('a copy of the server that is slower with the same list writes no older val
   assert.equal(values().Gold, 30); assert.deepEqual(db('auditLog').filter(a => a.action === 'live_param.apply').map(a => a.details.request), ['r1', 'r2']);
   due('r3', 's2', 5, '2020-01-01'); assert.equal(await slower(async () => { get('reviewRequest', 'r3').status = 'PENDING'; }), 0, 'its approval was taken back meanwhile'); assert.equal(values('s2').Gold, 1); assert.equal(applied('r3'), false);
 });
+test('the entry of the change history is written with the change: when it cannot be written, the change is not made and is tried again', async () => {
+  due('r1', 's1', 20, '2020-01-01'); const tables = ['productSetting', 'reviewRequest', 'auditLog'], begin = any.$transaction, create = any.auditLog.create;
+  // a transaction that fails leaves the tables as they were
+  any.$transaction = async (run: any) => { const was = tables.map(t => structuredClone(db(t))); try { return await run(prisma); } catch (e) { tables.forEach((t, i) => db(t).splice(0, Infinity, ...was[i])); throw e; } };
+  any.auditLog.create = async () => { throw new Error('the server stops'); };
+  try {
+    assert.match(await quiet(() => ops.applyDueChanges()), /r1 not applied the server stops/); assert.deepEqual([values().Gold, applied('r1'), db('auditLog').length], [1, false, 0]);
+    any.auditLog.create = create; assert.equal(await ops.applyDueChanges(), 1);
+  } finally { any.auditLog.create = create; any.$transaction = begin; }
+  assert.deepEqual([values().Gold, applied('r1')], [20, true]); assert.deepEqual(db('auditLog').map(a => [a.action, a.resource, a.details.request, a.details.approvedBy, a.details.requestedBy]), [['live_param.apply', 'live_param', 'r1', 'pa@x', 'ann@x']]);
+});
