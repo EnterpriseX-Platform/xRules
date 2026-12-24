@@ -8,11 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
+import type { Limit } from './limits-run.js';
 import { NotPublishedError, servedPlan, StepFailedError, type ServedPlan } from './served.js';
 
 export type TraceMode = 'none' | 'errors' | 'sample' | 'all';
 export interface BatchOptions { workers?: number; pageSize?: number; traces?: TraceMode; sampleEvery?: number; keepRows?: 'all' | 'sample' }
-export interface BatchSetup { topicId: string; plan: ServedPlan; mapping?: any; columns?: Record<string, any> | null; traces: TraceMode; sampleEvery: number; runId: string; version: string; topic: string }
+export interface BatchSetup { topicId: string; plan: ServedPlan; /** what every decision must keep, as approved when the run began */ limits: Limit[]; mapping?: any; columns?: Record<string, any> | null; traces: TraceMode; sampleEvery: number; runId: string; version: string; topic: string }
 export interface RowResult { ok: boolean; ms: number; outcome?: any; decisionResult?: any; reason?: any; error?: string; written?: Record<string, any>; keep?: { input: any; output: any } }
 
 const sampled = (s: BatchSetup, idx: number) => s.traces === 'all' || (s.traces === 'sample' && idx % Math.max(1, s.sampleEvery) === 0);
@@ -129,8 +130,8 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>, l
   if (!t) throw new Error('Product not found');
   // what this run serves, worked out once: every thread runs the same versions, also when someone publishes meanwhile
   // a product nobody approved is refused for good; any other error is tried again while the queue still will
-  let plan: ServedPlan;
-  try { plan = await servedPlan(t as any); } catch (e: any) {
+  let plan: ServedPlan, limits: Limit[];
+  try { plan = await servedPlan(t as any); limits = await (await import('./limits.js')).limitsFor(t.projectId, t.id); } catch (e: any) {
     const refused = e instanceof NotPublishedError;
     if (refused || last) await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'FAILED', finishedAt: new Date(), summary: { error: String(e?.message || e) } as any } });
     if (refused) return;
@@ -138,13 +139,13 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>, l
   }
   const served = plan.release;
   const { liveVersion } = await import('./integration.js');
-  const setup: BatchSetup = { topicId: t.id, plan, mapping: run.mapping, columns: wb?.columns || null, traces, sampleEvery: Number(o.sampleEvery || 1000),
+  const setup: BatchSetup = { topicId: t.id, plan, limits, mapping: run.mapping, columns: wb?.columns || null, traces, sampleEvery: Number(o.sampleEvery || 1000),
     runId, version: served?.name || await liveVersion(run.projectId), topic: t.name };
 
   if (run.status === 'QUEUED') run = await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() } });
   const started = Date.now();
   const pool = workers > 0 ? new Pool(workers, setup) : null;
-  const inline = pool ? null : await (await import('./topic-run.js')).compileTopic(t.id, { plan });
+  const inline = pool ? null : await (await import('./topic-run.js')).compileTopic(t.id, { plan, limits });
   const rc = wb ? await (await import('../services/connections.service.js')).resolveBySlug(run.projectId, wb.connection) : null;
   const { writeRows } = await import('../data/writers.js');
 

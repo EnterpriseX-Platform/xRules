@@ -90,7 +90,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const failed = !!error || (output && (output.passed === false || output.body?.passed === false));
     // the product the flow decided for (a gateway's Product decision step), so logs and Explore can group by product
     const lin = output?.lineage ?? output?.body?.lineage;
-    const { calls: _counted, ...given } = lin || {}; const about = productIn(trace);   // what was counted is written here, not by the flow
+    const { calls: _counted, limits: _broke, turnedBy: _by, ...given } = lin || {}; const about = productIn(trace);   // what was counted is written here, not by the flow
     // answered before its Product decision, to save a priced call: still a decision of that product
     const early = calls && !error && !about.topicId ? await productOfFlow(art.projectId, art.graph) : undefined;
     const lineage = { ...given, ...(early && { topicId: early }), ...about, ...(calls && { calls }), ...(o.record.call && { call: o.record.call }), ...callerLineage(error, text) };
@@ -101,7 +101,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
       environment: process.env.XRULES_ENV || null, programVersion: PROGRAM_VERSION,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
       apiKeyId: o.record.apiKeyId, ipAddress: o.record.ip, userAgent: o.record.ua,
-      ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0),
+      ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0 || !!about.limits),
     } });
     executionId = ex.id;
   }

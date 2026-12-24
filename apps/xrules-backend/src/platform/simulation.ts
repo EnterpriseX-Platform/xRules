@@ -19,6 +19,8 @@ import type { AuthUser } from '../middleware/auth.js';
 import { closeJobs, enqueue, giveUp, registerHandler, heartbeat, keepAlive, onLost } from './queue.js';
 import { mayRunTests } from './reach-out.js';
 import { chosenDay } from './decision-day.js';
+import { inForce } from './limits-run.js';
+import { reviewOf, reviewSetting } from './review-load.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -315,6 +317,8 @@ export async function create(data: CreateSim, user: AuthUser) {
   if (refs.includes('recorded') && want.kind !== 'traffic') throw new ValidationError('Live answers can be compared on live traffic only');
   const V = await Promise.all(refs.map(r => (r === 'recorded' ? Promise.resolve({ overrides: {}, label: 'Live answers (recorded)', recorded: true } as any) : resolveVersion(t, r, user))));
   const [A, B] = [V[0], V[1] || V[0]];
+  // the same limits for every version and every row, also when one is approved while it runs
+  const limits = (await (await import('./limits.js')).limitsFor(t.projectId, t.id)).filter(l => inForce(l));
   const chunkSize = Math.max(5_000, Math.min(Number(data.chunkSize || 50_000), 500_000));
   const chunks = Math.ceil(rows / chunkSize);
   // fields named in the run are filled from the first rows (bands for numbers)
@@ -327,7 +331,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
-    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }),
+    lineField: data.lineField || null, riskField: data.riskField || null, rateField: data.rateField || null, lgd, segments, ...(day && { decisionDate: day }), ...(limits.length && { limits }), review: await reviewSetting(t.id),
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
@@ -336,10 +340,10 @@ export async function create(data: CreateSim, user: AuthUser) {
   };
   // the engine path when both versions compile to a plan the engine accepts; else the API's own path, with the reason
   if (data.engine !== false) {
-    const { buildPlan } = await import('./sim-plan.js');
+    const { buildPlan, recordedPlan } = await import('./sim-plan.js');
     const { settingOverrides } = await import('./product-settings.js');
     // a candidate's live settings fill the rules as that candidate has them
-    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day)) : buildPlan(t, v.overrides, sample, v.plan, day))));
+    const ps = await Promise.all(V.map((v: any) => (v.recorded ? recordedPlan(t, limits) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan, day, limits)) : buildPlan(t, v.overrides, sample, v.plan, day, limits))));
     if (ps.every(p => p.plan)) {
       const plans = ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
@@ -394,7 +398,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, decisionDate: sim.decisionDate, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, limits: sim.limits || [], decisionDate: sim.decisionDate, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, rateField: sim.rateField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -524,8 +528,8 @@ async function finishIfDone(runId: string) {
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
   const s = summarise(g, !!sim.riskField, !!sim.rateField, sim.lgd ?? 1);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
-  const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
-    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left],
+  const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v, ...(sim.review && { review: reviewOf(v.outcomes, g.n, sim.review) }) })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
+    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left], ...(sim.limits?.length && { limits: sim.limits.map((l: any) => ({ id: l.id, name: l.name, effect: l.effect })) }),
     speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
@@ -777,7 +781,8 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
     rows = rows.slice(0, n);
   }
   const { buildPlan } = await import('./sim-plan.js');
-  const p = await buildPlan(t, V.overrides, rows, V.plan, day);
+  const limits = await (await import('./limits.js')).limitsFor(t.projectId, t.id);   // the same ones for both
+  const p = await buildPlan(t, V.overrides, rows, V.plan, day, limits);
   if (!p.plan) return { version: V.label, path: 'api', why: p.why };
   const sim = { approve: ['Approve'], lineField: null, riskField: null, segments: [], mask: [] };
   // a made-up dataset: the engine makes the rows itself, and they are compared with the rows the API makes
@@ -786,7 +791,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const key = `check:${(await import('node:crypto')).createHash('sha1').update(body).digest('hex')}`;
   const r = await engineCall(key, async () => body, '/sim/decide', virt ? { side: 'a', from, to: from + rows.length } : { side: 'a', from, rows });
   const inputsSame = virt ? rows.filter((x, i) => JSON.stringify(x) === JSON.stringify(r[i]?.input)).length : null;
-  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan, day });
+  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan, day, limits });
   const close = (a: any, b: any): boolean => {
     if (typeof a === 'number' && typeof b === 'number') return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => close(x, b[i]));

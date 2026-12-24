@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
 const SHOWS_LIVE = new Set([
   'home', 'journey', 'reviews', 'review-gate', 'gate',                                      // what waits, what is next (reviews: the counts too)
   'releases', 'releases-page', 'release-moves', 'environments', 'units', 'unit-releases', 'unit-report',     // releases and where they run
-  'topic', 'topics', 'products-page', 'topic-ready', 'live-params',                         // products
+  'topic', 'topics', 'products-page', 'topic-ready', 'live-params', 'limits',                         // products
   'rule', 'rules', 'rules-page', 'rule-versions', 'flow', 'flows', 'flows-all', 'live-version', 'library', 'library-ripple',
   'spec', 'specs', 'apis-page', 'scorecard', 'scorecards', 'models', 'model', 'model-versions', 'experiment', 'experiments',
 ]);

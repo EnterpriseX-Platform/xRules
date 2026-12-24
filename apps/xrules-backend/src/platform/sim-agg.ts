@@ -1,17 +1,20 @@
 // Large-scale simulation: what one slice of rows adds up to, decided by version A and version B of a topic.
 // Pure functions shared by the worker threads (which aggregate a slice) and the run (which merges chunks).
+import { limitsIn, type Limit } from './limits-run.js';
 
 export interface SimSpec {
   topicId: string; overridesA: Record<string, any>; overridesB: Record<string, any>;
   /** version A / B is what is live: the approved versions it runs, with their variables and flows */
   planA?: any; planB?: any;
+  /** the limits in force when the run was started */
+  limits?: Limit[];
   /** the day every row is decided for, instead of its own */
   decisionDate?: string | null;
   approve: string[]; lineField: string | null; riskField: string | null; /** the yearly interest rate */ rateField?: string | null;
   segments: { field: string; bands?: number[] }[]; mask: string[]; samplesPerSlice: number;
 }
-/** rev: limit × interest rate, el: limit × chance of going bad, of the approved rows that have both; N: how many those are */
-export interface Side { approved: number; line: number; lineN: number; rev: number; revN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number> }
+/** rev: limit × interest rate, el: limit × chance of going bad, of the approved rows that have both; N: how many those are; limits: per limit how many decisions broke it; turned: how many a limit changed */
+export interface Side { approved: number; line: number; lineN: number; rev: number; revN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number>; limits: Record<string, number>; turned: number }
 /** a segment value: rows, and per version approved, limit and loss proxy */
 export interface SegCell { n: number; ap: number[]; line: number[]; el: number[] }
 /** version k against the first: approved → declined, declined → approved, outcome changed */
@@ -20,7 +23,7 @@ export interface Agg { n: number; ms: number; v: Side[]; sw: Swap[]; seg: Record
 export interface Sample { idx: number; dir: 'ad' | 'da'; vs?: number; input: any; a: Pick1; b: Pick1; all?: Pick1[] }
 type Pick1 = { outcome: any; reason: any; line: number | null; reasons: string[] }
 
-export const emptySide = (): Side => ({ approved: 0, line: 0, lineN: 0, rev: 0, revN: 0, el: 0, elN: 0, errors: 0, outcomes: {}, reasons: {}, top: {} });
+export const emptySide = (): Side => ({ approved: 0, line: 0, lineN: 0, rev: 0, revN: 0, el: 0, elN: 0, errors: 0, outcomes: {}, reasons: {}, top: {}, limits: {}, turned: 0 });
 export const emptyAgg = (k = 2): Agg => ({ n: 0, ms: 0, v: Array.from({ length: k }, emptySide), sw: Array.from({ length: k }, () => ({ ad: 0, da: 0, changed: 0 })), seg: {} });
 
 export const getPath = (o: any, p: string) => { let v = o; for (const k of p.split('.')) { if (v == null) return undefined; v = v[k]; } return v; };
@@ -71,7 +74,7 @@ const bandKey = (v: string): number | null => { if (v.startsWith('< ')) return -
 const fmt = (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100));
 
 /** Decide a slice both ways and add it up (the API's own path: two versions). */
-export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: any) => Promise<{ output: any }> }, B: typeof A, rows: any[], base: number): Promise<{ agg: Agg; samples: Sample[] }> {
+export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: any) => Promise<{ output: any; trace?: any[] }> }, B: typeof A, rows: any[], base: number): Promise<{ agg: Agg; samples: Sample[] }> {
   const agg = emptyAgg(2); const samples: Sample[] = [];
   const ok = new Set(spec.approve.map(x => x.toLowerCase()));
   const mask = new Set(spec.mask.map(x => x.toLowerCase()));
@@ -82,7 +85,7 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
     const sides: { o: any; approved: boolean; line: number | null; risk: number | null }[] = [];
     for (const [c, side] of [[A, agg.v[0]], [B, agg.v[1]]] as const) {
       let o: any = null;
-      try { o = (await c.decide(input, { lines: false })).output || {}; } catch { side.errors++; }
+      try { const r = await c.decide(input, { lines: false }); o = r.output || {}; const { limits, turnedBy } = limitsIn(r.trace); for (const id of limits || []) add(side.limits, id); if (turnedBy) side.turned++; } catch { side.errors++; }
       const outcome = o ? (o.outcome == null || o.outcome === '' ? '(none)' : String(o.outcome)) : '(error)';
       const approved = !!o && ok.has(outcome.toLowerCase());
       const line = spec.lineField ? num(getPath(o, spec.lineField) ?? getPath(input, spec.lineField)) : null;
@@ -119,7 +122,7 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
 }
 
 const mergeMap = (to: Record<string, number>, from: Record<string, number>) => { for (const [k, v] of Object.entries(from || {})) to[k] = (to[k] || 0) + v; };
-const mergeSide = (to: Side, f: Side) => { to.approved += f.approved; to.line += f.line; to.lineN += f.lineN; to.rev += f.rev || 0; to.revN += f.revN || 0; /* a part kept before revenue was counted has none */ to.el += f.el; to.elN += f.elN; to.errors += f.errors; mergeMap(to.outcomes, f.outcomes); mergeMap(to.reasons, f.reasons); mergeMap(to.top, f.top); };
+const mergeSide = (to: Side, f: Side) => { to.approved += f.approved; to.line += f.line; to.lineN += f.lineN; to.rev += f.rev || 0; to.revN += f.revN || 0; /* a part kept before revenue was counted has none */ to.el += f.el; to.elN += f.elN; to.errors += f.errors; mergeMap(to.outcomes, f.outcomes); mergeMap(to.reasons, f.reasons); mergeMap(to.top, f.top); mergeMap(to.limits, f.limits); to.turned += f.turned || 0; };
 export function mergeAgg(to: Agg, f: Agg): Agg {
   to.n += f.n; to.ms += f.ms;
   (f.v || []).forEach((s, i) => { to.v[i] ||= emptySide(); mergeSide(to.v[i], s); });
@@ -143,7 +146,7 @@ export function summarise(g: Agg, hasRisk: boolean, hasRate = false, lgd = 1) {
     const revenue = hasRate && (s.revN || !s.approved) ? s.rev : null, expectedLoss = hasRisk && (s.elN || !s.approved) ? s.el * lgd : null;
     return { approved: s.approved, approvalRate: g.n ? s.approved / g.n : 0, avgLine: s.lineN ? s.line / s.lineN : null, totalLine: s.line,
       revenue, expectedLoss, profit: revenue !== null && expectedLoss !== null ? revenue - expectedLoss : null, lossRate: hasRisk && s.line ? (s.el * lgd) / s.line : null,
-      noRate: hasRate ? s.approved - s.revN : 0, noRisk: hasRisk ? s.approved - s.elN : 0, errors: s.errors, outcomes: s.outcomes };
+      noRate: hasRate ? s.approved - s.revN : 0, noRisk: hasRisk ? s.approved - s.elN : 0, errors: s.errors, outcomes: s.outcomes, limits: s.limits, turned: s.turned };
   };
   const segments = Object.entries(g.seg).map(([field, m]) => {
     const rows = Object.entries(m).map(([value, c]) => ({ value, n: c.n, rates: c.ap.map(a => (c.n ? a / c.n : 0)), avgLines: c.ap.map((a, i) => (a ? c.line[i] / a : null)), losses: c.el.map(x => (hasRisk ? x * lgd : null)) }))

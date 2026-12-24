@@ -4,6 +4,7 @@
 
 use super::expr::{self, Flavor, Scope, E};
 use super::js::{self, Obj, V};
+use super::limits::{Broke, Limits};
 use super::table::{self, Span, Table};
 use regex::Regex;
 use serde_json::Value;
@@ -170,6 +171,8 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// for each step the days it runs
     pub spans: Vec<Span>,
+    /// what every answer must keep, looked at after the last step
+    pub limits: Option<Limits>,
     pub cat: Catalogue,
     pub types: HashMap<String, String>,
     /// the day every row is decided for, whatever the row or the topic names
@@ -225,7 +228,13 @@ impl Plan {
         let arr = |v: Option<&Value>| v.and_then(|x| x.as_array()).cloned().unwrap_or_default();
         let mut steps = vec![];
         let mut spans = vec![];
+        let mut limits = None;
         for st in arr(p.get("steps")) {
+            // a step of a kind of its own, so that an engine from before the limits refuses the plan
+            if st.get("kind").and_then(|k| k.as_str()) == Some("limits") {
+                limits = Some(Limits::load(&st)?);
+                continue;
+            }
             // a plan with dates has them around a step of a kind of its own: an engine from before them refuses it
             let dated = st.get("kind").and_then(|k| k.as_str()) == Some("dated");
             spans.push(span_of(st.get("valid")));
@@ -364,6 +373,7 @@ impl Plan {
             recorded: p.get("recorded").and_then(|r| r.as_bool()).unwrap_or(false),
             steps,
             spans,
+            limits,
             cat: Catalogue {
                 list,
                 by_code,
@@ -448,16 +458,28 @@ impl Plan {
 
     /// One applicant through every step. Returns the final output (outcome, reason, reasons and every word set).
     pub fn decide(&self, input: &V) -> Result<Obj, String> {
-        if self.recorded {
-            return match input.prop("__recorded") {
-                V::O(o) => Ok((*o).clone()),
-                _ => Err("no recorded answer".into()),
-            };
-        }
-        let input_obj: Obj = match input {
+        self.decide_counted(input).map(|(o, _)| o)
+    }
+
+    /// The same, with the limits it broke.
+    pub fn decide_counted(&self, input: &V) -> Result<(Obj, Broke), String> {
+        let mut input_obj: Obj = match input {
             V::O(o) => (**o).clone(),
             _ => Obj::new(),
         };
+        if self.recorded {
+            let V::O(o) = input.prop("__recorded") else {
+                return Err("no recorded answer".into());
+            };
+            let mut fin = (*o).clone();
+            let Some(l) = &self.limits else {
+                return Ok((fin, Broke::default()));
+            };
+            input_obj.shift_remove("__recorded");
+            let today = self.today_for(&input_obj).unwrap_or(self.today);
+            let broke = l.apply(&input_obj, &mut fin, &self.outputs, today, true)?;
+            return Ok((fin, broke));
+        }
         if let Some(p) = input_obj
             .get("product")
             .and_then(|p| p.as_str())
@@ -590,7 +612,11 @@ impl Plan {
                 V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())),
             );
         }
-        Ok(fin)
+        let broke = match &self.limits {
+            Some(l) => l.apply(&ctx, &mut fin, &self.outputs, today, false)?,
+            None => Broke::default(),
+        };
+        Ok((fin, broke))
     }
 
     fn take(
@@ -728,6 +754,22 @@ fn clear_reasons(codes: &mut Vec<String>, specs: &[String], cat: &Catalogue) {
             }
         })
     });
+}
+
+/// One formula with types of its own, as a calculation with this one line works it out.
+pub(super) fn calc_one(code: &E, base: &Obj, types: &HashMap<String, String>, today: f64) -> V {
+    let sc = CalcScope {
+        base,
+        ctx: Obj::new(),
+        made: HashSet::new(),
+        copies: HashSet::new(),
+        types,
+        today,
+    };
+    match code {
+        E::Get(p) if sc.is_text(p) => sc.raw(p),
+        _ => expr::eval(code, &sc, Flavor::Calc),
+    }
 }
 
 struct CalcScope<'a> {

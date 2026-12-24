@@ -23,6 +23,18 @@ test('only what the run measured has a row; a figure that is not known is a dash
   const gone = { ...draft, revenue: null, profit: null, noRate: 4 }; assert.deepEqual(cells(run({}, [live, gone]), 'Profit'), ['60,558', '—', '']); assert.deepEqual(cells(run({}, [live, gone]), 'Approved, not counted in revenue'), ['0', '4', '+4']);
   assert.deepEqual(impactOf({ summary: null }).head, []);
 });
+test('broken limits: a row for each limit of the run, and the decisions a limit changed only when there are any', () => {
+  const summary = { limits: [{ id: 'l1', name: 'Highest line' }, { id: 'l2', name: 'Age' }], versions: [{ ...live, limits: { l1: 3 }, turned: 0 }, { ...draft, limits: { l1: 1 }, turned: 2 }] };
+  assert.deepEqual(cells(run({ summary }), 'Broke limit "Highest line"'), ['3', '1', '−2']); assert.deepEqual(cells(run({ summary }), 'Broke limit "Age"'), ['0', '0', '0']); assert.deepEqual(cells(run({ summary }), 'Changed by a limit'), ['0', '2', '+2']);
+  assert.equal(cells(run(), 'Changed by a limit'), undefined);
+});
+test('manual review: the share, and what it is on a usual day beside the capacity where the run knows it', () => {
+  const of = (a: any, b: any) => run({}, [{ ...live, review: a }, { ...draft, review: b }]);
+  const r = of({ share: 0.2, perDay: 100, over: 0 }, { share: 0.25, perDay: 125, over: 5 });
+  assert.deepEqual([cells(r, 'Manual review'), cells(r, 'Manual reviews a day'), cells(r, 'Over the daily capacity')], [['20.0%', '25.0%', '+5.0 pts'], ['100', '125', '+25'], ['0', '5', '+5']]);
+  const bare = of({ share: 0.2, perDay: null, over: null }, { share: 0.2, perDay: null, over: null }); assert.deepEqual([cells(bare, 'Manual review'), cells(bare, 'Manual reviews a day'), cells(bare, 'Over the daily capacity')], [['20.0%', '20.0%', '0'], undefined, undefined]);
+  assert.equal(cells(run(), 'Manual review'), undefined);
+});
 test('loss given default is typed in percent', () => {
   assert.deepEqual(['75', ' 0.5 ', '0', '100', ''].map(lossGiven), [0.75, 0.005, 0, 1, null]); assert.deepEqual(['-1', '101', 'most'].map(lossGiven), [undefined, undefined, undefined]);
 });

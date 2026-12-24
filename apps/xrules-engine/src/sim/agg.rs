@@ -23,6 +23,9 @@ pub struct Side {
     outcomes: HashMap<String, f64>,
     reasons: HashMap<String, f64>,
     top: HashMap<String, f64>,
+    /// per limit how many decisions broke it, and how many a limit changed
+    limits: HashMap<String, f64>,
+    turned: f64,
 }
 /// rows of a segment value: per version approved, limit and loss proxy
 #[derive(Default, Clone)]
@@ -376,12 +379,22 @@ pub fn aggregate(
     for (idx, input) in rows {
         let mut sides: Vec<Decided> = Vec::with_capacity(k);
         for (which, plan) in plans.iter().enumerate() {
-            let o = match plan.decide(&input) {
-                Ok(o) => Some(o),
+            let side = &mut g.v[which];
+            let o = match plan.decide_counted(&input) {
+                Ok((o, broke)) => {
+                    if let Some(l) = &plan.limits {
+                        for i in &broke.limits {
+                            add(&mut side.limits, l.list[*i].id.clone());
+                        }
+                    }
+                    if broke.turned {
+                        side.turned += 1.0;
+                    }
+                    Some(o)
+                }
                 Err(e) if e.contains("not in the batch path") => return Err(e),
                 Err(_) => None,
             };
-            let side = &mut g.v[which];
             if o.is_none() {
                 side.errors += 1.0;
             }
@@ -567,6 +580,8 @@ fn merge_side(to: &mut Side, f: &Side) {
     merge_map(&mut to.outcomes, &f.outcomes);
     merge_map(&mut to.reasons, &f.reasons);
     merge_map(&mut to.top, &f.top);
+    merge_map(&mut to.limits, &f.limits);
+    to.turned += f.turned;
 }
 pub fn merge(to: &mut Agg, f: &Agg) {
     to.n += f.n;
@@ -602,7 +617,7 @@ pub fn merge(to: &mut Agg, f: &Agg) {
     }
 }
 fn side_json(s: &Side) -> Value {
-    json!({ "approved": s.approved, "line": s.line, "lineN": s.line_n, "rev": s.rev, "revN": s.rev_n, "el": s.el, "elN": s.el_n, "errors": s.errors, "outcomes": s.outcomes, "reasons": s.reasons, "top": s.top })
+    json!({ "approved": s.approved, "line": s.line, "lineN": s.line_n, "rev": s.rev, "revN": s.rev_n, "el": s.el, "elN": s.el_n, "errors": s.errors, "outcomes": s.outcomes, "reasons": s.reasons, "top": s.top, "limits": s.limits, "turned": s.turned })
 }
 /// The API's Agg: `v` per version, `sw` per version against the first, segments with per-version arrays
 pub fn to_json(g: &Agg) -> Value {

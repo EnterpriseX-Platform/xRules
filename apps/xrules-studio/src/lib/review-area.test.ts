@@ -26,6 +26,11 @@ test('a live setting of two products needs the right on both', () => {
   const gold = can({ live_params: ['approve'] }, ['Gold']); const change = (...p: string[]) => req('param_change', { changes: p.map(product => ({ product })) });
   assert.equal(mayOn(gold, change('Gold'), 'approve'), true); assert.equal(mayOn(gold, change('Gold', 'Silver'), 'approve'), false);
 });
+test('a limit needs the right on every product it reaches', () => {
+  const gold = can({ products: ['approve'] }, ['Gold']); const limit = (...p: string[]) => req('limit', { products: p.map(product => ({ id: product, product })) });
+  assert.equal(mayOn(gold, limit('Gold'), 'approve'), true); assert.equal(mayOn(gold, limit('Gold', 'Silver'), 'approve'), false);
+  assert.equal(mayOn(can({ products: ['edit'] }), limit(), 'approve'), false); assert.equal(mayOn(can({ products: ['approve'] }), limit(), 'approve'), true);
+});
 test('a scorecard is changed by who edits scorecards, also when its product is not theirs to open', () => {
   const rule = { id: 'r1', type: 'scorecard', topicId: 't1', topicProduct: 'Gold' };
   assert.deepEqual(ruleRights(rule, can({ models: ['edit', 'submit'] })), { mayOpen: false, mayEdit: true, maySubmit: true, mayCases: false });

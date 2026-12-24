@@ -47,6 +47,7 @@ import { adaptiveRoutes, adaptivePublic } from './adaptive.routes.js';
 
 import journeyRoutes from './journey.routes.js';
 import { studio as gateStudioRoutes, pub as gatePublicRoutes } from './gate.routes.js';
+import limitsRoutes from './limits.routes.js';
 const router = Router();
 
 // Auth
@@ -119,6 +120,7 @@ router.use('/releases', releasesRoutes);
 router.use('/environments', environmentsRoutes);
 router.use('/simulations', simulationsRoutes);
 router.use('/optimisations', optimiseRoutes);
+router.use('/limits', limitsRoutes);
 
 // Phase 4-5 features
 router.use('/jobs', jobsRoutes);

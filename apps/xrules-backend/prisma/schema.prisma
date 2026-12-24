@@ -1532,6 +1532,9 @@ model DecisionMonitorProfile {
   scoreField      String?
   limitField      String?
   approveOutcomes String[] @default(["Approve"])
+  // outcomes a person looks at (empty: the usual words), and how many of them the people can take a day
+  reviewOutcomes  String[] @default([])
+  reviewCapacity  Int?
   keyFields       String[] @default([])
   // { [field | '__score']: { kind: 'num', edges } | { kind: 'cat', values } }
   cuts            Json     @default("{}")

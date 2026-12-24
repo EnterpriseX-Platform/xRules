@@ -173,9 +173,13 @@ export function scoreOf(field: string, input: any, output: any): any {
 
 export interface Profile { scoreField: string | null; limitField: string | null; approveOutcomes: string[]; keyFields: string[]; cuts: Record<string, Cut> }
 
-export function addDecision(r: Rollup, p: Profile, input: any, output: any, failed: boolean) {
+/** Decisions that broke a limit, whichever: one that broke two of them is one decision. */
+export const ANY_LIMIT = '(any)';
+/** limits: the ids of the limits it broke (limits-run.ts). */
+export function addDecision(r: Rollup, p: Profile, input: any, output: any, failed: boolean, limits: string[] = []) {
   r.n++;
   if (failed) { r.errors++; return; }
+  for (const id of new Set(limits.length ? [...limits, ANY_LIMIT] : [])) r.limits[id] = (r.limits[id] || 0) + 1;
   const a = answer(output);
   const oc = a.outcome ?? 'No outcome';
   r.outcomes[oc] = (r.outcomes[oc] || 0) + 1;

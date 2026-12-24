@@ -17,7 +17,7 @@ const today = () => day(new Date());
 const daysAgo = (n: number) => day(Date.now() - n * 864e5);
 const n0 = (v: any) => Number(v ?? 0).toLocaleString(appLocale());
 const right = (label: string) => ({ label, right: true });
-const KIND: Record<string, string> = { topic: 'Product', api_spec: 'API', param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', release_promote: 'Release' };
+const KIND: Record<string, string> = { topic: 'Product', api_spec: 'API', param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', release_promote: 'Release', limit: 'Limit' };
 const kindWord = (k: any) => KIND[k] || String(k || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(+new Date(s));
 /** Two facts in one cell: the main one, and a small line under it. */

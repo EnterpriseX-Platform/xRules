@@ -39,6 +39,40 @@ beforeEach(() => {
 const refused = (p: Promise<any>, code: number, why?: RegExp) => assert.rejects(p, (e: any) => { assert.equal(e.statusCode, code, e.stack); if (why) assert.match(e.message, why); return true; });
 const file = (text: string) => ({ base64: Buffer.from(text).toString('base64'), fileName: 'outcomes.csv' });
 
+// ---------------------------------------------------------------- limits
+const limit = (id: string, name: string, o: any = {}) => db('decisionLimit').push({ id, projectId: 'p1', topicId: T, draft: null, live: { name, when: 'income > 1', effect: 'record', reason: null, startsAt: null, owner: 'ann', reads: { words: ['income'], types: {}, blanks: [] } }, version: 1, deletedAt: null, createdAt: new Date(), ...o });
+test('the page says how often each limit was broken, also one that is gone, and none against the test cases', async () => {
+  limit('a', 'Highest amount'); limit('b', 'Old one', { deletedAt: new Date() }); limit('x', 'Of another product', { topicId: 'other' });
+  roll(30, 10, {}); Object.assign(db('decisionRollup')[0].limits, { a: 1, '(any)': 1 }); roll(1, 20, {}); Object.assign(db('decisionRollup')[1].limits, { a: 5, b: 2, '(any)': 6 });
+  const of = async (baseline: any) => (await monitor.live(T, { from: hourAgo(24), to: new Date(), baseline }, ann)).limits;
+  assert.deepEqual(await of('previous'), { any: 6, rows: [{ id: 'a', name: 'Highest amount', effect: 'record', n: 5, share: 0.25, before: 1 }, { id: 'b', name: 'Old one', effect: 'record', n: 2, share: 0.1, before: 0 }] });
+  assert.equal((await of('expected')).rows[0].before, null);
+});
+test('an alert on a broken limit fires at the first one, without a baseline, and watches the limit it was made for', async () => {
+  limit('a', 'Highest amount'); limit('b', 'Lowest age'); roll(0, 3, {}); Object.assign(db('decisionRollup')[0].limits, { b: 1, '(any)': 1 });
+  const all = await monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1 }, ann), one = await monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1, limitId: 'a' }, ann);
+  assert.deepEqual([(all.config as any).limitId, (one.config as any).limitId, (one.config as any).minDecisions], [undefined, 'a', 1]); assert.equal(one.name, 'Gold Card: limit "Highest amount" broken by 1 decision or more');
+  assert.deepEqual([(await monitor.measureDecision(all)).value, (await monitor.measureDecision(one)).value], [1, 0]); assert.match((await monitor.measureDecision(one)).message, /0 of 3 decisions broke the limit "Highest amount"/);
+  for (const r of db('alertRule')) Object.assign(r, { enabled: true, channels: [] }); await evaluateAll(); assert.deepEqual(db('alertEvent').map(e => [e.ruleId, e.status ?? 'FIRING', e.message]), [[all.id, 'FIRING', 'Gold Card: 1 of 3 decisions broke a limit']]);
+  await refused(monitor.addAlert({ metric: 'decision_limit_breaches', topicId: T, threshold: 1, limitId: 'nothing' }, ann), 404, /Limit/);
+});
+
+// ---------------------------------------------------------------- manual review
+test('manual review: the share now and before, by the usual words or those that were chosen, beside the capacity', async () => {
+  roll(30, 10, {}); db('decisionRollup')[0].outcomes = { Approve: 9, Refer: 1 }; roll(1, 20, {}); db('decisionRollup')[1].outcomes = { Approve: 10, Refer: 5, 'Call customer': 5 };
+  const of = async () => (await monitor.live(T, { from: hourAgo(24), to: new Date(), baseline: 'previous' }, ann)).review;
+  const usual = await of(); assert.deepEqual([usual.outcomes, usual.capacity, usual.n, usual.share, usual.before], [[], null, 5, 0.25, 0.1]); assert.deepEqual(usual.days.map(d => [d.n, d.over]), [[5, null]]);
+  await monitor.setProfile(T, { reviewOutcomes: [' refer ', 'Call customer', ''], reviewCapacity: '8' }, ann); assert.deepEqual([profile().reviewOutcomes, profile().reviewCapacity], [['refer', 'Call customer'], 8]);
+  const chosen = await of(); assert.deepEqual([chosen.n, chosen.share, chosen.days.map(d => [d.n, d.over])], [10, 0.5, [[10, 2]]]);
+  for (const reviewCapacity of [0, -1, 1.5, 'many']) await refused(monitor.setProfile(T, { reviewCapacity }, ann), 400, /whole number above 0/);
+  await monitor.setProfile(T, { reviewCapacity: null }, ann); assert.equal(profile().reviewCapacity, null); await monitor.setProfile(T, { approveOutcomes: ['Approve'] }, ann); assert.deepEqual(profile().reviewOutcomes, ['refer', 'Call customer']);
+});
+test('an alert on manual reviews reads today against the capacity, and says nothing without one', async () => {
+  roll(0, 20, {}); db('decisionRollup')[0].outcomes = { Approve: 8, Refer: 12 }; const rule = alert('decision_review_load', { minDecisions: 1 }, { threshold: 100 });
+  assert.equal((await monitor.measureDecision(rule)).noData, true);
+  await monitor.setProfile(T, { reviewCapacity: 10 }, ann); const m = await monitor.measureDecision(rule); assert.equal(m.value, 120); assert.equal(m.message, 'Gold Card: 12 for manual review today, 10 a day are possible'); assert.equal(m.details.n, 20);
+});
+
 // ---------------------------------------------------------------- outcomes
 test('a file of outcomes finds the latest decision by a field of the request, and names every line it did not store', async () => {
   ran('first', { application_id: 'UL-1' }, { createdAt: hourAgo(50) }); ran('second', { application_id: 'UL-1' }); ran('two', { application_id: 'UL-2' }); ran('three', { application_id: 'UL-3' });

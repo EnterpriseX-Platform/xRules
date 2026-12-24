@@ -7,6 +7,7 @@
 pub mod agg;
 pub mod expr;
 pub mod js;
+pub mod limits;
 pub mod table;
 pub mod topic;
 

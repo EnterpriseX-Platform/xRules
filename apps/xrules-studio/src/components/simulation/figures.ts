@@ -10,6 +10,13 @@ export function lossGiven(typed: string): number | null | undefined {
   const x = Number(s); return x >= 0 && x <= 100 ? x / 100 : undefined;
 }
 
+/** What is left to a person: the share, and on a usual day how many that are and how many more than the people can take. */
+function review(vs: any[]): { label: string; cells: string[] }[] {
+  const row = (label: string, of: string, show: (x?: number | null) => string, change: (a?: number | null, b?: number | null) => string) => ({ label, cells: vs.flatMap((v, i) => (i ? [show(v.review?.[of]), change(vs[0].review?.[of], v.review?.[of])] : [show(v.review?.[of])])) });
+  const has = (of: string) => vs.some(v => v.review?.[of] != null);
+  return [row('Manual review', 'share', pc, pts), ...(has('perDay') ? [row('Manual reviews a day', 'perDay', n0, diff)] : []), ...(has('over') ? [row('Over the daily capacity', 'over', n0, diff)] : [])];
+}
+
 /** The Impact table: a column for each version, and after each one but the first its change from the first. A figure the run did not measure has no row. */
 export function impactOf(run: any): { head: string[]; rows: { label: string; cells: string[] }[] } {
   const vs: any[] = (run.summary?.versions || [run.summary?.A, run.summary?.B]).filter((v: any) => v?.label);
@@ -21,5 +28,7 @@ export function impactOf(run: any): { head: string[]; rows: { label: string; cel
     ...(limit ? [row('Total limit', 'totalLine'), row('Average limit', 'avgLine')] : []),
     ...(rate ? [row('Interest revenue a year', 'revenue')] : []), ...(risk ? [row(`Expected loss${given}`, 'expectedLoss')] : []), ...(rate && risk ? [row('Profit', 'profit')] : []),
     ...(rate && some('noRate') ? [row('Approved, not counted in revenue', 'noRate')] : []), ...(risk && some('noRisk') ? [row('Approved, not counted in expected loss', 'noRisk')] : []),
+    ...(vs.some(v => v.review) ? review(vs) : []),
+    ...((run.summary?.limits || []) as any[]).map(l => ({ label: `Broke limit "${l.name}"`, cells: vs.flatMap((v, i) => { const n = (x: any) => x.limits?.[l.id] || 0; return i ? [n0(n(v)), diff(n(vs[0]), n(v))] : [n0(n(v))]; }) })), ...(some('turned') ? [row('Changed by a limit', 'turned')] : []),
   ] };
 }

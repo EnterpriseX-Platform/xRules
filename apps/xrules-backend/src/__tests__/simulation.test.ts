@@ -70,6 +70,13 @@ test('loss given default is a share or a percentage, and nothing else', async ()
   for (const v of [-1, 101, 'most', NaN, {}, true]) assert.throws(() => lossShare(v), /from 0 to 100/);
 });
 
+test('broken limits are counted per version, and a part kept before they were counted adds up with the others', async () => {
+  const trace = (turned?: string) => [{ id: 'limits', limits: [{ id: 'a' }, { id: 'b' }], ...(turned && { turned }) }]; const over = (i: any) => i.score >= 700;
+  const A = { decide: async (i: any) => ({ output: { outcome: 'Approve' }, trace: over(i) ? trace('b') : [] }) }, B = { decide: async (i: any) => { if (i.score < 600) throw new Error('no'); return { output: { outcome: 'Approve' }, trace: over(i) ? trace() : undefined }; } };
+  const { agg } = await aggregateSlice(spec, A, B, rows, 0); const n = rows.filter(over).length; const old = JSON.parse(JSON.stringify(agg)); for (const v of old.v) { delete v.limits; delete v.turned; }
+  const [a, b] = summarise(mergeAgg(mergeAgg(emptyAgg(), agg), old), true).versions; assert.deepEqual([a.limits, a.turned], [{ a: n, b: n }, n]); assert.deepEqual([b.limits, b.turned], [{ a: n, b: n }, 0]);
+});
+
 test('samples are capped per slice and personal fields are masked', async () => {
   const { samples } = await aggregateSlice(spec, version(600), version(650), rows, 0);
   assert.equal(samples.length, 5);
