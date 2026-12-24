@@ -82,7 +82,7 @@ export async function datasetPreparation(datasetId: string, user: AuthUser) {
 export async function prepareDataset(datasetId: string, body: { steps: any[]; preview?: boolean }, user: AuthUser) {
   if (!Array.isArray(body.steps) || !body.steps.length) throw new ValidationError('Add at least one step');
   const own = await prisma.dataset.findUnique({ where: { id: datasetId }, select: { projectId: true } }); if (!own) throw new NotFoundError('Data Set');
-  await mayMakeData(own.projectId, user);
+  await mayMakeData(own.projectId, user); await assertViewItem('dataset', datasetId, user);   // the answer holds its rows
   const { ds, snapshotId, rows } = await datasetRows(datasetId);
   const out = (await ml<any>('/prepare', { rows, steps: body.steps })).data;
   if (body.preview) return { rows: out.rows.slice(0, 50), total: out.rows.length, columns: out.columns, fitted: out.fitted };

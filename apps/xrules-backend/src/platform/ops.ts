@@ -19,6 +19,7 @@ import { noteOf, said } from './move-notes.js';
 import { servingEnvironment } from './serving-env.js';
 import { carryOutDue, dueInOrder } from './due-changes.js';
 import { parseWhen } from '../utils/when.js';
+import { withoutDecisions } from './decision-cases.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -104,7 +105,7 @@ async function build(projectId: string, opts: { product?: string | null; kinds?:
     .map(s => { stamp('apis', s.slug, s.updatedAt); return { key: s.slug, name: s.name, basePath: s.basePath, version: s.version, description: s.description, status: s.status,
       operations: s.operations.sort((a, b) => `${a.method} ${a.path}`.localeCompare(`${b.method} ${b.path}`)).map(o => ({ method: o.method, path: o.path, summary: o.summary, requestSchema: o.requestSchema, responseSchema: o.responseSchema, flow: flowSlug.get(o.flowId) || null })) }; });
   if (want('testCases')) {
-    const cases = await prisma.testCase.findMany({ where: { projectId, deletedAt: null }, orderBy: { name: 'asc' } });
+    const cases = withoutDecisions(await prisma.testCase.findMany({ where: { projectId, deletedAt: null }, orderBy: { name: 'asc' } }));   // the request of an applicant stays in this installation
     parts.testCases = cases.map(c => {
       const target = c.targetType === 'topic' ? topicName.get(c.targetId || '') : c.targetType === 'rule' ? ruleSlug.get(c.targetId || c.ruleId || '') : c.targetType === 'decision_flow' ? flowSlug.get(c.targetId || '') : c.targetId;
       return { c, target };

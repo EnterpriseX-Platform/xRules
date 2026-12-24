@@ -14,6 +14,7 @@ import { mayRunTests, rehearse } from './reach-out.js';
 import type { Run } from './scope.js';
 import { onRuleDay, withDateField } from './decision-day.js';
 import { assertInForce } from '../services/effective.js';
+import { openTo } from './decision-cases.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -364,12 +365,12 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   const steps = (tr: any[]) => new Map((tr || []).map((s: any) => [String(s.name), { added: s.added || [], cleared: s.cleared || [], decision: s.decision ?? null, error: s.error || null, output: s.output && typeof s.output === 'object' ? s.output : {} }]));
   const one = (r: any) => ({ out: pick(r.output), steps: steps(r.trace) });
   const fail = (e: any) => ({ out: { outcome: 'Error', line: null, reasons: String(e?.message || e) }, steps: new Map() });
-  const rows: any[] = [];
+  const rows: any[] = []; const open = await openTo(cases, user);
   for (const c of cases) {
     const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail), runTopic(id, c.input, { run }).then(one).catch(fail)]));
     const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
     const why: any[] = [];
-    if (changed) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {
+    if (changed && open(c)) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {   // the steps show values of the request
       const x = b.steps.get(name) || {}, y = a.steps.get(name) || {};
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       const diff = (p: string[], q: string[]) => (p || []).filter(v => !(q || []).includes(v));

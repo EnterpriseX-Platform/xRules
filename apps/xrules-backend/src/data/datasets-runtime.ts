@@ -122,6 +122,6 @@ export async function listSnapshots(datasetId: string) {
 }
 
 export async function previewRows(snapshotId: string, limit = 100) {
-  const rows = await prisma.datasetRow.findMany({ where: { snapshotId }, take: limit, orderBy: { idx: 'asc' }, select: { key: true, data: true } });
-  return rows;
+  const rows = await prisma.datasetRow.findMany({ where: { snapshotId }, take: limit, orderBy: { idx: 'asc' }, select: { key: true, data: true, answer: true } });
+  return rows.map(({ answer, ...r }) => ({ ...r, ...(answer != null && { answer }) }));   // recorded decisions: what was answered
 }

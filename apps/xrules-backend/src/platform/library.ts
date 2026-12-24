@@ -17,6 +17,7 @@ import { assertViewItem, mayPick, mayView, mayViewProducts } from '../services/v
 import { areaOf, can } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { isLiveContent, keepRef, liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
+import { withoutDecisions } from './decision-cases.js';
 
 // Two areas meet here. The library item is a shared rule; the step that uses it belongs to its product. Whoever changes the item
 // needs the shared rules, whoever changes how a product uses it (use, extend, own, a line off, another version) needs that product.
@@ -414,7 +415,7 @@ export async function ripple(itemId: string, user: AuthUser) {
     row.affected = true;
     const next = materialize(u.type, draft, ref.mode === 'extend' ? ref.diff : undefined, row.product).definition;
     if (t) {
-      const [before, after] = await lookAt('topic', t.id, t.projectId, user, left, async () => [await dryRunTopic(t.id, {}, user.userId), await dryRunTopic(t.id, { [u.id]: next }, user.userId)]);
+      const [before, after] = await lookAt('topic', t.id, t.projectId, user, left, async () => [await dryRunTopic(t.id, {}, user), await dryRunTopic(t.id, { [u.id]: next }, user)]);
       row.tests = { total: after.length, passBefore: before.filter(c => c.pass).length, pass: after.filter(c => c.pass).length };
       row.cases = after.map((c, i) => ({ name: c.name, pass: c.pass, wasPass: before[i]?.pass ?? null, changed: JSON.stringify(c.result) !== JSON.stringify(before[i]?.result), result: c.result, was: before[i]?.result, checks: c.checks }))
         .filter(c => c.changed || c.pass !== c.wasPass);
@@ -439,7 +440,7 @@ export async function takeNew(ruleId: string, data: { force?: boolean }, user: A
   const base = await baseOf(item, latest);
   const next = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, await productOf(r)).definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }, user.userId) : [];
+  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }, user) : [];
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { taken: false, version: latest, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks })) };
   const waits = await takeVersion(r, { ...ref, pin: latest }, next);
@@ -557,7 +558,7 @@ export async function newProduct(data: { topicId: string; product: string; name?
   const settings = src.product ? await (await import('./product-settings.js')).copyColumn(src.projectId, src.product, product) : 0;
   let cases = 0;
   if (data.copyCases !== false) {
-    const cs = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: src.id } });
+    const cs = withoutDecisions(await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: src.id } }));   // a recorded decision is read by who may see the decisions of its own product
     for (const c of cs) { await prisma.testCase.create({ data: { projectId: c.projectId, name: c.name, targetType: 'topic', targetId: t.id, input: c.input ?? {}, expectations: c.expectations ?? undefined, expected: c.expected ?? undefined } }); cases++; }
   }
   await (await import('../services/governance.service.js')).audit(src.projectId, user, 'product.create', 'topic', t.id, { name: t.name, product, from: src.product || src.name, decisions: map.size, shared: toShare.map(r => r.name), settings, cases });
