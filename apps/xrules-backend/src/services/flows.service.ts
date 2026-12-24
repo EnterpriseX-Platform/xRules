@@ -205,6 +205,7 @@ export async function publishFlow(id: string, message: string | undefined, user:
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   if (!o.approved) await (await import('../platform/teams.js')).assertPublisher('decision_flow', id, flow.projectId, user);
+  if (String(flow.status) === 'ARCHIVED') throw new ValidationError(`"${flow.name}" is archived: restore it first`);
   // decision, trigger and API flows go live only through approval, as rules do
   if (flow.kind === 'DECISION' || flow.kind === 'TRIGGER' || flow.kind === 'API') {
     const { assertPublishable } = await import('./governance.service.js');

@@ -481,7 +481,16 @@ mod tests {
             json!({ "q": "date" }),
             json!({ "p": "2025-03-01", "u": "2025-02-01", "q": "20250301", "gone": null, "a": 7 }),
         );
-        for (k, want) in [("alone", 28), ("times", 280), ("sum", 56), ("weeks", 4), ("late", 1), ("round", 4), ("made", 28), ("plain", 4)] {
+        for (k, want) in [
+            ("alone", 28),
+            ("times", 280),
+            ("sum", 56),
+            ("weeks", 4),
+            ("late", 1),
+            ("round", 4),
+            ("made", 28),
+            ("plain", 4),
+        ] {
             assert_eq!(o[k], json!(want), "{}", k);
         }
         assert!(o["none"].is_null() && o["digits"].is_null());

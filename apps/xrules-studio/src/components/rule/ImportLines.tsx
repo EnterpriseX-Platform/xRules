@@ -1,7 +1,7 @@
 'use client';
 // Lines brought into a decision table from Excel: a file, or rows pasted from it. What they would change is shown against the
 // table as it is; nothing is saved before the last button. Used by both views of the table.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DropZone, Modal, Notice } from '@/components/pipeline/ui';
 import { ChangedLines } from '@/components/review/ChangedLines';
 import type { Change, RowKind } from '@/components/review/changes';
@@ -28,11 +28,20 @@ export function ImportLines({ def, onDone, label, terms, toPaths, names, onAddTe
   const [plan, setPlan] = useState<Plan | null>(null); const [only, setOnly] = useState<RowKind | 'all'>('all');
   // data created so far: a second try after an error does not create it again
   const made = useRef<Texts>({});
+  // closed while new data is being created: no line comes in after that
+  const closed = useRef(false); useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const n = (def.rules || []).length; const clear = () => { setFresh(null); setPlan(null); };
   const during = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setErr(''); try { await work(); } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); } };
   // a file is only read here: the same two buttons as for pasted lines say what happens with it
   const [file, setFile] = useState<{ name: string; sheet: any[][] } | null>(null); const lines = file ? sheetLines(file.sheet).length : 0;
-  const open = (f: File) => during(async () => { clear(); setFile(null); const sheet = await readTable(f); if (!sheetLines(sheet).length) throw new Error(`${f.name} has no lines under its first row`); setFile({ name: f.name, sheet }); });
+  // another file chosen while a long one is read takes its place
+  const reading = useRef<File | null>(null);
+  const open = async (f: File) => {
+    if (busy && !reading.current) return; reading.current = f; clear(); setFile(null); setErr(''); setBusy(true);
+    try { const sheet = await readTable(f); if (reading.current !== f) return; if (!sheetLines(sheet).length) throw new Error(`${f.name} has no lines under its first row`); setFile({ name: f.name, sheet }); }
+    catch (e: any) { if (reading.current === f) setErr(String(e?.message || e)); }
+    finally { if (reading.current === f) { reading.current = null; setBusy(false); } }
+  };
   const ready = !!file || !!pasted.trim();
   const known = (h: string) => terms.some(t => t.path === h || t.term.toLowerCase() === h.toLowerCase());
   const read = (sheet: any[][], mode: Mode, sides: Sides, kinds: Texts, paths: Texts) => linesFromSheet(def, sheet, mode, { label, terms, toPaths, names, made: paths, kinds, sides, leaveOut: true });
@@ -55,8 +64,9 @@ export function ImportLines({ def, onDone, label, terms, toPaths, names, onAddTe
   });
   const bring = () => during(async () => {
     if (!plan) return; const titles = Object.keys(plan.kinds);
-    for (const t of titles) if (!made.current[t]) { const p = await onAddTerm?.(t, plan.kinds[t]); if (!p) throw new Error(`${t} could not be added to the data`); made.current[t] = p; }
-    onDone(titles.length ? read(plan.sheet, plan.mode, plan.sides, plan.kinds, made.current).def! : plan.def, plan.mode); onClose();
+    for (const t of titles) if (!made.current[t]) { if (closed.current) return; const p = await onAddTerm?.(t, plan.kinds[t]); if (!p) throw new Error(`${t} could not be added to the data`); made.current[t] = p; }
+    if (closed.current) return;
+    onDone(titles.length ? read(plan.sheet, plan.mode, plan.sides, plan.kinds, Object.fromEntries(titles.map(t => [t, made.current[t]]))).def! : plan.def, plan.mode); onClose();
   });
   const found = plan ? importKinds(plan.change) : []; const after = plan?.def.rules?.length || 0;
   const choice = (mode: Mode, words: string) => <button type="button" disabled={!ready} aria-pressed={plan?.mode === mode} onClick={() => run(mode)}

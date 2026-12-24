@@ -115,11 +115,11 @@ function toDate(v: any): Date | null {
 }
 const getPath = readPath;
 // the same formula language as the API: if … then … else, quoted text, words with dots and spaces
-function evaluate(expr: string, scope: Record<string, any>, words: string[] = []) {
+function evaluate(expr: string, scope: Record<string, any>, words: string[] = [], /** words of type date: 20250301 is a day there, not a number */ dates: string[] = []) {
   const code = minusCalls(compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F)));
   // eslint-disable-next-line no-new-func
   const get = getter(scope);
-  return new Function('__get', 'Math', ...Object.keys(F), `"use strict"; return (${code});`)((p: string) => asWordValue(get(p)), Math, ...Object.values(F));
+  return new Function('__get', 'Math', ...Object.keys(F), `"use strict"; return (${code});`)((p: string) => (dates.includes(p) ? get(p) : asWordValue(get(p))), Math, ...Object.values(F));
 }
 /** Replace outside quoted text only. */
 const outsideQuotes = (s: string, fn: (x: string) => string) => s.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((p, i) => (i % 2 ? p : fn(p))).join('');
@@ -273,7 +273,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     // nothing to show until every value the line uses has been given
     const needs = (l.expr.match(/[A-Za-z_][\w.]*/g) || []).filter(w => !F[w.split('.')[0]] && w !== 'true' && w !== 'false');
     if (needs.some(w => getPath(scope, w) === undefined || getPath(scope, w) === '')) return { ok: true, value: undefined as any };
-    try { const v = evaluate(l.expr, scope, terms.map(t => t.path)); scope[l.name] = v; return { ok: true, value: v }; }
+    try { const v = evaluate(l.expr, scope, terms.map(t => t.path), terms.filter(t => String(t.type).toLowerCase() === 'date').map(t => t.path)); scope[l.name] = v; return { ok: true, value: v }; }
     catch (e: any) { failed.add(l.name); return { ok: false, error: String(e?.message || e) }; }
   });
 

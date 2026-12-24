@@ -108,7 +108,7 @@ export const minus = (x: any, y: any): number => {
 };
 /** Compiled code where every "a - b" is __minus(a,(b)), since the browser's own "-" knows no dates. Texts, patterns and signs stay, and so does what is wrong in it. */
 export function minusCalls(code: string): string {
-  const t = code.match(/(?<=(?:^|[(,?:&|=!])\s*)\/(?:[^/\\\n]|\\.)+\/[a-z]*|"(?:[^"\\]|\\.)*"|(?:\d[\d.]*|\.\d+)(?:e[+-]?\d+)?|[\w$.]+|\?\.(?!\d)|\*\*|[<>!=]=?=?|&&|\|\||\s+|[^]/gi) || []; let i = 0;
+  const t = code.match(/(?<=(?:^|[(,?:&|=!])\s*)\/(?:[^/\\\n]|\\.)+\/[a-z]*|"(?:[^"\\]|\\.)*"|(?:\d[\d.]*|\.\d+)(?:e[+-]?\d+)?|[\w$.]+|\?\.(?!\d)|\*\*|--|[<>!=]=?=?|&&|\|\||\s+|[^]/gi) || []; let i = 0;
   const part = (): string => {
     let out = '', sum = '', open = false, value = false;   // sum: what stands left of the next minus; value: a value ended just before, so a minus takes away
     const close = () => { if (open) sum += '))'; open = false; };
@@ -118,7 +118,7 @@ export function minusCalls(code: string): string {
       else if (/^[([{]$/.test(x)) { sum += x + part() + (t[i++] ?? ''); value = true; }
       else if (x === '-' && value) { close(); sum = `__minus(${sum},(`; open = true; value = false; }
       else if (x === '+' && value) { close(); sum += x; value = false; }
-      else if (/^(?:[,?:]|[<>]=?|[!=]==?|&&|\|\|)$/.test(x)) { close(); out += sum + x; sum = ''; value = false; }
+      else if (/^(?:[,?:&|]|[<>]=?|[!=]==?|&&|\|\|)$/.test(x)) { close(); out += sum + x; sum = ''; value = false; }
       else { sum += x; value = /^(?:["\w$.]|\/.)/.test(x); }
     }
     close(); return out + sum;

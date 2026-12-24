@@ -653,8 +653,9 @@ const CALLS = ['operation', 'topic', 'decision_flow', 'trigger', 'event'];
 const outcomeIn = (o: any): string => { const b = o?.body ?? o; const v = b?.outcome ?? b?.decision?.outcome ?? b?.decision; return typeof v === 'string' ? v : ''; };
 /** told: the answers that say an outcome; the approval rate is of those. */
 async function metrics(envName: string, releaseId: string, since: Date, until?: Date) {
-  const rows = await prisma.execution.findMany({ where: { createdAt: { gte: since, ...(until ? { lte: until } : {}) }, lineage: { path: ['releaseId'], equals: releaseId },
-    OR: [{ targetType: 'release', environment: envName }, { targetType: { in: CALLS }, lineage: { path: ['releaseEnv'], equals: envName } }] }, orderBy: { createdAt: 'desc' }, select: { status: true, duration: true, output: true }, take: 5000 });
+  const rows = (await prisma.execution.findMany({ where: { createdAt: { gte: since, ...(until ? { lte: until } : {}) }, lineage: { path: ['releaseId'], equals: releaseId },
+    OR: [{ targetType: 'release', environment: envName }, { targetType: { in: CALLS }, lineage: { path: ['releaseEnv'], equals: envName } }] }, orderBy: { createdAt: 'desc' }, select: { status: true, duration: true, output: true, lineage: true }, take: 5000 }))
+    .filter(r => (r.lineage as any)?.arm !== 'challenger');   // a challenger answers with its own changes, not those of the release
   const n = rows.length; if (!n) return { calls: 0, told: 0, errorRate: 0, p95Ms: 0, approvalRate: null as number | null };
   const d = rows.map(r => r.duration || 0).sort((a, b) => a - b);
   const told = rows.map(r => outcomeIn(r.output)).filter(Boolean);

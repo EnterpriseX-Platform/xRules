@@ -53,7 +53,7 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   const fresh = (side: Side) => data.filter(h => !mine(h) && (sides[h] || 'inputs') === side).map(wordOf).filter((t, i, a): t is Word => !!t && a.findIndex(x => x?.path === t.path) === i);
   const asCols = (ts: Word[]) => ts.map(t => ({ name: t.path, type: t.type === 'money' ? 'number' : t.type || 'text', label: t.term }));
   const extra = fresh('inputs'), results = fresh('outputs'); const cols = [...inputs, ...asCols(extra)], outs = [...outputs, ...asCols(results)];
-  const at = (name: string) => { const t = terms.find(x => x.path === name); const mk = Object.keys(made).find(h => made[h] === name); return head.findIndex(h => h === name || lc(h) === lc(label(name)) || (!!t && lc(h) === lc(t.term)) || h === mk); };
+  const at = (name: string) => { const t = terms.find(x => x.path === name); const mk = Object.keys(made).find(h => made[h] === name); return mk !== undefined && head.includes(mk) ? head.indexOf(mk) : head.findIndex(h => h === name || lc(h) === lc(label(name)) || (!!t && lc(h) === lc(t.term))); };
   // a column of the decision that the sheet leaves out keeps what the line had; on a new line it reads "any" or blank
   const ic = cols.map(c => at(colName(c))), oc = outs.map(c => at(colName(c))), rc = head.findIndex(h => /^reasons?$/i.test(h)), no = head.findIndex(h => /^no\.?$/i.test(h));
   const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r] as [number, Line]) : []); const used = new Set<string>();

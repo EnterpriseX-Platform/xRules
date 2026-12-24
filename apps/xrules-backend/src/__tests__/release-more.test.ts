@@ -290,7 +290,7 @@ test('the watch after a go-live counts the calls of published APIs this release 
   // the release before: 25 runs from the Studio an hour ago, all approved
   calls('before', 25, { environment: 'Live', targetType: 'release', lineage: { releaseId: 'R1' }, output: { outcome: 'Approve' }, createdAt: new Date(minutes(-60)) });
   calls('ok', 12); calls('no', 3, { output: { status: 200, body: { outcome: 'Decline' } } }); calls('mute', 5, { output: { status: 200, body: { limit: 5 } } }); calls('bad', 5, { status: 'FAILED', output: null });
-  calls('elsewhere', 3, { lineage: { releaseId: 'R2', releaseEnv: 'Other' } }); calls('pinned', 3, { lineage: { releaseId: 'R2' } }); calls('try', 3, { targetType: 'test' });
+  calls('elsewhere', 3, { lineage: { releaseId: 'R2', releaseEnv: 'Other' } }); calls('pinned', 3, { lineage: { releaseId: 'R2' } }); calls('try', 3, { targetType: 'test' }); calls('ch', 4, { status: 'FAILED', output: null, lineage: { releaseId: 'R2', releaseEnv: 'Live', arm: 'challenger' } });
   await units.checkWatches(); const w = units1()[unit].watch;
   assert.deepEqual([w.last.calls, w.last.told, w.last.errorRate, w.last.approvalRate], [25, 15, 0.2, 0.8]);
   assert.deepEqual(w.alerts.map((a: any) => a.message), ['Error rate 20.0% is over 5.0%']);   // 15 answers are too few to compare
