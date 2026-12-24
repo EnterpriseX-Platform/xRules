@@ -7,6 +7,7 @@ import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../uti
 import { assertProjectAccess, assertView } from './_access.js';
 import type { Area, AreaRef } from './access.service.js';
 import { isVersion } from '../platform/version-requests.js';
+import { servingEnvironment } from '../platform/serving-env.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // Approval before going live is on unless the organization turns it off (Organization settings › General).
@@ -595,7 +596,7 @@ export async function list(projectIdOrSlug: string, user: AuthUser, status?: str
  */
 export async function rollbackChanges(r: { targetType: string; targetId: string; projectId: string; snapshot?: any }) {
   const s = r.snapshot || {}; const unit = r.targetType === 'unit_rollback';
-  const runs = unit ? s.from : (await prisma.environment.findFirst({ where: { projectId: r.projectId, slug: { equals: String(s.environment || (await import('../modules/index.js')).currentEnvironment()), mode: 'insensitive' } }, select: { releaseId: true } }))?.releaseId;
+  const runs = unit ? s.from : (await servingEnvironment(r.projectId, String(s.environment || (await import('../modules/index.js')).currentEnvironment())))?.releaseId;
   const find = (id: string) => prisma.release.findUnique({ where: { id }, select: { id: true, name: true, manifest: true } });
   const [now, to] = await Promise.all([runs ? find(runs) : null, find(r.targetId)]); if (!to) return null;
   // no release is pinned there: what runs is what is approved now
