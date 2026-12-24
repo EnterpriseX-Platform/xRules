@@ -227,7 +227,7 @@ const SUITES: Record<string, Suite[]> = {
         const table: any[] = (r.definition as any)?.rules || [];
         const seen = new Set<number>(); for (const c of runs) for (const t of c.trace || []) if (t.id === r.id) (t.lines || []).forEach((k: number) => seen.add(k));
         // a line that is over needs no case any more; one that starts later does, with a decision date of its own
-        const need = table.map((_, i) => i + 1).filter(i => seen.has(i) || !isOver(table[i - 1], today)), n = need.length; if (!n) continue;
+        const need = table.map((_, i) => i + 1).filter(i => seen.has(i) || !(isOver(r.definition, today) || isOver(table[i - 1], today))), n = need.length; if (!n) continue;
         all += n; hit += seen.size;
         const miss = need.filter(i => !seen.has(i));
         lines.push({ ok: seen.size / n >= min, name: `${r.name}: ${seen.size} of ${n} lines hit by a case`, detail: miss.length ? `Never hit: line ${miss.slice(0, 12).join(', ')}${miss.length > 12 ? '…' : ''}` : undefined });

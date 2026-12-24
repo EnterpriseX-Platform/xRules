@@ -29,6 +29,7 @@ import { TestPanel } from '@/components/test/TestPanel';
 import { TestBadge } from '@/components/test/TestBadge';
 import { CasePanel, useCaseRuns } from '@/components/test/CasePanel';
 import { RuleDetails } from '@/components/rule/RuleDetails';
+import { keepDates } from '@/components/rule/lineDates';
 import { RuleHistory } from '@/components/rule/RuleHistory';
 import { DecisionTableView } from '@/components/rule/DecisionTableView';
 import { lineSave, sameValue } from '@/components/rule/lineSave';
@@ -256,6 +257,7 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   const mut = { mutate: (patch: any) => {
     if (readOnly) return;   // nobody can be made to save what the screen does not let them change
     if (patch.definition !== undefined) {
+      patch = { ...patch, definition: keepDates(patch.definition, rule.definition) };
       const prev = lastDef.current; lastDef.current = patch.definition;
       if (prev && count(patch.definition) < count(prev) && !(globalThis as any).__xrUndoShown) {
         (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);

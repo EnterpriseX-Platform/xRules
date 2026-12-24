@@ -1,8 +1,10 @@
 'use client';
 // The dates of a decision: which data field a product reads its decision date from, and the days a line of a table holds.
 import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { rulesApi } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Input, Modal } from '@/components/pipeline/ui';
+import { Btn, Input, Modal } from '@/components/pipeline/ui';
 import type { Term } from '@/lib/terms';
 import { datesProblem, readDay, type Dated } from './lineDates';
 
@@ -27,5 +29,30 @@ export function LineDates({ n, line, onSave, onClose }: { n: number; line: Dated
       <Input id="ld-from" label="Valid from" placeholder="2026-01-31" value={from} onChange={(v: string) => { setFrom(v); setErr(''); }} />
       <Input id="ld-to" label="Valid until" placeholder="2026-12-31" value={to} onChange={(v: string) => { setTo(v); setErr(''); }} />
     </Modal>
+  );
+}
+
+/** The first and the last day a rule holds: on any other day its product goes on without it. */
+export function RuleDates({ rule }: { rule: any }) {
+  const qc = useQueryClient(); const held: Dated = rule.definition || {};
+  const [from, setFrom] = useState(held.validFrom || ''); const [to, setTo] = useState(held.validTo || '');
+  const save = useMutation({ meta: { silent: true },
+    mutationFn: async () => {
+      const wrong = datesProblem(from, to); if (wrong) throw new Error(wrong);
+      // the content as it is by now, with the days only changed. A day taken out is null: a rule from the library may have one there
+      const now: any = await rulesApi.get(rule.id); return rulesApi.update(rule.id, { definition: { ...(now.definition || {}), validFrom: readDay(from) || null, validTo: readDay(to) || null } });
+    },
+    // the editor beside this holds the content from before
+    onSuccess: async () => { setFrom(readDay(from) || ''); setTo(readDay(to) || ''); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); } });
+  const dirty = from !== (held.validFrom || '') || to !== (held.validTo || '');
+  return (
+    <div>
+      <div className="flex flex-wrap items-end gap-3">
+        <Input id="rd-from" label="Valid from" placeholder="2026-01-31" value={from} onChange={(v: string) => { setFrom(v); save.reset(); }} />
+        <Input id="rd-to" label="Valid until" placeholder="2026-12-31" value={to} onChange={(v: string) => { setTo(v); save.reset(); }} />
+        <Btn data-edit disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save dates</Btn>
+      </div>
+      {save.error && <div role="alert" className="mt-2 text-[14px] text-[#da1e28]">{(save.error as Error).message}</div>}
+    </div>
   );
 }

@@ -4,6 +4,7 @@
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
+import { outOfDays } from '../services/effective.js';
 import { callerText, failedSteps, inMode, runMode, runnable, REFUSALS, servedPlan, StepFailedError, type ServedPlan } from './served.js';
 import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers, catalogueOf, settingRows, type Catalogue } from './product-live.js';
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
@@ -250,6 +251,7 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
     const notes = new Set<string>(); const note = <T>(fn: () => T): T => (plan?.product ? fn() : noting(notes, fn));
     try {
       let o: any; let lines: number[] | undefined;
+      const off = r && !(r as any).standIn ? outOfDays(r.definition) : null; if (off) { trace.push({ id, name: r!.name, skipped: off }); continue; }
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
       const standIn = (r as any)?.standIn as StandIn | undefined;
       if (standIn?.fails) throw new Error(standIn.fails);

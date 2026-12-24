@@ -7,7 +7,7 @@
 import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
 import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
-import { hasDates } from '../services/effective.js';
+import { hasDates, isDated, spanOf } from '../services/effective.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 import { asApproved } from './product-live.js';
@@ -61,7 +61,10 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
   for (const id of prep.order) {
     const r: any = byId.get(id); if (!r) continue;
     const d: any = r.definition || {};
-    if (r.settingError) { steps.push({ kind: 'fails', name: r.name }); continue; }
+    let span: ReturnType<typeof spanOf> = [null, null]; try { span = spanOf(d); } catch { steps.push({ kind: 'fails', name: r.name }); continue; }
+    // a rule with days of its own runs on these only
+    const add = (step: any) => steps.push(isDated(d) ? dated(step, span) : step);
+    if (r.settingError) { add({ kind: 'fails', name: r.name }); continue; }
     if (r.type === 'FORMULA') {
       if (!Array.isArray(d.lines)) return { why: `${r.name} is a script formula` };
       const lines: any[] = [];
@@ -77,7 +80,7 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         if (code && /__(get|blank)\("@/.test(code)) return { why: `${r.name} uses a total over a list` };
         lines.push({ name, code });
       }
-      steps.push({ kind: 'calc', name: r.name, lines });
+      add({ kind: 'calc', name: r.name, lines });
       continue;
     }
     if (r.type === 'DECISION_TABLE') {
@@ -126,13 +129,13 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         }
       } catch (e: any) { return { why: `${r.name} uses ${e?.message || e}` }; }
       // an engine that does not know dates on lines must refuse the table, not use every line of it
-      steps.push({ kind: hasDates(d.rules) ? 'table_dated' : 'table', name: r.name, def, formulas, results });
+      add({ kind: hasDates(d.rules) ? 'table_dated' : 'table', name: r.name, def, formulas, results });
       continue;
     }
     return { why: `${r.name} is a ${String(r.type).toLowerCase().replace(/_/g, ' ')} rule` };
   }
   // an engine that does not know this way to find the day must refuse the plan: it passes over a key it does not know, never a kind of step
-  if (day || set.decisionDateField) steps.splice(0, 1, dated(steps[0] ?? { kind: 'calc', name: 'Decision date', lines: [] }));
+  if ((day || set.decisionDateField) && steps[0]?.kind !== 'dated') steps.splice(0, 1, dated(steps[0] ?? { kind: 'calc', name: 'Decision date', lines: [] }));
   return { plan: {
     product, steps, types, today: dayIn(await zoneOf(t.projectId)).getTime(), ...(day && { day }),
     catalogue: Array.from(prep.base as any[]).map((x: any) => ({ code: x.code, text: x.text ?? null, outcome: x.outcome, result: x.result ?? null, priority: x.priority })),

@@ -14,6 +14,7 @@ import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
 import { Modal } from '@/components/pipeline/ui';
 import { TabRow } from '@/components/ui/frame';
 import type { LinkItem } from '@/components/links/Links';
+import { RuleDates } from './Dates';
 import { Locked, ReadOnly, useReadOnly } from './ReadOnly';
 import { SchemaFields, toFields, toSchema, type SField } from './SchemaFields';
 
@@ -24,7 +25,7 @@ export function RuleDetails({ rule, projectId, part, readOnly, onPart, onClose }
   const own = ['DECISION_TABLE', 'FORMULA'].includes(String(rule.type || '').toUpperCase());
   return (
     <Modal title="Details" wide onClose={onClose}>
-      <nav aria-label="Details"><TabRow tab={part} onTab={k => onPart(k as DetailsPart)} tabs={[{ key: 'about', label: 'About' }, { key: 'api', label: 'API' }, { key: 'schemas', label: 'Schemas', hidden: own && part !== 'schemas' }, { key: 'settings', label: 'Tags and archive' }]} /></nav>
+      <nav aria-label="Details"><TabRow tab={part} onTab={k => onPart(k as DetailsPart)} tabs={[{ key: 'about', label: 'About' }, { key: 'api', label: 'API' }, { key: 'schemas', label: 'Schemas', hidden: own && part !== 'schemas' }, { key: 'settings', label: 'Settings' }]} /></nav>
       {part === 'about' && <About rule={rule} projectId={projectId} />}
       {part === 'api' && <ApiTab rule={rule} />}
       {part === 'schemas' && <ReadOnly when={readOnly} fields={false}><SchemasTab rule={rule} /></ReadOnly>}
@@ -168,6 +169,7 @@ function SettingsTab({ rule }: { rule: any }) {
   const tagsDirty = tags !== (rule.tags || []).join(', ');
   return (
     <div className="space-y-4">
+      <RuleDates rule={rule} />
       <div>
         <label htmlFor="rs-tags" className="block text-[12px] text-[#525252] mb-1.5">Tags</label>
         <div className="flex gap-2 max-w-md">

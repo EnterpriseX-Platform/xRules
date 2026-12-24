@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { tableSentences } from '../review/sentences';
 import { ruleLines } from '../../lib/rule-lines';
 import { importChange, importKinds } from './importChange';
-import { dateSign, datesProblem, dateWords, readDay, withDates } from './lineDates';
+import { dateSign, datesProblem, dateWords, keepDates, readDay, withDates } from './lineDates';
 import * as t from './tableDef';
 import { linesFromSheet, newColumns, sheetOfLines } from './tableSheet';
 
@@ -75,4 +75,8 @@ test('a column of the table that is called the same keeps its own cells', () => 
   const d: t.TableDef = { inputs: [{ name: 'Valid from', type: 'date' }], outputs: [{ name: 'fee', type: 'number' }], rules: [{ id: 'a', inputs: ['>= 20260101'], outputs: [1], validFrom: '2026-04-01' }] };
   const back = linesFromSheet(d, sheetOfLines(d, x), 'replace', o).def!; assert.deepEqual(back.rules, d.rules!.map(r => ({ ...r, reasons: [] })));
   assert.equal(linesFromSheet(d, [['Valid from', 'fee'], ['>= 2026-01-01', 1]], 'add', o).def!.rules![1].validFrom, undefined);
+});
+test('an editor that knows no dates leaves those of the rule', () => {
+  assert.deepEqual(keepDates({ lines: [] }, { lines: [1], validTo: '2026-03-31' }), { lines: [], validTo: '2026-03-31' }); assert.deepEqual(keepDates({ validTo: null }, { validTo: '2026-03-31' }), { validTo: null });
+  const same = { lines: [] }; assert.equal(keepDates(same, { lines: [1] }), same); assert.equal(keepDates(same, null), same); assert.equal(keepDates('text', { validTo: '2026-03-31' }), 'text');
 });

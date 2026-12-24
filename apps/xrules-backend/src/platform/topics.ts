@@ -13,6 +13,7 @@ import { assertProductNotLive } from './live-use.js';
 import { mayRunTests, rehearse } from './reach-out.js';
 import type { Run } from './scope.js';
 import { onRuleDay, withDateField } from './decision-day.js';
+import { assertInForce } from '../services/effective.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -230,6 +231,7 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
 
 // ---- Simulation in business terms: run the live version and the draft over the same data, then summarise
 async function runRuleDef(rule: any, definition: any, input: any, run: Run) {
+  assertInForce({ name: rule.name, definition });
   const { tryLocalExecutor, applyElseRow, shapeByHitPolicy, transformDefinitionForEngine, executeDmnLocally, powerWords } = await import('../services/execute.service.js');
   const r = { ...rule, definition };
   const { evaluateTable, usesGroupsOrReasons } = await import('../services/table-eval.js');

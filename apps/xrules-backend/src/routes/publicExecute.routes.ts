@@ -12,6 +12,7 @@ import { callsFrom, newRequestId } from '../platform/runner.js';
 import { keepRow, productIn, sampledTrace, underRecord } from '../platform/decision-record.js';
 import { enterCall } from '../platform/call-chain.js';
 import { onFlowDay, onRuleDay } from '../platform/decision-day.js';
+import { assertInForce } from '../services/effective.js';
 import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
 import { asRowError, atVersion, callerLineage, callerText, inMode, NotPublishedError, servedRule } from '../platform/served.js';
@@ -62,6 +63,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
   }
 }
 async function solveRow(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, startTime: number, call?: string) {
+  assertInForce(rule);
   const strategy = headers.strategy || rule.strategy || 'STANDARD';
   const fullContext = {
     ...callerContext(context),

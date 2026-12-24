@@ -1,7 +1,7 @@
 // The days a line of a table, or a whole rule, holds: validFrom and validTo in its content (2026-03-01, both days included; none = always).
 // They are read against the decision date of the run, so a case of last year is decided with the lines of last year. A line outside its days
 // is as if it were not in the table: it does not match, it is no Else line and no second match. The engine does the same (src/sim/table.rs).
-import { ValidationError } from '../utils/errors.js';
+import { AppError, ValidationError } from '../utils/errors.js';
 import { currentDay, dayOf } from './table-eval.js';
 
 export const DATES = ['validFrom', 'validTo'] as const;
@@ -55,5 +55,10 @@ export function assertDates(type: any, definition: any, what = '') {
   definition.rules.forEach((r: any, i: number) => { if (r && typeof r === 'object') clean(r, `${on}${on ? 'line' : 'Line'} ${i + 1}`, k => { delete r[k]; }); });
 }
 
-/** A rule that is called by itself outside its days. */
-export const daysText = (x: any, day: number): string => (isOver(x, day) ? `ended on ${shown(edge(x.validTo)!)}` : `starts on ${shown(edge(x.validFrom)!)}`);
+// ---------------------------------------------------------------- a whole rule
+const daysText = (x: any, day: number): string => (isOver(x, day) ? `ended on ${shown(edge(x.validTo)!)}` : `starts on ${shown(edge(x.validFrom)!)}`);
+/** Why a step does not run on the decision date, for its product: the product goes on without it. null = it runs. */
+export function outOfDays(definition: any): string | null { const day = currentDay(); if (inForce(definition, day)) return null; const s = daysText(definition, day); return s[0].toUpperCase() + s.slice(1); }
+/** A rule that is called by itself, by a caller, a flow or a script, outside its days: there is no other rule to go on with. */
+export class NotInForceError extends AppError { constructor(message: string) { super('NOT_IN_FORCE', message, 409); } }
+export function assertInForce(rule: { name?: string | null; definition?: any }) { const day = currentDay(); if (!inForce(rule.definition, day)) throw new NotInForceError(`${rule.name || 'This rule'} ${daysText(rule.definition, day)}`); }

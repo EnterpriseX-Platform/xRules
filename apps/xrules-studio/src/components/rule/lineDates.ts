@@ -21,6 +21,11 @@ export function withDates<T extends object>(line: T, from: string, to: string): 
   const { validFrom, validTo, ...rest } = line as T & Dated; void validFrom; void validTo;
   return { ...rest, ...(from && { validFrom: from }), ...(to && { validTo: to }) } as unknown as T;
 }
+/** An editor sends the whole content of a rule, some of them only what they know of it: the days of the rule stay as they are kept. */
+export function keepDates(now: any, held: any): any {
+  if (!now || typeof now !== 'object') return now; const kept = (['validFrom', 'validTo'] as const).filter(k => held?.[k] !== undefined && now[k] === undefined);
+  return kept.length ? { ...now, ...Object.fromEntries(kept.map(k => [k, held[k]])) } : now;
+}
 /** "from 2026-03-01 until 2026-03-31" */
 export const dateWords = (x: Dated | null | undefined): string => [x?.validFrom && `from ${dateText(x.validFrom)}`, x?.validTo && `until ${dateText(x.validTo)}`].filter(Boolean).join(' ');
 /** The same days compared as a text, '' for a line that always holds. */

@@ -8,7 +8,7 @@ import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, isNoting, notedAs, noting } from './table-eval.js';
-import { linesInForce } from './effective.js';
+import { assertInForce, linesInForce } from './effective.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, NotPublishedError, servedRule, StepFailedError } from '../platform/served.js';
@@ -393,6 +393,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
   const startTime = Date.now();
 
   try {
+    assertInForce(rule);
     let output: any;
 
     // 1) In-process executors for non-Rust rule kinds (AI Agent / Scorecard / Script / Lookup)
