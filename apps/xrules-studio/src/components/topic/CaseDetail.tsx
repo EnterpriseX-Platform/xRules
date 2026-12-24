@@ -61,7 +61,7 @@ function Failed({ k, label, trace, projectId, decisions, caseId }: { caseId: str
       <div className="text-[14px] font-semibold text-[#161616] break-words" title={k.path}>{label(k.path)}</div>
       <dl className="m-0 grid grid-cols-[72px_minmax(0,1fr)] gap-y-0.5 text-[14px]">
         <dt className="text-[#525252]">Expected</dt><dd className="m-0 tabular-nums break-words">{showValue(k.expected)}</dd>
-        <dt className="text-[#525252]">Got</dt><dd className="m-0 tabular-nums break-words text-[#da1e28] font-semibold">{showValue(k.got)}</dd>
+        {'got' in k && <><dt className="text-[#525252]">Got</dt><dd className="m-0 tabular-nums break-words text-[#da1e28] font-semibold">{showValue(k.got)}</dd></>}
         {trace.length > 0 && <><dt className="text-[#525252]">Set by</dt><dd className="m-0 break-words">{by.length ? by.map((t, i) => <span key={t.id}>{i ? ', ' : ''}<Link href={stepHref(projectId, t.id, decisions, t.lines?.[0], caseId)} className={linkCls}>{t.name}{t.lines?.length ? ` line ${t.lines[0]}` : ''}</Link></span>) : 'No step'}</dd></>}
       </dl>
     </div>
@@ -78,13 +78,14 @@ export function CaseDetail({ projectId, topicId, c, label, decisions }: { projec
         : <div className="text-[14px] text-[#161616]">{c.lastStatus === 'PASS' ? 'Every value matches' : 'Not run yet'}</div>}
       {notes.length > 0 && <ul className="m-0 p-0 list-none text-[13px] text-[#6f6f6f]">{notes.map((k, i) => <li key={i} className="py-0.5 break-words">{k.message}</li>)}</ul>}
       <StepList projectId={projectId} trace={trace} label={label} decisions={decisions} caseId={c.id} about={failed.map(k => k.path).filter(Boolean)} />
+      {c.inputHidden && <div className="text-[14px] text-[#525252]">Recorded decision: you may not see its data</div>}
       <div>
-        {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><SetRows projectId={projectId} decisions={decisions} caseId={c.id} trace={trace} label={label} rows={matched.map(k => [k.path || k.message, k.path ? k.got : 'matches'])} /></Fold>}
+        {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><SetRows projectId={projectId} decisions={decisions} caseId={c.id} trace={trace} label={label} rows={matched.map(k => [k.path || k.message, 'got' in k ? k.got : 'matches'])} /></Fold>}
         {inputs.length > 0 && <Fold title={`${inputs.length} input${inputs.length === 1 ? '' : 's'}`}><ValueRows label={label} rows={inputs.map(k => [k, readPath(c.input, k)])} /></Fold>}
         {/* before a case has run it still says what it expects */}
         {!failed.length && !matched.length && (c.expectations || []).some((e: any) => e?.path) && <Fold title="what it expects"><ValueRows label={label} rows={(c.expectations || []).filter((e: any) => e?.path).map((e: any) => [String(e.path).replace(/^\$\.?/, ''), e.value])} /></Fold>}
       </div>
-      <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className={`inline-block text-[14px] ${linkCls}`}>Open full explanation</Link>
+      {!c.inputHidden && <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className={`inline-block text-[14px] ${linkCls}`}>Open full explanation</Link>}
     </div>
   );
 }

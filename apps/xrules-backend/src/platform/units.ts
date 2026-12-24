@@ -25,6 +25,7 @@ import { reviewRequired, rollbackChanges } from '../services/governance.service.
 import { noteOf, said } from './move-notes.js';
 import { assertPlanStands, assertStillAhead, plannedAt, replacePlan, tellOfUnit, tooLate, type Waiting } from './go-live-plan.js';
 import { servingEnvironment } from './serving-env.js';
+import { withoutDecisions } from './decision-cases.js';
 
 const who = (u: AuthUser) => u.email || u.userId;
 export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
@@ -182,7 +183,7 @@ async function contentFor(projectId: string, unit: string, opts: { sharedOverrid
   const me = units.find(x => x.id === u.id); if (!me) throw new NotFoundError(`Unit ${u.id}`);
   const rules = new Map(P.rules.map(r => [r.id, r]));
   const caseTargets = [...(me.parts.topics || []).map(id => ['topic', id]), ...(me.parts.rules || []).map(id => ['rule', id])];
-  const cases = caseTargets.length ? await prisma.testCase.findMany({ where: { projectId, deletedAt: null, OR: caseTargets.map(([t, id]) => ({ targetType: t, targetId: id })) }, orderBy: { name: 'asc' } }) : [];
+  const cases = caseTargets.length ? withoutDecisions(await prisma.testCase.findMany({ where: { projectId, deletedAt: null, OR: caseTargets.map(([t, id]) => ({ targetType: t, targetId: id })) }, orderBy: { name: 'asc' } })) : [];   // a release goes to other installations
   const { materialize } = await import('./library.js');
   const ruleItem = (r: any) => {
     let definition = r.definition; const ref: any = r.libraryRef;

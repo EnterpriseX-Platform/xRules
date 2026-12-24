@@ -11,6 +11,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts, runArtifact } from './runner.js';
 import { runTopic } from './topic-run.js';
+import { withoutDecisions } from './decision-cases.js';
 
 
 const DESCRIBED: Record<string, string> = {
@@ -64,7 +65,7 @@ async function findExisting(projectId: string, topicId: string) {
 /** Request and response schemas of a topic, from its test cases and their answers. */
 export async function schemasFor(t: { id: string; name: string }) {
   const topicId = t.id;
-  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
+  const cases = withoutDecisions(await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } }));   // an example in the schema of an API is read by every caller
   const inputs = cases.map(c => c.input as any).filter(x => x && typeof x === 'object');
   const sample = inputs.slice(0, 200);   // every case's answer shapes the response schema
   const answers = [] as any[];

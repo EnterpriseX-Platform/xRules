@@ -13,6 +13,9 @@ import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TimePicker, fmtSec, rangeLabel, resolveRange, useBox } from '@/components/monitor/TimeRange';
 import { TraceDetail } from '@/components/monitor/TraceDetail';
+import { SaveDecisions } from '@/components/monitor/SaveDecisions';
+import { savable } from '@/lib/save-decisions';
+import { useCan } from '@/lib/perms';
 import { CompareRuns } from '@/components/simulation/CompareRuns';
 
 const KEYS: { key: string; label: string }[] = [
@@ -66,6 +69,8 @@ function Traces({ projectId }: { projectId: string }) {
   const search = () => { if (textIn.trim() !== v.text) go({}); };
   const outcomes: string[] = Array.from(new Set<string>((res?.breakdown?.outcome || []).map((x: any) => x.value)));
   const chips = [...Object.entries(v.inc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: false }))), ...Object.entries(v.exc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: true })))];
+  // decisions of one project, read from its own store: those can be saved to work with
+  const can = useCan({ projectId }); const [saveAs, setSaveAs] = useState<'set' | 'cases' | null>(null); const toSave = isOwn(projectId) && !v.source ? savable(res?.rows || []) : [];
   const rows: any[] = res?.rows || []; const cols = ['Product', ...traceColumns(rows, !!v.open).filter(c => c !== 'Product' && c !== 'Time'), 'Time'];
   const errorRate = res?.total ? `${((res.errors / res.total) * 100).toFixed(1)}%` : '0%';
   // a rule called by itself answers for no product: it goes by its own name
@@ -80,7 +85,9 @@ function Traces({ projectId }: { projectId: string }) {
     <div className="page-pad">
       <PageHead title="Decision traces" tab={v.charts ? 'charts' : 'decisions'} onTab={k => go({ charts: k === 'charts' })} tabs={[{ key: 'decisions', label: 'Decisions' }, { key: 'charts', label: 'Charts' }]}
         actions={live && <Btn kind="tertiary" aria-pressed onClick={() => setLive(false)}>Stop live</Btn>}
-        more={[{ label: 'Live: read again every 5 seconds', hidden: live, onClick: () => setLive(true) }, { label: 'Refresh', onClick: () => setTick(t => t + 1) }, { label: 'Compare simulation runs', href: isOwn(projectId) ? `/p/${projectId}/simulations/compare` : '/monitor/explore?tab=compare' }]} />
+        more={[{ label: 'Live: read again every 5 seconds', hidden: live, onClick: () => setLive(true) }, { label: 'Refresh', onClick: () => setTick(t => t + 1) }, { label: 'Save as data set', hidden: !toSave.length || !can('data'), onClick: () => setSaveAs('set') }, { label: 'Save as test cases', hidden: !toSave.length || !can('products'), onClick: () => setSaveAs('cases') }, { label: 'Compare simulation runs', href: isOwn(projectId) ? `/p/${projectId}/simulations/compare` : '/monitor/explore?tab=compare' }]} />
+
+      {saveAs && <SaveDecisions projectId={projectId} as={saveAs} rows={toSave} from={body.from} to={body.to} outcomes={v.inc.outcome || []} reasons={v.inc.reason || []} open={v.open?.id} onClose={() => setSaveAs(null)} />}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
         {/* Enter or leaving the box searches */}

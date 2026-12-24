@@ -14,6 +14,7 @@ import { assertEditAny, RULE_AREAS } from '../services/edit-any.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptNote } from './product-live.js';
+import { withoutDecisions } from './decision-cases.js';
 
 export interface Term { term: string; path: string; type: string; values: string[] }
 type Operand = { kind: 'term'; term: string; path: string } | { kind: 'value'; value: any } | { kind: 'list'; values: any[] };
@@ -207,7 +208,7 @@ export async function suggest(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const known = new Set((await terms(p.id)).map(t => t.path));
   const samples = [
-    ...(await prisma.testCase.findMany({ where: { projectId: p.id }, take: 50, select: { input: true } })).map(x => x.input),
+    ...withoutDecisions(await prisma.testCase.findMany({ where: { projectId: p.id }, take: 50, select: { input: true, source: true } })).map(x => x.input),   // the example is a value of the request
     ...(await prisma.execution.findMany({ where: { OR: [{ flow: { projectId: p.id } }, { projectId: p.id }], ...(await (await import('../services/view.js')).runsSeen([p.id], user)) }, take: 50, orderBy: { createdAt: 'desc' }, select: { input: true } })).map(x => x.input),
   ];
   const paths = new Map<string, any>();

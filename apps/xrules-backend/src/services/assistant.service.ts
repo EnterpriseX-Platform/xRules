@@ -90,9 +90,10 @@ export async function task(
   if (data.task === 'explain_case') {
     const q = String(data.text || '').trim();
     if (!q) throw new ValidationError('Type the case name, for example New12');
-    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, name: true, input: true, lastResult: true } });
+    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, name: true, input: true, lastResult: true, source: true } });
     const c = cases.find(x => x.name.toLowerCase() === q.toLowerCase()) || cases.find(x => x.name.toLowerCase().includes(q.toLowerCase()));
     if (!c) throw new ValidationError(`No case named '${q}' in this product`);
+    if ((await import('../platform/decision-cases.js')).fromDecision(c)) throw new ValidationError('This case holds a recorded decision, and those are not sent to the AI model');
     const { runTopic } = await import('../platform/topic-run.js'); const { rehearse } = await import('../platform/reach-out.js');
     const r = await rehearse(left, () => runTopic(t.id, c.input || {}, { run: { projectId: t.projectId, userId: user.userId } }));   // looking at a case sends nothing
     const failed = (((c.lastResult as any)?.checks) || []).filter((x: any) => !x.ok).map((x: any) => x.message);

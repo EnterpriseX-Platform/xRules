@@ -265,7 +265,7 @@ export async function adopt(id: string, data: { topicId: string; version: number
   const t = await prisma.topic.findUnique({ where: { id: data.topicId } });
   const next = lib.materialize(ref.type, { definition: v.definition, version: v.version }, r.mode === 'extend' ? r.diff : undefined, t?.product || '').definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = await dryRunTopic(data.topicId, { [ref.id]: next }, user.userId);
+  const cases = await dryRunTopic(data.topicId, { [ref.id]: next }, user);
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { adopted: false, version: v.version, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks.filter(x => !x.ok).map(x => x.message) })) };
   const waits = await lib.takeVersion(ref, { ...r, pin: v.version }, next);

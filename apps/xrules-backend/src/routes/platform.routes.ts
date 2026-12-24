@@ -207,7 +207,7 @@ r.post('/sim-runs/files', authMiddleware, h(async req => (await SIM()).fileStart
 r.post('/sim-runs/files/:id/part', authMiddleware, h(async req => (await SIM()).filePart(req.params.id, req.body, req.user)));
 r.post('/sim-runs/files/:id/done', authMiddleware, h(async req => (await SIM()).fileDone(req.params.id, req.user)));
 r.post('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.body?.projectId), String(req.body?.source?.dataset || ''), req.user, req.body?.source)));
-r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await SIM()).scaleDataset(req.body, req.user), 201));
+r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await import('../platform/decision-sets.js')).scaleSet(req.body, req.user), 201));
 r.get('/sim-runs/:id', authMiddleware, h(async req => (await SIM()).get(req.params.id, req.user)));
 r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad', req.query.vs ? Number(req.query.vs) : undefined)));
 r.post('/sim-runs/:id/:action(pause|resume|cancel)', authMiddleware, h(async req => (await SIM()).setStatus(req.params.id, req.params.action, req.user)));

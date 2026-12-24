@@ -322,20 +322,21 @@ export async function importCases(data: { projectId?: string; topicId?: string; 
   targetId ||= p.id;
   const gone = data.replace ? await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true } }) : [];
   if (gone.length) await (await import('./testing.js')).stampCases(gone.map(c => c.id), user, true);
-  const out = await writeCases({ projectId: p.id, targetType, targetId, rows: data.rows });
+  const out = await writeCases({ projectId: p.id, targetType, targetId, rows: (data.rows || []).map(({ name, input, expected }) => ({ name, input, expected })) });   // where a case comes from is not for the sender to say
   await (await import('../services/governance.service.js')).audit(p.id, user, 'case.import', targetType, targetId, { ...out, removed: gone.length });
   return out;
 }
 /** The cases themselves, without the check: for a project that is being filled by the system (template, import). */
-export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any> }[] }) {
-  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true } });
-  const { NOT_RUN } = await import('./testing.js'); let created = 0, updated = 0;
+export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any>; /** the recorded decision it is made from (decision-cases.ts) */ source?: any }[] }) {
+  const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true, source: true } });
+  const { NOT_RUN } = await import('./testing.js'); const mark = await (await import('./decision-cases.js')).markFor(targetType, targetId); let created = 0, updated = 0;
   for (const [i, row] of (rows || []).entries()) {
     const name = String(row.name || `Case ${i + 1}`).trim().slice(0, 200);
-    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value }));
-    const hit = existing.find(e => e.name === name);
-    if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, ...NOT_RUN } }); updated++; }
-    else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any } }); created++; }
+    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value })); const source = row.source ?? mark(row.input);
+    // a recorded decision that has a case is that case, whatever it is called by now
+    const its = row.source ? existing.filter(e => (e.source as any)?.executionId === row.source.executionId) : []; const hit = its.find(e => e.name === name) ?? its[0] ?? existing.find(e => e.name === name);
+    if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, ...NOT_RUN, ...(source && { source }) } }); updated++; }
+    else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any, ...(source && { source }) } }); created++; }
   }
   return { created, updated };
 }

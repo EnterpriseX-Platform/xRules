@@ -38,7 +38,8 @@ export default function WhyPage() {
   const go = (q: Record<string, string>) => router.replace(`/p/${projectId}/why?${new URLSearchParams({ topic: topicId, ...q }).toString()}`, { scroll: false });
   const { data: topic, error: topicErr } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });
   const { label } = useTerms(projectId);
-  const { data: cases = [], isFetched: casesRead } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`).then(r => { ((globalThis as any).__xrCases ||= {})[topicId] = r; return r; }), enabled: !!topicId });
+  const { data: every = [], isFetched: casesRead } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`).then(r => { ((globalThis as any).__xrCases ||= {})[topicId] = r; return r; }), enabled: !!topicId });
+  const cases = (every as any[]).filter(c => !c.inputHidden);   // a recorded decision this person may not read: there is nothing to explain it with
   const [q, setQ] = useState(''); const [mode, setMode] = useState<'case' | 'paste'>('case'); const [paste, setPaste] = useState(''); const [pasteErr, setPasteErr] = useState<string | null>(null);
   // pasted data stands for itself: the case of the address is not shown beside it
   const [pasted, setPasted] = useState(false); const [listed, setListed] = useState(false);
