@@ -62,6 +62,42 @@ jobs:
         working-directory: apps/xrules-studio
         run: npm run build
 
+  # ---------- Migrations: "migrate deploy" makes the database that schema.prisma describes ----------
+  migrations:
+    name: Database migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: xrules
+          POSTGRES_PASSWORD: xrules_secret
+          POSTGRES_DB: xrulesdb
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgresql://xrules:xrules_secret@localhost:5432/xrulesdb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install
+        run: npm install
+      - name: Migrate an empty database
+        working-directory: apps/xrules-backend
+        run: npx prisma migrate deploy
+      # exit code 2 = a migration is missing or says something else than schema.prisma; the differences are printed
+      - name: Compare it with schema.prisma
+        working-directory: apps/xrules-backend
+        run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
   # ---------- Unit tests: backend + studio ----------
   unit:
     name: Unit tests (${{ matrix.app }})
