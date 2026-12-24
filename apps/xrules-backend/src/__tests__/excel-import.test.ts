@@ -190,7 +190,13 @@ test('a workbook is measured before it is opened, whatever it says of itself', a
   const wide = await book({ T: [['Age', 'Result'], ['< 20', 'x']] }); const at = wide.indexOf('PK\x01\x02', 0, 'latin1'); assert.match(await workbookText(wide, 'x.xlsx'), /< 20/);
   wide.writeUInt32LE(wide.readUInt32LE(at + 42) + 1, at + 42); await assert.rejects(workbookText(wide, 'x.xlsx'), /could not be opened/, 'a part that is not where the list says');
   await assert.rejects(workbookText(await merged('A5:CV5000'), 'x.xlsx'), /too large/, 'cells that are only merged count too');
-  await assert.rejects(workbookText(Buffer.from('a,b\n' + ',,,,\n'.repeat(60_000)), 'x.csv'), /too large/); await assert.rejects(workbookText(await book({ T: [['Age', 'Result'], ['< 20', 'x'], ...Array(11_000).fill([]), ['far', 'away']] }), 'x.xlsx'), /has a value in A11003/);
+  await assert.rejects(workbookText(Buffer.from('a,b\n' + ',,,,\n'.repeat(60_000)), 'x.csv'), /too large/); await assert.rejects(workbookText(await book({ T: [['Age', 'Result'], ['< 20', 'x'], ...Array(41_000).fill([]), ['far', 'away']] }), 'x.xlsx'), /has a value in A41003/);
+});
+
+test('a table of 20,000 lines is read whole', async () => {
+  const lines = Array.from({ length: 19_990 }, (_, i) => [`B${i}`, `>= ${i % 900}`, i % 100]); const t = performance.now();
+  const p = await plan({ Rates: [['IF', 'IF', 'THEN'], ['Branch', 'Score', 'Rate'], ...lines] }); const ms = performance.now() - t; console.log(`# 20,000 lines from Excel: ${ms.toFixed(0)} ms`);
+  assert.equal(p.tables[0].lines, lines.length); assert.equal(answer(p, { Branch: 'B19989', Score: 900 }).Rate, 89); assert.ok(ms < 30_000, `${ms.toFixed(0)} ms`);
 });
 
 test('odd workbooks: tables beside and under each other, two rows of names, grids, hidden rows', async () => {

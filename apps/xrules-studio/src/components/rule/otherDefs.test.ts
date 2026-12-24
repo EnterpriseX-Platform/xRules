@@ -77,3 +77,13 @@ test('an import keeps codes as text and the key, and shows what it changes', () 
   assert.throws(() => L.fromSheet(look(), [['a']]), /no rows/); assert.throws(() => L.fromSheet(look(), [['a', 'a'], [1, 2]]), /twice/); assert.throws(() => L.fromJson(look(), '{'), /valid JSON/); assert.throws(() => L.fromJson(look(), '[]'), /no rows/);
   const j = L.fromJson(look(), '[{"x":1},{"x":2,"y":"b"}]'); assert.equal(j.primaryKey, 'x'); assert.deepEqual(j.columns!.map(c => c.name), ['x', 'y']);
 });
+
+test('a large tree is shown a few levels deep and opens one question at a time', () => {
+  const grow = (d: number): any => (d ? { type: 'if', conditions: [{ field: 'x', op: '>', value: d }], then: grow(d - 1), else: grow(d - 1) } : { type: 'then', outputs: { a: 1 } });
+  assert.equal(T.closedAtFirst(grow(5)).size, 0); assert.equal(T.closedAtFirst(null).size, 0);
+  const big = grow(11), closed = T.closedAtFirst(big), rows = T.treeRows(big, closed); assert.ok(rows.length > 50 && rows.length <= T.TREE_ROWS, `${rows.length} rows`);
+  const at = rows.find(r => closed.has(r.key))!; const next = new Set(closed); next.delete(at.key); assert.equal(T.treeRows(big, next).length, rows.length + 2);
+  // a long ladder of questions has two rows on each level
+  let ladder: any = { type: 'then', outputs: {} }; for (let i = 0; i < 400; i++) ladder = { type: 'if', conditions: [], then: { type: 'then', outputs: {} }, else: ladder };
+  assert.ok(T.treeRows(ladder, T.closedAtFirst(ladder)).length <= T.TREE_ROWS);
+});

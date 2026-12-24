@@ -44,6 +44,16 @@ export function treeRows(root: TreeNode | null | undefined, closed: Set<string> 
   return out;
 }
 
+/** More rows than this at once are too many to read, and slow to draw: a larger tree opens one question at a time. */
+export const TREE_ROWS = 200;
+/** The questions closed when a tree is first shown: none of a small one; of a large one those below the levels that fit. */
+export function closedAtFirst(root: TreeNode | null | undefined): Set<string> {
+  const rows = treeRows(root); if (rows.length <= TREE_ROWS) return new Set();
+  const at: number[] = []; rows.forEach(r => { at[r.depth] = (at[r.depth] || 0) + 1; });
+  let shown = 0, depth = 0; while (depth < at.length && shown + at[depth] <= TREE_ROWS) shown += at[depth++];
+  return new Set(rows.filter(r => r.depth >= Math.max(1, depth - 1) && isQuestion(r.node)).map(r => r.key));
+}
+
 const num = (v: any) => (v !== '' && v !== null && v !== undefined && !/^-?0\d/.test(String(v)) && /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 }) : String(v ?? ''));
 export function condWords(c: Cond, label: (p: string) => string): string {
   const o = TREE_OPS.find(x => x.op === String(c.op || '=').toUpperCase()); const f = c.field ? label(c.field) : 'choose a field';

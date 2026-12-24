@@ -2,7 +2,7 @@
 // Decision tree as an outline: one row per question and per answer, indented under the question it follows from, with
 // Yes or No before it. Pressing a row opens it for changes right there. The rows the open case goes through are marked.
 //   { root } where a node is { type: 'if', conditions, orGroups, then, else } or an answer { type: 'then', outputs }
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Select } from '@/components/ui/Select';
 import { toastRemoved } from '@/lib/listRemove';
@@ -14,7 +14,7 @@ import { BOXED, EditText } from './EditText';
 import { MenuButton } from './MenuButton';
 import { isNumText, readValue, setAt, valueText, without } from './plainValue';
 import { Locked, useReadOnly } from './ReadOnly';
-import { answerNames, condValue, isQuestion, keyOf, needsNumber, newAnswer, newCond, newQuestion, nodeAt, nodeWords, pathOf, putNode, setNode, TREE_OPS, treeRows, type Cond, type Path, type TreeNode } from './treeDef';
+import { answerNames, closedAtFirst, condValue, isQuestion, keyOf, needsNumber, newAnswer, newCond, newQuestion, nodeAt, nodeWords, pathOf, putNode, setNode, TREE_OPS, TREE_ROWS, treeRows, type Cond, type Path, type TreeNode } from './treeDef';
 import { useOpenCase, useOpenRule } from './useOpenCase';
 import { ValueCombo } from './ValueCombo';
 import { ValuesFrom } from './ValuesFrom';
@@ -26,9 +26,11 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
   const [def, setDef] = useState<any>(() => ({ ...(definition || {}), root: definition?.root || newQuestion() })); const latest = useRef(def);
   const root: TreeNode = def.root;
   const put = (r: TreeNode) => { const d = { ...latest.current, root: r }; latest.current = d; setDef(d); onChange(d); };
-  const [closed, setClosed] = useState<Set<string>>(() => new Set()); const [open, setOpen] = useState<string | null>(definition?.root ? null : '-');
+  const [closed, setClosed] = useState<Set<string>>(() => closedAtFirst(definition?.root)); const [open, setOpen] = useState<string | null>(definition?.root ? null : '-');
   const rows = treeRows(root, closed); const all = useMemo(() => treeRows(root), [root]);
   const oc = useOpenCase(topicId, ruleId); const path = useMemo(() => (oc.open ? pathOf(root, p => readPath(oc.values, p)) : new Set<string>()), [root, oc.open, oc.values]);
+  // the way the open case goes is never behind a closed question
+  useEffect(() => { if (path.size) setClosed(c => (Array.from(path).some(k => c.has(k)) ? new Set(Array.from(c).filter(k => !path.has(k))) : c)); }, [oc.open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (at: Path, node: TreeNode) => put(setNode(latest.current.root, at, node));
   const add = (at: Path, node: TreeNode) => { set(at, node); setOpen(keyOf(at)); setTimeout(() => document.querySelector<HTMLElement>(`[data-node="${keyOf(at)}"] [data-editor] input`)?.focus(), 60); };
@@ -51,7 +53,7 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
       <div className="edit-bar">
         <span className="flex-1 min-w-0 truncate text-[14px] text-[#525252] tabular-nums">{questions} question{questions === 1 ? '' : 's'}, {answers} answer{answers === 1 ? '' : 's'}{empty ? `, ${empty} without an answer` : ''}</span>
         <ValuesFrom oc={oc} />
-        {foldable.length > 0 && <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setClosed(closed.size ? new Set() : new Set(foldable))}>{closed.size ? 'Open all' : 'Close all'}</button>}
+        {foldable.length > 0 && !(all.length > TREE_ROWS * 5 && closed.size) && <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setClosed(closed.size ? new Set() : new Set(foldable))}>{closed.size ? 'Open all' : 'Close all'}</button>}
       </div>
       <ul className="m-0 p-0 list-none rounded-lg bg-white border border-[#e0e0e0] text-[14px] text-[#161616]">
         {rows.map((r, i) => { const { node, key } = r; const q = isQuestion(node); const on = path.has(key); const branch = r.depth ? (r.path[r.depth - 1] === 'then' ? 'Yes' : 'No') : '';

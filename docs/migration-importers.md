@@ -41,7 +41,7 @@ API (tenant-scoped, signed in): `/migrate/...`.
   In a file of old decisions a cell that cannot be read stops the file, and the message names the cell. So do two columns with one name that hold different values.
 - A file of old decisions, for a comparison or for a run beside the old system, is read with the words of the project (`casesIn`). A title that is a word of the project (capitals, spaces and the way its sign is written aside) takes the path of that word, and no other title gets it.
   Where it cannot be told which column a word is, such as "Income (%)" in the file and only "Income" in the project, the file is stopped and the columns are named. A path behind the title, `Income (%) [Income]`, settles it. An answer keeps the name it has in the file.
-- Limits: 60 sheets, 5,000 rows in a sheet, 120 columns, 250,000 cells (merged ones count), 20 MB unpacked. They are checked before the workbook is opened.
+- Limits: 60 sheets, 20,000 rows in a sheet, 120 columns, 250,000 cells (merged ones count), 20 MB unpacked. They are checked before the workbook is opened.
 - `.csv` may use a comma, a semicolon or a tab, in UTF-8, UTF-16 or the Thai code page of Excel.
 
 ## Adding an importer

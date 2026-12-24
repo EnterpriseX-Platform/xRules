@@ -17,7 +17,7 @@ export type Role = 'if' | 'then' | 'note' | 'skip';
 /** What the reader made of a table, for the person who checks it: `sure` is false where the role of the column was guessed. */
 export type TableRead = { key: string; name: string; sheet: string; at: number; lines: number; hitPolicy: string; columns: { title: string; path: string; role: Role; sure: boolean; sample: string }[] };
 const MARK = '{"workbook":';
-const LIMIT = { bytes: 20 * 1024 * 1024, sheets: 60, rows: 5000, columns: 120, cells: 250_000, merges: 5000 };
+const LIMIT = { bytes: 20 * 1024 * 1024, sheets: 60, rows: 20_000, columns: 120, cells: 250_000, merges: 5000 };
 const ERROR = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NULL!|NUM!|SPILL!|CALC!|FIELD!|BLOCKED!|CONNECT!|BUSY!|UNKNOWN!|GETTING_DATA|EXTERNAL!|DATA!|PYTHON!)$/;
 
 // ---- the file
