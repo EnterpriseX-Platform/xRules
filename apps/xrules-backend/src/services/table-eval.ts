@@ -538,6 +538,13 @@ export function rowMatches(def: any, row: any, input: any): boolean {
 const cellUsesFormula = (c: any) => { if (typeof c !== 'string') return false; const m = c.trim().match(/^(>=|<=|!=|>|<|=)\s*(.*)$/); return !!m && (isFormulaArg(m[2].replace(/\^/g, ' '), m[1]) || !!relDate(m[2]) || (['>', '>=', '<', '<='].includes(m[1]) && /^\d{8}$/.test(m[2].trim()))); };
 /** A line value that is a formula or a date only this evaluator understands. */
 export const usesFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some(cellUsesFormula) || (Array.isArray(r?.or) && r.or.some((g: any) => Object.values(g?.when || {}).some(cellUsesFormula))));
+/** A condition with a power ("= monthly income ^ 2"): the one formula of words that a plain table works out. Asked for every request: kept with the lines. */
+const POWER = new WeakMap<object, boolean>();
+export function usesPower(def: any): boolean {
+  const lines = def?.rules; if (!Array.isArray(lines)) return false; let p = POWER.get(lines);
+  if (p === undefined) POWER.set(lines, p = lines.some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && c.includes('^'))));
+  return p;
+}
 /** Lists, aggregates, per-item tables and value-set groups run only in this evaluator. */
 export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all|count):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
 /** A result cell that is a word or formula rather than a plain value (or quoted text). */
@@ -620,9 +627,10 @@ export function expandForEngine(def: any): any[] {
 }
 
 /** Run the whole table here. Hit policies as the studio names them: FIRST_MATCH · STANDARD · ARRAY · EVALUATE_ALL. */
-export function evaluateTable(def: any, input: any, catalogue: Reason[] = []): any {
+/** words: the names of a plain table's conditions, which has no catalogue; its results are read without them. */
+export function evaluateTable(def: any, input: any, catalogue: Reason[] = [], words?: ProjectCtx['words']): any {
   const prev = { CTX, ROOT, FRAMES, FIRED, SEEN };
-  CTX = (catalogue as any)?.project || null; ROOT = input; FRAMES = []; FIRED = []; SEEN = new Map();
+  CTX = (catalogue as any)?.project || (words?.length ? { aggs: {}, sets: {}, words } : null); ROOT = input; FRAMES = []; FIRED = []; SEEN = new Map();
   try { return evaluateIn(def, input, catalogue); } finally { ({ CTX, ROOT, FRAMES, FIRED, SEEN } = prev); }
 }
 const ELSE = new WeakMap<object, { row: any }>();
@@ -637,7 +645,9 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const elseRow = elseOf(rows);
   // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone);
   // in the Else row of a plain table (strict, see plainTable) it is null, as after an engine answer
-  const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) { if (def?.strict && r === elseRow) o[n] = null; return; } o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
+  const bare = def?.strict && CTX;
+  const value = (r: any) => { if (!bare) return valueOf(r); const was = CTX; CTX = null; try { return valueOf(r); } finally { CTX = was; } };
+  const valueOf = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) { if (def?.strict && r === elseRow) o[n] = null; return; } o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
   const per = def?.perItem?.list ? String(def.perItem.list).replace(/(\[\])?$/, '[]') : '';
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];

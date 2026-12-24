@@ -3,12 +3,20 @@
 import { colName, type Line, type TableDef } from './tableDef';
 
 export type LineSave = {
-  /** the table the edit was made from */ from: { inputs: string[]; outputs: string[]; lines: number };
+  /** the table the edit was made from */ from: { inputs: string[]; outputs: string[]; lines: number; /** when the rule was last saved, as far as the screen knows */ at?: string };
   /** everything but the lines */ rest: Record<string, any>;
   remove: string[];
   /** a line in place of the one with its id; with `after`, a new line under that one (null: at the top) */
   put: { line: Line; after?: string | null }[];
 };
+/** The same definition, whatever the order its parts are kept in (the database has an order of its own). */
+export function sameValue(a: any, b: any): boolean {
+  if (a === b) return true; if (a == null || b == null) return a == null && b == null;
+  if (typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  const keys = (o: any) => Object.keys(o).filter(k => o[k] !== undefined); const ks = keys(a);
+  return ks.length === keys(b).length && ks.every(k => b[k] !== undefined && sameValue(a[k], b[k]));
+}
 /** From this many lines on. Under it the whole table is small enough to send. */
 export const LONG = 200;
 

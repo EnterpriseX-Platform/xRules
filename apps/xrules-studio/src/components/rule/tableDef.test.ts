@@ -217,3 +217,8 @@ test('first match: a ladder of limits is no finding, a line that is never reache
   assert.equal(of('UNIQUE', ['-', '>= 600'], ['-', '>= 720']).filter(x => x.kind === 'overlap').length, 1);
   assert.deepEqual(of('COLLECT', ['-', '>= 600'], ['-', '>= 720']), []);
 });
+
+test('a day in a new result column is a day, not a division', () => {
+  const r = linesFromSheet({ hitPolicy: 'FIRST', inputs: [{ name: 'age', type: 'number' }], outputs: [], rules: [] } as any, [['age', 'Until'], ['> 5', '31/12/2026'], ['> 1', '2026-01-31']], 'add', { label: (x: string) => x, terms: [], made: { Until: 'until' }, kinds: { Until: 'date' }, sides: { Until: 'outputs' } }).def!;
+  assert.deepEqual(r.rules!.map(l => l.outputs), [['2026-12-31'], ['2026-01-31']]);
+});

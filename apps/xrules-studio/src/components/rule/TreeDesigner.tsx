@@ -33,7 +33,8 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
   useEffect(() => { if (path.size) setClosed(c => (Array.from(path).some(k => c.has(k)) ? new Set(Array.from(c).filter(k => !path.has(k))) : c)); }, [oc.open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (at: Path, node: TreeNode) => put(setNode(latest.current.root, at, node));
-  const add = (at: Path, node: TreeNode) => { set(at, node); setOpen(keyOf(at)); setTimeout(() => document.querySelector<HTMLElement>(`[data-node="${keyOf(at)}"] [data-editor] input`)?.focus(), 60); };
+  // what is added is seen, also at a place that was closed
+  const add = (at: Path, node: TreeNode) => { set(at, node); setClosed(c => { if (!c.has(keyOf(at))) return c; const n = new Set(c); n.delete(keyOf(at)); return n; }); setOpen(keyOf(at)); setTimeout(() => document.querySelector<HTMLElement>(`[data-node="${keyOf(at)}"] [data-editor] input`)?.focus(), 60); };
   const remove = (at: Path) => {
     const node = nodeAt(latest.current.root, at); if (!node) return; const under = treeRows(node).filter(r => r.node).length - 1; setOpen(null);
     (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);

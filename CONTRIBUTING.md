@@ -18,7 +18,7 @@ This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). By particip
 ## Development setup
 
 ```bash
-# Prerequisites: Node 20+, Rust 1.75+, Docker, Postgres
+# Prerequisites: Node 20+, Rust 1.93.1 (rustup takes it from apps/xrules-engine/rust-toolchain.toml), Docker, Postgres
 git clone https://github.com/hacka/xrules.git
 cd xrules
 

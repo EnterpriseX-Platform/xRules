@@ -232,3 +232,52 @@ test('a planned go-live is kept when another unit of the environment is watched,
   assert.equal(at['scorecard:gone'].releaseId, undefined); assert.equal(at['scorecard:gone'].missed.releaseId, 'nowhere'); assert.match(at['scorecard:gone'].missed.message, /release/i);
   assert.ok(db('auditLog').some(a => a.action === 'unit.activate.failed'));
 });
+
+const units1 = () => get('environment', 'live').overrides.units;
+const minutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString();
+const plan = (unit: string, releaseId: string, o: any = {}) => ({ history: [], scheduled: { unit, releaseId, at: minutes(-1), approverId: 'ops', approvedBy: 'ops' }, ...o });
+/** Something that happens just before the first save of the environment `after` saves from now. */
+const between = async (does: () => void, run: () => Promise<any>, after = 0) => { const real = any.environment.updateMany; let n = 0; any.environment.updateMany = async (a: any) => { if (n++ === after) does(); return real(a); }; try { return await run(); } finally { any.environment.updateMany = real; } };
+
+test('what somebody else saves in an environment while a release goes live stays', async () => {
+  release('R1'); release('R2'); env('live', 'Live', { overrides: { units: { 'scorecard:a': plan('scorecard:a', 'R2', { releaseId: 'R1' }) } } });
+  const other = () => { const e = get('environment', 'live'); e.overrides.units['scorecard:b'] = { releaseId: 'R1', history: [] }; e.overrides.values = { rate: { value: 7 } }; e.updatedAt = new Date(+new Date(e.updatedAt) + 5); };
+  // 0: the plan is taken, 1: the switch, 2: the watch is started
+  for (const at of [0, 1, 2]) { const e = get('environment', 'live'); e.overrides = { units: { 'scorecard:a': plan('scorecard:a', 'R2', { releaseId: 'R1' }) } };
+    await between(other, () => units.checkWatches(), at);
+    assert.equal(units1()['scorecard:b']?.releaseId, 'R1', `save ${at}`); assert.equal(get('environment', 'live').overrides.values.rate.value, 7);
+    assert.equal(units1()['scorecard:a'].releaseId, 'R2'); assert.equal(units1()['scorecard:a'].watch.releaseId, 'R2'); assert.equal(units1()['scorecard:a'].history.length, 1); }
+  await between(other, () => units.setEnvValues({ projectId: 'p1', env: 'Live', values: [{ key: 'cap', value: 5 }] }, P.ops)); assert.deepEqual(Object.keys(get('environment', 'live').overrides.values).sort(), ['cap', 'rate']);
+});
+test('a planned go-live is taken once, and is still there when the database fails half way', async () => {
+  release('R1'); release('R2'); env('live', 'Live', { overrides: { units: { 'scorecard:a': plan('scorecard:a', 'R2', { releaseId: 'R1' }) } } });
+  const real = any.environment.updateMany; let n = 0; any.environment.updateMany = async (a: any) => { if (n++) throw new Error('no connection'); return real(a); };
+  try { await units.checkWatches(); } finally { any.environment.updateMany = real; }
+  assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.equal(units1()['scorecard:a'].scheduled.releaseId, 'R2');
+  await units.checkWatches(); assert.equal(units1()['scorecard:a'].releaseId, 'R1');   // taken a moment ago: another copy may be at it
+  units1()['scorecard:a'].scheduled.takenUntil = minutes(-1);
+  await Promise.all([units.checkWatches(), units.checkWatches()]); const a = units1()['scorecard:a'];
+  assert.equal(a.releaseId, 'R2'); assert.equal(a.scheduled, undefined); assert.equal(a.missed, undefined); assert.equal(a.history.length, 1); assert.equal(db('auditLog').filter(x => x.action === 'unit.activate').length, 1);
+});
+test('a release that runs for some calls and could not go live for all is told', async () => {
+  release('R1'); env('live', 'Live', { overrides: { units: { 'scorecard:a': plan('scorecard:a', 'nowhere', { releaseId: 'R1', canary: { releaseId: 'nowhere', percent: 10 } }) } } });
+  await units.checkWatches(); assert.equal(units1()['scorecard:a'].missed.releaseId, 'nowhere'); assert.equal(units1()['scorecard:a'].scheduled, undefined); assert.equal(units1()['scorecard:a'].canary.percent, 10);
+});
+test('a roll back that fails is told, and the units after it still get their turn', async () => {
+  release('R1'); release('R2');
+  const watch = { releaseId: 'R2', since: minutes(-5), until: minutes(20), autoRollback: true, by: 'ops', alerts: [] };
+  env('live', 'Live', { overrides: { units: { 'scorecard:a': { releaseId: 'R2', history: [{ releaseId: 'gone' }, { releaseId: 'R2' }], watch }, 'scorecard:z': plan('scorecard:z', 'R2') } } });
+  for (let i = 0; i < 25; i++) db('execution').push({ id: `x${i}`, environment: 'Live', targetType: 'release', lineage: { releaseId: 'R2' }, status: 'FAILED', duration: 5, output: null, createdAt: new Date() });
+  await units.checkWatches(); await units.checkWatches(); const a = units1()['scorecard:a'];
+  assert.equal(a.releaseId, 'R2'); assert.equal(a.watch.alerts.filter((x: any) => x.kind === 'rollback' && /could not be rolled back/.test(x.message)).length, 1); assert.equal(units1()['scorecard:z'].releaseId, 'R2');
+  assert.equal(db('auditLog').filter(x => x.action === 'unit.auto-rollback.failed').length, 1);
+  // with a release to go back to, it goes back
+  a.history[0].releaseId = 'R1'; await units.checkWatches(); assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.equal(units1()['scorecard:a'].watch, null);
+});
+test('the lines of an edit are put into the table as it is now, and the answer says when that is not the one they were made from', async () => {
+  const line = (id: string, out: number) => ({ id, inputs: [`= ${id}`], outputs: [out] }); const def = { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }] };
+  rule('tbl', { type: 'DECISION_TABLE', status: 'DRAFT', topicId: null, definition: { ...def, rules: [line('a', 1), line('b', 4)] } }); const at = new Date(get('rule', 'tbl').updatedAt);
+  const save = (from: any) => rules.updateRule('tbl', { definition_lines: { from: { inputs: ['x'], outputs: ['r'], lines: 2, ...from }, rest: def, remove: [], put: [{ line: line('a', 2) }] } } as any, P.admin) as Promise<any>;
+  const now = await save({ at: at.toISOString() }); assert.equal(now.changedSince, undefined); assert.deepEqual(now.definition.rules.map((r: any) => r.outputs[0]), [2, 4]);
+  const late = await save({ at: new Date(+at - 1000).toISOString() }); assert.equal(late.changedSince, true); assert.equal((await save({})).changedSince, undefined);
+});

@@ -7,7 +7,7 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
@@ -74,7 +74,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
     });
     case 'SCORECARD': return runScorecard(rule.definition, input);
     // every path to the engine asks here first: it only gets the tables it reads as the API does
-    case 'DECISION_TABLE': return engineAnswers(plainTable(rule), input || {}) ? undefined : executeDmnLocally(rule, input);
+    case 'DECISION_TABLE': return engineAnswers(plainTable(rule), input || {}) ? undefined : executeDmnLocally(rule, input, await powerWords(rule));
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : undefined;
     case 'SCRIPT':    ensureSolveResolver(); return (await calling(() => runScripting(rule.definition, input, rule.ruleVariables, run))) ?? null;
     case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId, rule) : [])) ?? null;
@@ -398,7 +398,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
     const local = rule.type === 'DECISION_TABLE' && usesGroupsOrReasons(rule.definition)
       ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId, rule))
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
-      ? executeDmnLocally(rule, input)
+      ? executeDmnLocally(rule, input, await powerWords(rule))
       : await tryLocalExecutor(rule, input, context, words, run);
     if (local !== undefined) {
       output = local;
@@ -634,8 +634,12 @@ export function plainTable(rule: any): any {
   const columns = (listed: any, schema: any) => listed?.length ? listed : Object.keys(schema?.properties || {}).map(name => ({ name, type: schema.properties[name]?.type || 'string' }));
   return { ...rule.definition, inputs: columns(rule.definition?.inputs, rule.inputSchema), outputs: columns(rule.definition?.outputs, rule.outputSchema), hitPolicy: rule.definition?.hitPolicy || 'FIRST', strict: true };
 }
+/** The names a plain table's conditions may be written with, looked up only where one holds a power. The simulation reads them the same way. */
+export async function powerWords(rule: any): Promise<{ term: string; path: string }[] | undefined> {
+  return rule?.projectId && usesPower(rule.definition) ? ((await reasonCatalogue(rule.projectId, rule)) as any)?.project?.words : undefined;
+}
 /** A plain table worked out by the API's own evaluator, with the refusals of the engine. The simulation in Rust does the same for a `strict` table (src/sim/table.rs). */
-export function executeDmnLocally(rule: any, input: any): any {
+export function executeDmnLocally(rule: any, input: any, words?: { term: string; path: string }[]): any {
   if (rule.type !== 'DECISION_TABLE') throw new Error('The rules engine did not answer');
   input = input || {};
   const def = plainTable(rule); const at = getter(input);
@@ -647,8 +651,8 @@ export function executeDmnLocally(rule: any, input: any): any {
     if (i >= 0 && rowMatches(def, { inputs: r.inputs.slice(0, i) }, input)) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
   }
   const policy = String(def.hitPolicy).toUpperCase();
-  if (policy !== 'UNIQUE' && policy !== 'ANY') return evaluateTable(def, input);
-  const hits: any[] = evaluateTable({ ...def, hitPolicy: 'STANDARD' }, input);
+  if (policy !== 'UNIQUE' && policy !== 'ANY') return evaluateTable(def, input, [], words);
+  const hits: any[] = evaluateTable({ ...def, hitPolicy: 'STANDARD' }, input, [], words);
   if (policy === 'UNIQUE' && hits.length > 1) throw new Error(`UNIQUE policy: expected 1 match, got ${hits.length}`);
   if (hits.some(h => JSON.stringify(h) !== JSON.stringify(hits[0]))) throw new Error('ANY policy: different outputs found');
   return hits[0] ?? null;

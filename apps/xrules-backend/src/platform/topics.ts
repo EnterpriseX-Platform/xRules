@@ -228,11 +228,11 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
 
 // ---- Simulation in business terms: run the live version and the draft over the same data, then summarise
 async function runRuleDef(rule: any, definition: any, input: any, run: Run) {
-  const { tryLocalExecutor, applyElseRow, shapeByHitPolicy, transformDefinitionForEngine, executeDmnLocally } = await import('../services/execute.service.js');
+  const { tryLocalExecutor, applyElseRow, shapeByHitPolicy, transformDefinitionForEngine, executeDmnLocally, powerWords } = await import('../services/execute.service.js');
   const r = { ...rule, definition };
   const { evaluateTable, usesGroupsOrReasons } = await import('../services/table-eval.js');
   const local = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(definition) ? evaluateTable(definition, input, await (await import('../services/execute.service.js')).reasonCatalogue(rule.projectId))
-    : r.type === 'DECISION_TABLE' && String(definition?.hitPolicy).toUpperCase() === 'EVALUATE_ALL' ? executeDmnLocally(r, input) : await tryLocalExecutor(r, input, {}, undefined, run);
+    : r.type === 'DECISION_TABLE' && String(definition?.hitPolicy).toUpperCase() === 'EVALUATE_ALL' ? executeDmnLocally(r, input, await powerWords(r)) : await tryLocalExecutor(r, input, {}, undefined, run);
   if (local !== undefined) return local;
   const axios = (await import('axios')).default; const { env } = await import('../config/env.js');
   const resp = await axios.post(`${env.engineHubUrl}/api/v1/execute`, { rule: { type: rule.type, engine: rule.engine || 'rules', definition: transformDefinitionForEngine(r) }, input, context: { rule_id: rule.id } }, { timeout: 30000 });

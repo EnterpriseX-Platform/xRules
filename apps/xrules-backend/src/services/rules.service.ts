@@ -339,6 +339,7 @@ export async function updateRule(
 
   if (!opts.approved) await assertEditItem('rule', id, user);
   // a long table is saved by the lines that changed: from here on it is the whole definition, as if it had been sent
+  const madeFrom = (data as any).definition_lines?.from?.at;
   if ((data as any).definition_lines) {
     if (rule.type !== 'DECISION_TABLE') throw new ValidationError('definition_lines is for decision tables');
     const { definition_lines, ...others } = data as any; data = { ...others, definition: (await import('./line-save.js')).putLines(rule.definition, definition_lines) };
@@ -397,13 +398,15 @@ export async function updateRule(
     include: { createdBy: true },
   });
   await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData), ...(moves && { status: updateData.status, topicId: rule.topicId }) });
+  // the lines were put into a table that may hold somebody else's change by now: whoever sent them is shown it
+  const changedSince = madeFrom && +new Date(madeFrom) !== +new Date(rule.updatedAt) ? { changedSince: true } : {};
   // a step that uses a library item keeps only its difference from the library
   if (data.definition && (rule as any).libraryRef) {
     await (await import('../platform/library.js')).onLocalEdit(id);
-    return formatRule(await prisma.rule.findUnique({ where: { id }, include: { createdBy: true } }));
+    return { ...formatRule(await prisma.rule.findUnique({ where: { id }, include: { createdBy: true } })), ...changedSince };
   }
 
-  return held ? { ...formatRule(updated), splitApproval: held } : formatRule(updated);
+  return { ...formatRule(updated), ...(held && { splitApproval: held }), ...changedSince };
 }
 
 export async function deleteRule(id: string, user: AuthUser) {

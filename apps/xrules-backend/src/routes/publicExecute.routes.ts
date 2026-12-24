@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { parseSolverHeaders } from '../middleware/solverHeaders.js';
-import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue, callerContext, engineSteps } from '../services/execute.service.js';
+import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, powerWords, reasonCatalogue, callerContext, engineSteps } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { callsFrom, newRequestId } from '../platform/runner.js';
@@ -78,7 +78,7 @@ async function solveRow(rule: any, input: any, context: any, headers: ReturnType
   const local = rule.type === 'DECISION_TABLE' && usesGroupsOrReasons(rule.definition)
     ? evaluateTable(rule.definition, input || {}, await reasonCatalogue(rule.projectId))
     : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
-    ? executeDmnLocally(rule, input || {})
+    ? executeDmnLocally(rule, input || {}, await powerWords(rule))
     : await tryLocalExecutor(rule, input, fullContext);
   if (local !== undefined) {
     output = local;

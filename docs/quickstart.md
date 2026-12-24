@@ -5,7 +5,7 @@ Get a self-hosted XRules instance running locally in under 5 minutes.
 ## Prerequisites
 
 - Docker + Docker Compose (recommended), OR
-- Node.js 20+, Rust 1.75+, PostgreSQL 15+ for source install
+- Node.js 20+, Rust 1.93.1 (rustup takes it from `apps/xrules-engine/rust-toolchain.toml`), PostgreSQL 15+ for source install
 
 ## Option A — Docker Compose (recommended)
 

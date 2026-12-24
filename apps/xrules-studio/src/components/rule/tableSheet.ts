@@ -63,7 +63,9 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   // a result pasted, or read from a .csv, is all text: a number is one again where the column holds numbers
   const outKind = outs.map((c, k) => (rules.some(r => typeof r.outputs?.[k] === 'number') ? 'number' : kindOf(c.type)));
   const asResult = (x: any, k: number) => { if (x === undefined || x === null || x === '') return null; if (typeof x !== 'string') return x; const s = x.trim();
-    return outKind[k] === 'number' && isNumText(s) && !/^-?0\d/.test(s) ? Number(plainNum(s)) : outKind[k] === 'boolean' && /^(true|false)$/i.test(s) ? lc(s) === 'true' : x; };
+    return outKind[k] === 'number' && isNumText(s) && !/^-?0\d/.test(s) ? Number(plainNum(s)) : outKind[k] === 'boolean' && /^(true|false)$/i.test(s) ? lc(s) === 'true'
+      // 31/12/2026 is a day; as it stands it would be worked out as a division
+      : outKind[k] === 'date' && s.includes('/') ? dateText(s) : x; };
   const rows: Line[] = sheetLines(sheet).map((v, at) => {
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own

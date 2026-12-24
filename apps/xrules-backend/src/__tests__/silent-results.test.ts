@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { prisma } from '../config/database.js';
-import { calcExpr, runCalc, tryLocalExecutor } from '../services/execute.service.js';
+import { calcExpr, executeDmnLocally, runCalc, tryLocalExecutor } from '../services/execute.service.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { matchCell, namesMissing, textHas, winsBy, withDecisionDate, TEXT_FUNCS } from '../services/table-eval.js';
 import { execSteps, topicSettings } from '../platform/topic-run.js';
@@ -111,4 +111,10 @@ test('DMN import says where a hit policy changes its meaning', () => {
   const file = (hp: string) => `<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" name="d"><decision id="a" name="Band"><decisionTable hitPolicy="${hp}"><input label="Score"><inputExpression typeRef="number"><text>Score</text></inputExpression></input><output name="Band" typeRef="string"/><rule><inputEntry><text>&gt; 5</text></inputEntry><outputEntry><text>"A"</text></outputEntry></rule><rule><inputEntry><text>&gt; 7</text></inputEntry><outputEntry><text>"B"</text></outputEntry></rule></decisionTable></decision></definitions>`;
   const notes = (hp: string) => dmn.parse(file(hp)).report.filter(r => r.kind === 'hit policy').map(r => [r.target, r.status]);
   assert.deepEqual(notes('UNIQUE'), [['FIRST', 'partial']]); assert.deepEqual(notes('OUTPUT ORDER'), [['COLLECT', 'partial']]); assert.deepEqual(notes('FIRST'), []);
+});
+
+test('a power in a condition finds a word by its name, in any letter case, as the simulation does; the results stay as they are', () => {
+  const table = (cell: string) => ({ type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }], rules: [{ inputs: [cell], outputs: ['monthly income'] }] } });
+  const words = [{ term: 'monthly income', path: 'monthly_income' }]; const run = (cell: string, x: number) => executeDmnLocally(table(cell), { monthly_income: 3, x }, words);
+  assert.deepEqual(run('= Monthly Income ^ 2', 9), { r: 'monthly income' }); assert.equal(run('= Monthly Income ^ 2', 8), null); assert.equal(run('!= Monthly Income ^ 2', 9), null); assert.deepEqual(run('= monthly_income ^ 2', 9), { r: 'monthly income' });
 });

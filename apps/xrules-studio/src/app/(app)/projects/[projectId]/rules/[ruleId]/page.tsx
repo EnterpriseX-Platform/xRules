@@ -31,7 +31,7 @@ import { CasePanel, useCaseRuns } from '@/components/test/CasePanel';
 import { RuleDetails } from '@/components/rule/RuleDetails';
 import { RuleHistory } from '@/components/rule/RuleHistory';
 import { DecisionTableView } from '@/components/rule/DecisionTableView';
-import { lineSave } from '@/components/rule/lineSave';
+import { lineSave, sameValue } from '@/components/rule/lineSave';
 import { TreeDesigner } from '@/components/rule/TreeDesigner';
 import { ScriptingDesigner } from '@/components/rule/ScriptingDesigner';
 import { CalcDesigner } from '@/components/rule/CalcDesigner';
@@ -216,20 +216,28 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   const qc = useQueryClient(); const t = String(rule.type || '').toUpperCase();
   // the definition as the server has it: a long table sends only what differs from it
   const stored = useRef<any>(rule.definition);
+  // when the rule was last saved with nothing in it that this screen does not show
+  const shownAt = useRef<any>(rule.updatedAt);
   const save = useMutation({
     mutationFn: async (patch: any) => {
       const def = patch.definition; const lines = def && t === 'DECISION_TABLE' ? lineSave(stored.current, def) : null; let done: any;
       // somebody else changed the table since: the whole of it is sent, as for a short one
-      if (lines) done = await rulesApi.update(rule.id, { ...patch, definition: undefined, definition_lines: lines }).catch(e => { if (e?.code !== 'LINES_CHANGED') throw e; });
+      if (lines) done = await rulesApi.update(rule.id, { ...patch, definition: undefined, definition_lines: { ...lines, from: { ...lines.from, at: shownAt.current } } }).catch(e => { if (e?.code !== 'LINES_CHANGED') throw e; });
       const short = !!done; done ||= await rulesApi.update(rule.id, patch);
-      if (def) stored.current = def; return { done, short };
+      // the server put the lines into a table that somebody else had changed
+      const theirs = short && done.definition && !sameValue(done.definition, def) ? done.definition : null;
+      if (def) { stored.current = def; if (!theirs) shownAt.current = done.updatedAt; } return { done, short, theirs };
     },
-    onSuccess: ({ done, short }, patch: any) => {
+    onSuccess: ({ done, short, theirs }, patch: any) => {
       onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved');
       // a long table is not read again after every edit: the answer says what else an edit changes
       if (!short || done.splitApproval) { qc.invalidateQueries({ queryKey: ['rule', rule.id] }); return; }
-      const { version, status, reviewState, updatedAt, libraryRef } = done;
-      qc.setQueryData(['rule', rule.id], (was: any) => was && { ...was, version, status, reviewState, updatedAt, libraryRef, definition: patch.definition });
+      const { version, status, reviewState, updatedAt, libraryRef } = done; const reading = qc.isFetching({ queryKey: ['rule', rule.id] }) > 0;
+      qc.setQueryData(['rule', rule.id], (was: any) => was && { ...was, version, status, reviewState, updatedAt, libraryRef, definition: theirs || patch.definition });
+      // a read that began before this save would put the older table back when it ends
+      if (reading) qc.invalidateQueries({ queryKey: ['rule', rule.id] });
+      // shown once nothing typed here waits; until then each save brings it again
+      if (theirs) setTimeout(() => { if (Object.keys(pending.current).length || waiting.current) return; toastChanged(`Somebody else changed ${rule.name} too: their changes are shown now`); window.dispatchEvent(new CustomEvent('xrules:def-restored')); }, 0);
     },
     onError: () => onState('Not saved'),
   });
@@ -238,8 +246,8 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   const pending = useRef<any>({});
   const timer = useRef<any>(null);
   // one save at a time, in the order made: a later edit never lands before (and under) an earlier one
-  const chain = useRef<Promise<any>>(Promise.resolve());
-  const flush = () => { clearTimeout(timer.current); const p = pending.current; pending.current = {}; if (Object.keys(p).length) chain.current = chain.current.catch(() => {}).then(() => save.mutateAsync(p)).catch(() => {}); };
+  const chain = useRef<Promise<any>>(Promise.resolve()); const waiting = useRef(0);
+  const flush = () => { clearTimeout(timer.current); const p = pending.current; pending.current = {}; if (Object.keys(p).length) { waiting.current++; chain.current = chain.current.then(() => save.mutateAsync(p)).catch(() => {}).then(() => { waiting.current--; }); } };
   useEffect(() => () => flush(), []);   // leaving the tab saves what is pending
   // a change that removes anything (row, column, band, condition…) says so and can be undone
   const lastDef = useRef<any>(rule.definition);

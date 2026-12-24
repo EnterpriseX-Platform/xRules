@@ -99,6 +99,7 @@ test('results: words are linked, codes keep their zeros, text stays quoted', () 
   assert.equal(w.toResult('Max loan'), 'max_loan'); assert.equal(w.toResult('monthly income × 2'), 'income * 2'); assert.equal(w.toResult('"Reject"'), '"Reject"');
   assert.equal(w.resultText('max_loan'), 'max loan'); assert.equal(w.resultText('income * 2'), 'monthly income × 2'); assert.equal(w.resultKind('nope'), 'unknown'); assert.equal(w.resultKind('A', 'string'), 'text'); assert.equal(w.resultKind('nope', 'number'), 'unknown'); assert.equal(w.resultKind(3), null);
   assert.equal(w.toPaths('monthly income'), 'monthly income'); assert.equal(w.toPaths('monthly income * 2'), 'income * 2');
+  assert.equal(w.toPaths('= Monthly Income ^ 2'), '= income ^ 2'); assert.equal(lineWords([{ term: 'Income', path: 'net' }, { term: 'income', path: 'income' }]).toPaths('Income + income'), 'net + income');
   assert.equal(w.cellWords('> income * 2'), '> monthly income × 2'); assert.equal(w.cellWords('A/B'), 'A/B'); assert.equal(w.cellWords('income'), 'income');
 });
 test('a comparison picked without a value is not a condition yet', () => {

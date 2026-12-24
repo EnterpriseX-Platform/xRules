@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { putLines } from '../../../../xrules-backend/src/services/line-save';
-import { lineSave } from './lineSave';
+import { lineSave, sameValue } from './lineSave';
 import { lineChanges, lineFindings, newId, setCell, withIds, type Line, type TableDef } from './tableDef';
 import { linesFromSheet } from './tableSheet';
 
@@ -77,4 +77,9 @@ test('lines imported together each have an id of their own, so an edit of one se
   // a table saved with ids that repeat: the first line keeps its id, the others get their own
   const twice = withIds({ inputs: [], rules: [{ id: 'a', inputs: ['1'] }, { id: 'a', inputs: ['2'] }, { id: 'b' }] }); const ids = twice.rules!.map(r => r.id);
   assert.equal(ids[0], 'a'); assert.equal(ids[2], 'b'); assert.equal(new Set(ids).size, 3); assert.deepEqual(twice.rules![1].inputs, ['2']); assert.equal(withIds(twice), twice);
+});
+
+test('a table read back is the same one, whatever the order its parts are kept in', () => {
+  assert.ok(sameValue({ a: 1, b: [{ c: 2, d: undefined }] }, { b: [{ c: 2 }], a: 1 })); assert.ok(sameValue({ a: null }, { a: null }));
+  assert.ok(!sameValue({ rules: [{ outputs: [3] }] }, { rules: [{ outputs: [4] }] })); assert.ok(!sameValue([1, 2], [1])); assert.ok(!sameValue({ a: 1 }, { a: 1, b: 2 })); assert.ok(!sameValue({ 0: 1 }, [1]));
 });

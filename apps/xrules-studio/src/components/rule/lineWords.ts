@@ -10,7 +10,11 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
   const signs = (o: string) => o.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   /** A value that is a small formula, shown with the words. */
   const toWords = (v: any) => { let o = String(v ?? ''); if (!/[A-Za-z_]/.test(o)) return o; byPath.forEach(t => { if (o.includes(t.path)) o = o.replace(new RegExp(`(?<![\\w.])${esc(t.path)}(?![\\w])`, 'g'), `⟦${t.term}⟧`); }); return o.replace(/⟦|⟧/g, '').replace(/\s*\*\s*/g, ' × ').replace(/\s*\/\s*/g, ' ÷ '); };
-  const toPaths = (v: string) => { let o = v; if (!/[×÷*/+()^]|\s-\s|^[A-Z_]+\(/.test(o)) return o; byTerm.forEach(t => { if (o.includes(t.term)) o = o.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])${esc(t.term)}(?![\\p{L}\\p{N}_])`, 'gu'), t.path); }); return signs(o); };
+  // in one go, the longest name first and in any letter case, as the server reads a name; what is written as a path stays one
+  const exact = new Map(byTerm.map(t => [t.term, t.path] as [string, string])), paths = new Set(terms.map(t => t.path));
+  const pathOf = new Map<string, string>(); byTerm.forEach(t => { if (!pathOf.has(t.term.toLowerCase())) pathOf.set(t.term.toLowerCase(), t.path); });
+  const anyTerm = byTerm.length ? new RegExp(`(?<![\\p{L}\\p{N}_.])(?:${byTerm.map(t => esc(t.term)).join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
+  const toPaths = (v: string) => { let o = v; if (!/[×÷*/+()^]|\s-\s|^[A-Z_]+\(/.test(o)) return o; if (anyTerm) o = o.replace(anyTerm, m => exact.get(m) ?? (paths.has(m) ? m : pathOf.get(m.toLowerCase()) ?? m)); return signs(o); };
   /** Does the text name a word (whole, not inside another)? Yes while no word is known yet. */
   const all = Array.from(new Set(known.flatMap(k => [k.term.toLowerCase(), k.path.toLowerCase()]))); const inWord = new RegExp('[\\p{L}\\p{N}_.]', 'u'), after = new RegExp('[\\p{L}\\p{N}_]', 'u');
   const has = (t: string) => { const s = t.toLowerCase(); return !all.length || all.some(x => { for (let i = s.indexOf(x); i >= 0; i = s.indexOf(x, i + 1)) if (!inWord.test(s[i - 1] || ' ') && !after.test(s[i + x.length] || ' ')) return true; return false; }); };

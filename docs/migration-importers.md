@@ -56,7 +56,7 @@ Importers never write to the database; `applyPlan` does.
 
 - A `<definitions>` document in the DMN 1.1–1.3 namespace; decisions are `<decision>` elements with a `<decisionTable>` or `<literalExpression>`.
 - A decision's output name is its variable name (or the decision name); table input columns read the word named by their `inputExpression` text. Names with spaces become data paths with underscores.
-- Hit policies: UNIQUE, FIRST and ANY map as they are; PRIORITY maps to FIRST in row order (partial); COLLECT, RULE ORDER and OUTPUT ORDER map to COLLECT; aggregations (SUM, COUNT, …) are reported as partial.
+- Hit policies: FIRST and ANY map as they are; UNIQUE maps to FIRST (partial: where two rows match, the first one answers); PRIORITY maps to FIRST in row order (partial); COLLECT and RULE ORDER map to COLLECT; OUTPUT ORDER maps to COLLECT in row order (partial); aggregations (SUM, COUNT, …) are reported as partial.
 - The DRD (`informationRequirement` / `requiredDecision`) gives the step order: a decision runs after the decisions it requires.
 - FEEL read: numbers, strings, true/false/null, names, `+ - * / **`, comparisons, and/or/not(), if-then-else, and min max sum mean count floor ceiling decimal round exp log.
   Unary tests: `-`, literals, lists, `< <= > >=`, ranges `[a..b]` `(a..b]` `[a..b)`, `not(…)`, `null`.

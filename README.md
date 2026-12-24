@@ -94,7 +94,7 @@ Demo credentials are seeded automatically:
 
 ### Option 2 — Local development
 
-Requires: Node 20+, Rust 1.75+, Docker (for PostgreSQL only).
+Requires: Node 20+, Rust 1.93.1 (rustup takes it from `apps/xrules-engine/rust-toolchain.toml`), Docker (for PostgreSQL only).
 
 ```bash
 ./scripts/setup.sh   # once: packages, database (:5461), tables, demo data

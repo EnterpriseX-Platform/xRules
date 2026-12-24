@@ -44,6 +44,8 @@ function unitWords(ref: string, units: any[]): string {
 // what is under way in one environment, in one line
 const liveFacts = (l: any): string => [l.canary && `${l.canary.percent}% of calls: ${l.canary.release}`, l.scheduled && `${l.scheduled.release} at ${fmtTime(l.scheduled.at)}`,
   l.smoke && (l.smoke.error ? 'Cases failed' : `${l.smoke.passed} of ${l.smoke.total} cases pass`), l.watch && !l.watch.ended && `watching until ${fmtTime(l.watch.until)}`].filter(Boolean).join(' · ');
+/** What needs a look: first what is wrong with the release that is live, then a planned one that did not go live. */
+const alertOf = (l: any): string => { const a = (l.watch?.alerts || []) as any[]; return [(a.find(x => x.kind === 'rollback') || a[a.length - 1])?.message, l.missed && `${l.missed.release} did not go live at ${fmtTime(l.missed.at)}: ${l.missed.message}`].filter(Boolean).join(' · '); };
 const updateWords = (u: any): string => ((u.updates || []) as any[]).map(x => `${x.unit.slice(12)} v${x.version} available${x.current != null ? ` (runs v${x.current})` : ''}`).join(' · ');
 
 /** Asked before it happens: a roll back, the end of a canary, a value taken out. */
@@ -130,7 +132,7 @@ export default function UnitsPage() {
               <Td className={cell}><button type="button" title={`Releases of ${u.name}`} className="text-left font-semibold text-[#0f62fe] hover:underline" onClick={() => { setPick(u.id); setTab('Releases'); }}>{u.name}</button>
                 <div className={small}>{u.label}</div>{u.updates?.length > 0 && <div className="text-[12.5px] leading-[18px] text-[#8a3800]">{updateWords(u)}</div>}</Td>
               <Td className={cell}>{u.latest ? <><div>{u.latest.name}</div><div className="text-[12.5px]"><ReleaseState status={u.latest.status} /></div></> : 'None yet'}</Td>
-              <Td className={cell}>{!lives.length ? 'Nowhere' : lives.map(({ e, l }) => { const alert: string = l.missed ? `${l.missed.release} did not go live at ${fmtTime(l.missed.at)}: ${l.missed.message}` : l.watch?.alerts?.length > 0 ? l.watch.alerts[l.watch.alerts.length - 1].message : ''; const facts = liveFacts(l); return (
+              <Td className={cell}>{!lives.length ? 'Nowhere' : lives.map(({ e, l }) => { const alert = alertOf(l); const facts = liveFacts(l); return (
                 <div key={e.id} className="mb-1 last:mb-0"><span className="text-[#525252]">{e.name}</span> {l.release || 'nothing'}{(alert || facts) && <div className={small}>{alert && <span className="text-[#da1e28]">{alert}{facts && ' · '}</span>}{facts}</div>}</div>); })}</Td>
               <Td className="!px-1">{ready && <Btn kind="tertiary" className="!h-8" aria-label={`Put ${u.latest.name} live`} onClick={() => startLive(u.latest)}>Put live</Btn>}</Td>
               <Td className="!px-2"><OverflowMenu small label={`More actions for ${u.name}`} items={[

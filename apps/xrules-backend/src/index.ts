@@ -128,7 +128,7 @@ async function releaseLease() {
 app.set('draining', () => draining);
 process.once('SIGTERM', () => {
   draining = true;
-  stopWorkers(); stopCleaner(); releaseLease().catch(() => {});
+  stopWorkers(); stopCleaner(); import('./platform/units.js').then(m => m.stopWatcher()).catch(() => {}); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
   setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });

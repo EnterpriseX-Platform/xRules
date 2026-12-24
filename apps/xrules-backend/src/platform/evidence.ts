@@ -16,12 +16,12 @@ const day = (d: any) => d ? new Date(d).toISOString().replace('T', ' ').slice(0,
 const short = (v: any, n = 160) => { const s = typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 const RELEASE_ACTIONS = ['release.create', 'release.revoke', 'release.restore', 'release.rollback', 'release.promote', 'environment.pin', 'rollback.request',
-  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.canary.start', 'unit.rollback.request', 'unit.import.apply',
+  'unit.release.create', 'unit.release.approve', 'unit.activate.request', 'unit.activate.scheduled', 'unit.activate.failed', 'unit.canary.start', 'unit.rollback.request', 'unit.auto-rollback.failed', 'unit.import.apply',
   'emergency.fix', 'emergency.revert', 'experiment.request.promote'];
 const LABEL: Record<string, string> = {
   'release.create': 'Release created', 'release.revoke': 'Release revoked', 'release.restore': 'Revoke undone', 'release.rollback': 'Rolled back', 'release.promote': 'Release promoted',
   'environment.pin': 'Release set in environment', 'rollback.request': 'Rollback requested', 'unit.release.create': 'Unit release created', 'unit.release.approve': 'Unit release approved',
-  'unit.activate.request': 'Asked to put live', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
+  'unit.activate.request': 'Asked to put live', 'unit.activate.scheduled': 'Scheduled to go live', 'unit.activate.failed': 'Did not go live as scheduled', 'unit.auto-rollback.failed': 'Could not be rolled back by its checks', 'unit.canary.start': 'Partial rollout started', 'unit.rollback.request': 'Unit rollback requested',
   'unit.import.apply': 'Unit imported', 'emergency.fix': 'Emergency fix', 'emergency.revert': 'Emergency revert', 'experiment.request.promote': 'Challenger promotion requested',
   'fixsession.request': 'Fix session requested', 'fixsession.confirm': 'Fix session confirmed', 'fixsession.start': 'Fix session started', 'fixsession.end': 'Fix session ended',
   'fixsession.expired': 'Fix session expired', 'fixsession.summary': 'Fix session summary',
