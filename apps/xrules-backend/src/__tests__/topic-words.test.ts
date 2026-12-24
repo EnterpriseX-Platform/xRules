@@ -37,7 +37,7 @@ test('a calculation that reads the word it sets runs after the one that first se
 
 test('the key of a served plan names its release, its product and each version', () => {
   const rule = { definition: {}, ruleVariables: null, inputSchema: null, outputSchema: null };
-  const plan: any = { release: { id: 'rel', name: 'R', scope: 'product' }, product: { rev: 'p3' }, rules: { a: { ...rule, version: 2 }, b: rule }, flows: { f: { version: 4 }, g: { graph: {} }, h: {} }, left: [] };
-  assert.equal(planKey(plan), 'rel|p3|a@2,b@|f@4,g@release,h@working');
+  const plan: any = { release: { id: 'rel', name: 'R', scope: 'product' }, product: { rev: 3 }, rules: { a: { ...rule, version: 2 }, b: rule }, flows: { f: { version: 4 }, g: { graph: {} }, h: {} }, left: [] };
+  assert.equal(planKey(plan), 'rel|3|a@2,b@|f@4,g@release,h@working');
   assert.equal(planKey({ release: null, rules: {}, flows: {}, left: [] }), '|||');
 });

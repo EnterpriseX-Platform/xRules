@@ -187,11 +187,11 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
   return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan };
 }
-/** What a served answer depends on, one part each; whatever else can change the answer is added at the end. The first part is the
- *  release, which names the content and is not content itself. */
+/** What a served answer depends on, one part each; whatever else can change the answer is added at the end. The steps that a live
+ *  release holds have no version here ("id@", "id@release"): then only the first part, the release, says what they hold. */
 export const planParts = (p: ServedPlan): string[] => [
   p.release?.id ?? '',
-  p.product?.rev ?? '',
+  String(p.product?.rev ?? ''),
   Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(','),
   Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(','),
 ];
