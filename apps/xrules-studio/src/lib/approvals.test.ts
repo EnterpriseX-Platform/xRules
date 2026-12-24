@@ -98,7 +98,7 @@ test('a scorecard version shows what it gives and its segments when they change'
   assert.deepEqual(contractRows({ targetType: 'scorecard_version', snapshot: { contract: c('points'), liveContract: c('points') } }), []); assert.deepEqual(contractRows({ targetType: 'rule', snapshot: {} }), []);
 });
 test('a limit: what the button does, the change beside what counts now, and what the last decisions say', () => {
-  const live = { name: 'Highest line', when: 'the Approved line is more than 500000', effect: 'record', reason: null, startsAt: null, owner: 'u1' };
+  const live = { name: 'Highest line', when: 'approved_line > 500000', effect: 'record', reason: null, startsAt: null, owner: 'u1' };
   const ask = (definition: any, o: any = {}) => ({ targetType: 'limit', title: 'Highest line', snapshot: { live, definition, products: [{ id: 't1', name: 'gold', product: 'Gold' }], ...o } });
   const stops = { ...live, effect: 'enforce', reason: { code: 'M900', text: 'Over the limit', outcome: 'Refer' } };
   assert.equal(approveLabel(ask(stops), time, T0), 'Approve and put live'); assert.equal(approveLabel(ask({ ...stops, startsAt: '2026-01-12T00:00:00Z' }), time, T0), 'Approve, live from 2026-01-12');
@@ -106,7 +106,7 @@ test('a limit: what the button does, the change beside what counts now, and what
   assert.deepEqual(versionRows(ask(stops)), [{ name: 'When it is broken', change: 'changed', from: 'Is recorded', to: 'Changes the decision to Refer (M900 Over the limit)' }]);
   assert.deepEqual(versionRows(ask({ ...live, retired: true })), [{ name: 'Ends', change: 'added', to: 'Yes' }]);
   const first = versionRows(ask({ ...live, startsAt: '2026-02-01T00:00:00.000Z' }, { live: null, everyProduct: true }))!;
-  assert.deepEqual(first.map(x => [x.name, x.to]), [['Name', 'Highest line'], ['Broken when', 'the Approved line is more than 500000'], ['When it is broken', 'Is recorded'], ['Starts', '2026-02-01 00:00 UTC'], ['Product', 'All products (Gold)']]);
+  assert.deepEqual(first.map(x => [x.name, x.to]), [['Name', 'Highest line'], ['Broken when', 'approved_line > 500000'], ['When it is broken', 'Is recorded'], ['Starts', '2026-02-01 00:00 UTC'], ['Product', 'All products (Gold)']]);
   assert.equal(versionRows({ targetType: 'limit' }), null);
   const tried = { checked: 10, over: 2, turned: 1 }; assert.deepEqual(limitEvidence({ ...ask(stops), evidence: { limit: tried } }), { of: tried, effect: 'enforce' }); assert.equal(limitEvidence({ ...ask({ ...live, retired: true }), evidence: { limit: tried } }), null); assert.equal(limitEvidence({ targetType: 'rule', evidence: { limit: tried } }), null);
 });

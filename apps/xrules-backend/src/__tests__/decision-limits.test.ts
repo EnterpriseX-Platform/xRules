@@ -82,6 +82,17 @@ test('one that starts later is not applied before', async () => {
   const id = await live(enforce({ startsAt: '2999-01-01' })); assert.equal((await limits.list('p1', undefined, P.cp)).rows[0].state, 'Starts later'); assert.equal((await served()).output.outcome, 'Approve');
   assert.match(row(id).live.startsAt, /^(2998-12-31|2999-01-01)T/); for (const startsAt of ['2025-02-31', 'soon']) await assert.rejects(limits.update(id, { startsAt }, P.cp), refused(400, /not a date/));
 });
+test('a limit that is live is not put off: nothing would count until the later day', async () => {
+  const id = await live(enforce()); await assert.rejects(limits.update(id, { startsAt: '2999-01-01' }, P.cp), refused(400, /is live, and with a later start it would not count until then/)); assert.equal(row(id).draft ?? null, null);
+  // one that has not started yet is moved; when it starts while the change waits, the approval does not take it away again
+  const next = await live(enforce({ name: 'Next', when: 'DSR > 0.1', startsAt: '2999-01-01' })); await limits.update(next, { startsAt: '2999-06-01' }, P.cp); const s: any = await limits.submit(next, undefined, P.cp);
+  row(next).live = { ...row(next).live, startsAt: '2020-01-01T00:00:00.000Z' }; const error = console.error; console.error = () => {}; try { await assert.rejects(gov.decide(s.reviewId, 'APPROVED', undefined, P.pa), /would not count until then/); } finally { console.error = error; }
+  assert.equal(row(next).live.startsAt, '2020-01-01T00:00:00.000Z'); assert.equal((await served(UNDER)).output.outcome, 'Approve'); assert.equal((await served({ income: 1000, debt: 200 })).output.outcome, 'Decline');
+});
+test('one that ended and is written again is a draft', async () => {
+  const id = await live(enforce()); const r = await limits.remove(id, P.cp); await gov.decide(r.reviewId!, 'APPROVED', undefined, P.pa);
+  assert.equal((await limits.update(id, { when: 'DSR > 0.9' }, P.cp)).state, 'Draft'); assert.equal((await served()).output.outcome, 'Approve'); assert.equal((await limits.discard(id, P.cp)).state, 'Ended');
+});
 
 // ---------------------------------------------------------------- who
 test('a limit of the whole project needs the right on each of its products', async () => {
@@ -113,6 +124,8 @@ test('the approver reads what the limit would have done lately, counted by the s
   const l = await limits.create(enforce({ topicId: null }), P.cp); const s: any = await limits.submit(l.id, undefined, P.cp); const said = db('reviewRequest').find(r => r.id === s.reviewId).evidence.limit;
   assert.deepEqual([said.checked, said.over, said.turned], [3, 2, 1]); assert.deepEqual(said.products.map((p: any) => [p.topicId, p.checked]), [['t1', 3], ['t2', 0]]);
   assert.deepEqual((await limits.tryLimit(enforce({ when: 'DSR > 0.75' }), P.cp)).over, 1);
+  const unread = await limits.tryLimit(enforce({ when: 'DSR > 0.75 or note' }), P.cp); assert.deepEqual([unread.checked, unread.over, unread.failed], [0, 0, 0]);   // "note" is in no record
+  kept = kept.map(x => ({ ...x, input: { ...(x.input.body || x.input), note: 'later' } })); const open = await limits.tryLimit(enforce({ when: 'DSR > 0.75 or note' }), P.cp); assert.deepEqual([open.checked, open.over, open.failed], [1, 1, 2]);
   await gov.submit({ targetType: 'limit', targetId: l.id, evidence: { limit: { checked: 9, over: 0, turned: 0 } } }, P.cp); assert.equal(db('reviewRequest').at(-1).evidence.limit.over, 2);
 });
 
@@ -131,6 +144,13 @@ test('results of test cases are of before only when an enforced limit changed', 
   const mark = async () => JSON.stringify(await (await ranOn('topic', 't1'))!.marks(OVER)); const none = await mark();
   await live(enforce({ name: 'Noted', effect: 'record', reasonCode: null })); assert.equal(await mark(), none);
   const id = await live(enforce()); const one = await mark(); assert.notEqual(one, none); await limits.update(id, { when: 'DSR > 0.9' }, P.cp); assert.equal(await mark(), one);
+});
+test('a product loaded for many rows is held to the limits of that moment, in every row', async () => {
+  const id = await live(enforce()); const c = await compileTopic('t1', { serve: true }); row(id).live = { ...row(id).live, when: 'DSR > 0.9' };
+  for (const product of ['Gold Card', 'Another']) assert.equal((await c.decide({ ...OVER, product })).output.outcome, 'Decline', product);
+});
+test('a caller cannot switch a limit off with a field named like its condition', async () => {
+  await live(enforce()); assert.equal((await served({ ...OVER, 'DSR > 0.6': false })).output.outcome, 'Decline');
 });
 test('a simulation keeps the limits it was started with', async () => {
   await live(enforce()); const now = await limits.limitsFor('p1', 't1'); const old = [{ ...now[0], when: 'DSR > 0.9' }];

@@ -3,7 +3,7 @@ import type { Tone } from '@/components/ui/frame';
 
 export interface LimitContent { name: string; when: string; effect: 'record' | 'enforce'; reason: { code: string; text: string; outcome: string } | null; startsAt: string | null; owner: string; retired?: boolean }
 export interface LimitRow { id: string; projectId: string; topicId: string | null; product: string | null; state: string; live: LimitContent | null; draft: LimitContent | null; version: number; ownerName: string | null; mayEdit: boolean; reviewId: string | null }
-export interface Tried { checked: number; over: number; turned: number; warnings?: string[] }
+export interface Tried { checked: number; over: number; turned: number; /** the condition gave no yes or no */ failed?: number; warnings?: string[] }
 
 const TONE: Record<string, Tone> = { Live: 'pass', Waiting: 'attn', 'Live with changes': 'attn', 'Starts later': 'action' };
 export const limitTone = (state: string): Tone => TONE[state] || 'draft';
@@ -18,8 +18,9 @@ export function limitActs(l: Pick<LimitRow, 'state' | 'draft' | 'live' | 'mayEdi
 }
 const n = (x: number) => x.toLocaleString('en-US');
 export function triedWords(t: Tried, effect: string): string {
-  if (!t.checked) return 'No live decision of the last 30 days could be checked';
-  return `${n(t.over)} of the last ${n(t.checked)} live decisions broke it${effect === 'enforce' ? `, ${n(t.turned)} would have been changed` : ''}`;
+  const failed = t.failed ? `. In ${n(t.failed)} it could not be worked out${effect === 'enforce' ? ': they would have got no decision' : ''}` : '';
+  if (!t.checked) return `No live decision of the last 30 days could be checked${failed}`;
+  return `${n(t.over)} of the last ${n(t.checked)} live decisions broke it${effect === 'enforce' ? `, ${n(t.turned)} would have been changed` : ''}${failed}`;
 }
 /** A moment as the date field takes it, in the time of this computer. */
 export const localTime = (iso?: string | null) => { const d = new Date(iso || NaN); return isNaN(+d) ? '' : new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };

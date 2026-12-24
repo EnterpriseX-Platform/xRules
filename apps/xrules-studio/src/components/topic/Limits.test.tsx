@@ -15,7 +15,7 @@ const press = async (name: string) => { await until(() => !!button(name) && !but
 
 test('a limit is tried, saved as it was typed, sent with a reason, and ended after a question', async t => {
   const { createRoot } = await import('react-dom/client'); const { api } = await import('@/lib/api'); const { Limits } = await import('./Limits');
-  const live = { name: 'Highest line', when: 'the Approved line is more than 500000', effect: 'record', reason: null, startsAt: '2026-01-01T00:00:30.000Z', owner: 'u1' };
+  const live = { name: 'Highest line', when: 'approved_line > 500000', effect: 'record', reason: null, startsAt: '2026-01-01T00:00:30.000Z', owner: 'u1' };
   const row = { id: 'l1', projectId: 'p1', topicId: null, product: null, state: 'Live with changes', live, draft: live, version: 1, ownerName: 'Owner', mayEdit: true, reviewId: null };
   const sent: [string, string, any][] = []; const say = (how: string, answer: any) => async (path: string, body?: any) => { sent.push([how, path, body]); return answer(path); };
   (api as any).get = async (p: string) => (p.startsWith('/limits') ? { rows: [row] } : []); (api as any).patch = say('patch', () => ({ ...row, warnings: [] })); (api as any).del = say('del', () => ({ removed: false, live: true }));

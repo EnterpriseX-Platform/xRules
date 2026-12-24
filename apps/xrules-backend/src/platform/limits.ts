@@ -90,7 +90,7 @@ const json = (c: LimitContent) => c as unknown as Prisma.InputJsonValue;
 
 // ---------------------------------------------------------------- the list
 export type LimitState = 'Draft' | 'Waiting' | 'Live' | 'Starts later' | 'Live with changes' | 'Ended';
-const stateOf = (l: { draft: any; live: any }, waits: boolean): LimitState => (waits ? 'Waiting' : !l.live ? 'Draft' : l.draft ? 'Live with changes' : l.live.retired ? 'Ended' : inForce(l.live) ? 'Live' : 'Starts later');
+const stateOf = (l: { draft: any; live: any }, waits: boolean): LimitState => (waits ? 'Waiting' : !l.live || (l.live.retired && l.draft) ? 'Draft' : l.draft ? 'Live with changes' : l.live.retired ? 'Ended' : inForce(l.live) ? 'Live' : 'Starts later');
 /** What the pages show of these limits. */
 async function shown(rows: any[], user: AuthUser) {
   const ids = rows.map(r => r.id); const topicIds = rows.map(r => r.topicId).filter(Boolean) as string[]; const owners = [...new Set(rows.map(r => (r.draft || r.live)?.owner).filter(Boolean).map(String))];
@@ -115,6 +115,10 @@ export async function list(projectIdOrSlug: string, topicId: string | undefined,
 const one = async (id: string, user: AuthUser, warnings: string[] = []) => ({ ...(await shown([await prisma.decisionLimit.findUnique({ where: { id } })], user))[0], warnings });
 
 // ---------------------------------------------------------------- change
+/** What goes live takes the place of what is live: with a later start nothing would count in between. */
+function assertNoGap(live: any, next: LimitContent) {
+  if (live && inForce(live) && !next.retired && !inForce(next)) throw new ValidationError(`"${live.name}" is live, and with a later start it would not count until then. Add a new limit that starts later, and end this one once that has started`);
+}
 export async function create(d: LimitInput & { projectId?: any; topicId?: any }, user: AuthUser) {
   const p = await assertProjectAccess(String(d?.projectId || ''), user, 'write'); const topicId = d.topicId ? String(d.topicId) : null;
   if (topicId && !(await prisma.topic.findFirst({ where: { id: topicId, projectId: p.id, deletedAt: null }, select: { id: true } }))) throw new NotFoundError('Product');
@@ -126,7 +130,7 @@ export async function create(d: LimitInput & { projectId?: any; topicId?: any },
 }
 export async function update(id: string, d: LimitInput, user: AuthUser) {
   const l = await load(id, user); await assertWrites(l, user); await assertFree(l);
-  const was = (l.draft || l.live) as unknown as LimitContent | null; const { content, warnings } = await contentOf(l, was, d || {}, user);
+  const was = (l.draft || l.live) as unknown as LimitContent | null; const { content, warnings } = await contentOf(l, was, d || {}, user); assertNoGap(l.live, content);
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { draft: json(content) } });
   await log(l, user, 'limit.update', { name: content.name, before: said(was), after: said(content) });
   return one(l.id, user, warnings);
@@ -148,7 +152,7 @@ export async function discard(id: string, user: AuthUser) {
 }
 /** Sent for approval, or live at once where the organization asks for none. */
 export async function submit(id: string, note: string | undefined, user: AuthUser): Promise<{ reviewId: string } | { live: true }> {
-  const l = await load(id, user); if (!l.draft) throw new ValidationError('There is nothing to approve: no change was made'); const draft = l.draft as unknown as LimitContent;
+  const l = await load(id, user); if (!l.draft) throw new ValidationError('There is nothing to approve: no change was made'); const draft = l.draft as unknown as LimitContent; assertNoGap(l.live, draft);
   const g = await governance(); const { assertCan } = await import('../services/access.service.js');
   if (!(await g.reviewRequired(l.projectId))) {
     await assertProjectAccess(l.projectId, user, 'write'); for (const at of await reachedBy(l.id)) await assertCan(user, at.area, 'submit', { ...at, projectId: l.projectId });
@@ -166,6 +170,7 @@ export async function evidenceOf(id: string): Promise<{ limit: Tried } | undefin
 export async function putLive(id: string, content: LimitContent, user: AuthUser, approved = true) {
   const l = await prisma.decisionLimit.findFirst({ where: { id, deletedAt: null } }); if (!l) throw new NotFoundError('Limit');
   if (!content?.reads) throw new ValidationError('This request holds no limit: send it again'); if (!content.retired) (await import('./limit-words.js')).assertReadable(content);
+  assertNoGap(l.live, content);
   const live: LimitContent = { ...content, startsAt: content.startsAt ?? new Date().toISOString() };
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { live: json(live), draft: Prisma.DbNull, version: (l.version || 0) + 1 } });
   await log(l, user, content.retired ? 'limit.end' : 'limit.live', { name: live.name, before: said(l.live), after: said(live), approved });
@@ -180,7 +185,7 @@ export async function snapshotOfLimit(id: string): Promise<{ projectId: string; 
 
 // ---------------------------------------------------------------- try
 const DAYS = 30, EACH = 1000, IN_ALL = 5000;
-export type Tried = { checked: number; over: number; turned: number; products: { topicId: string; name: string; checked: number; over: number; turned: number }[] };
+export type Tried = { checked: number; over: number; turned: number; /** the condition gave no yes or no: enforced, there would have been no decision */ failed: number; products: { topicId: string; name: string; checked: number; over: number; turned: number; failed: number }[] };
 /** How many of the last live decisions a limit would have broken, and how many it would have changed. A decision whose record misses a value the limit reads
  *  is not counted: an API can name its fields otherwise than the product does. */
 async function tryOn(at: { projectId: string; topicId: string | null }, content: LimitContent): Promise<Tried> {
@@ -189,17 +194,17 @@ async function tryOn(at: { projectId: string; topicId: string | null }, content:
   for (const t of await productsOf(at)) {
     const rows = left > 0 ? await prisma.$queryRawUnsafe<{ at: Date; input: any; output: any }[]>(`SELECT e."createdAt" AS at, e.input, e.output FROM executions e LEFT JOIN flows f ON f.id = e."flowId"
       WHERE COALESCE(e.lineage->>'topicId', f."topicId") = $1 AND e."targetType" = ANY($2) AND e.status = 'SUCCESS' AND e."createdAt" >= (now() AT TIME ZONE 'UTC') - interval '${DAYS} days' ORDER BY e."createdAt" DESC LIMIT ${Math.min(EACH, left)}`, t.id, LIVE_TARGETS) : [];
-    left -= rows.length; const n = { topicId: t.id, name: t.name, checked: 0, over: 0, turned: 0 }; products.push(n); if (!rows.length) continue;
+    left -= rows.length; const n = { topicId: t.id, name: t.name, checked: 0, over: 0, turned: 0, failed: 0 }; products.push(n); if (!rows.length) continue;
     const [topic, rules, flows] = await Promise.all([prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }), prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: RULE }), prisma.flow.findMany({ where: { topicId: t.id }, select: { outputSchema: true } })]);
     const set = topicSettings(topic), made = madeBy(rules, flows);
     for (const r of rows) {
       const body = r.output?.__apiResponse ? r.output.body : r.output, ctx = inputOf(r.input); if (!body || typeof body !== 'object' || !ctx || typeof ctx !== 'object') continue;
       const final = { ...(body.outputs && typeof body.outputs === 'object' ? body.outputs : {}), ...body }, read = getter({ ...ctx, ...final }); if (needs.some(w => [undefined, null, ''].includes(read(w)))) continue;
-      const { trace } = onDay({ asOf: new Date(r.at), by: 'case' }, () => applyLimits([l], { ctx, final, set, made }, { runCalc, sentAs })); if (trace && !trace.limits.length) continue;
+      const { trace } = onDay({ asOf: new Date(r.at), by: 'case' }, () => applyLimits([l], { ctx, final, set, made }, { runCalc, sentAs })); if (trace && !trace.limits.length) { n.failed++; continue; }
       n.checked++; if (trace) { n.over++; if (trace.turned) n.turned++; }
     }
   }
-  const sum = (k: 'checked' | 'over' | 'turned') => products.reduce((s, x) => s + x[k], 0); return { checked: sum('checked'), over: sum('over'), turned: sum('turned'), products };
+  const sum = (k: 'checked' | 'over' | 'turned' | 'failed') => products.reduce((s, x) => s + x[k], 0); return { checked: sum('checked'), over: sum('over'), turned: sum('turned'), failed: sum('failed'), products };
 }
 /** The same for the form, before anything is saved: for who may write the limit. */
 export async function tryLimit(d: LimitInput & { projectId?: any; topicId?: any }, user: AuthUser): Promise<Tried & { warnings: string[] }> {
