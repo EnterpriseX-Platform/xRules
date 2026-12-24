@@ -62,7 +62,7 @@ function SendLimit({ limit, busy, error, onClose, onSend }: { limit: LimitRow; b
 
 function LimitForm({ projectId, limit, places, onClose, onSaved }: { projectId: string; limit?: LimitRow; places: { value: string; label: string }[]; onClose: () => void; onSaved: () => void }) {
   const was = limit ? contentOf(limit) : null; const [place, setPlace] = useState(limit ? limit.topicId || '' : places[0]?.value || '');
-  const [f, setF] = useState({ name: was?.name || '', when: was?.when || '', effect: (was?.effect || 'record') as 'record' | 'enforce', reasonCode: was?.reason?.code || '', startsAt: localTime(was?.startsAt) }); const [err, setErr] = useState<string | null>(null);
+  const [f, setF] = useState({ name: was?.name || '', when: was?.when || '', effect: (was?.effect || 'record') as 'record' | 'enforce', reasonCode: was?.reason?.code || '', startsAt: localTime(was?.startsAt) }); const [noStart, setNoStart] = useState(false); const [err, setErr] = useState<string | null>(null);
   const { data: reasons = [] } = useQuery({ queryKey: ['reasons', projectId], queryFn: () => api.get<any[]>(`/platform/reasons?project_id=${projectId}`) });
   const failed = (e: any) => setErr(e?.message || "Couldn't save");
   // a start nobody touched goes back as it was, to the second
@@ -74,13 +74,13 @@ function LimitForm({ projectId, limit, places, onClose, onSaved }: { projectId: 
   const set = (x: Partial<typeof f>) => { setF(o => ({ ...o, ...x })); tried.reset(); };
   const field = (id: string, label: string, box: React.ReactNode) => <div><label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>{box}</div>;
   return (
-    <Modal title={limit ? limitName(limit) : 'Add a limit'} submitLabel="Save" submitDisabled={!f.name.trim() || !f.when.trim() || save.isPending} error={err} onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}>
+    <Modal title={limit ? limitName(limit) : 'Add a limit'} submitLabel="Save" submitDisabled={!f.name.trim() || !f.when.trim() || noStart || save.isPending} error={err} onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}>
       <Input id="lim-name" label="Name" value={f.name} onChange={(name: string) => set({ name })} />
       {field('lim-place', 'Product', limit ? <div id="lim-place">{limit.product || 'All products'}</div> : <Dropdown id="lim-place" value={place} onChange={v => { setPlace(v); tried.reset(); }} options={places} />)}
       <TextArea id="lim-when" label="Broken when" rows={3} value={f.when} onChange={(when: string) => set({ when })} />
       {field('lim-effect', 'When it is broken', <Dropdown id="lim-effect" value={f.effect} onChange={v => set({ effect: v as 'record' | 'enforce' })} options={EFFECTS} />)}
       {f.effect === 'enforce' && field('lim-reason', 'Reason', <Dropdown id="lim-reason" value={f.reasonCode} onChange={reasonCode => set({ reasonCode })} placeholder="Choose a reason" options={(reasons as any[]).map(r => ({ value: r.code, label: `${r.code} · ${r.text}`, hint: r.outcome }))} />)}
-      {field('lim-start', 'Starts', <DateTimeField id="lim-start" value={f.startsAt} onChange={startsAt => set({ startsAt })} />)}
+      {field('lim-start', 'Starts', <DateTimeField id="lim-start" value={f.startsAt} onChange={startsAt => set({ startsAt })} onBad={setNoStart} />)}
       <Btn kind="tertiary" type="button" disabled={!f.when.trim() || tried.isPending} onClick={() => tried.mutate()}>Try on live decisions</Btn>
       {tried.data && <div role="status" className="space-y-1"><div>{triedWords(tried.data, f.effect)}</div>{(tried.data.warnings || []).map(w => <div key={w} className="text-[#8a3800] break-words">{w}</div>)}</div>}
     </Modal>

@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | URL | https://uat-neb.bb.go.th/xrules/ (Studio) · https://uat-neb.bb.go.th/xrules-api/ (API, gateway at `/xrules-api/api/{tenant}/…`) |
-| Jenkins | `BB_UAT/xrules` on 10.1.102.208:32552 — params `COMPONENT` (both/api/web/engine/ml/all), `GIT_REF` (default master) |
+| Jenkins | `BB_UAT/xrules` on 10.1.102.208:32552 — params `COMPONENT` (all/both/api/web/engine/ml), `GIT_REF` (default master) |
 | Source | GitLab `bb/support/neb-xrules` (mirror of GitHub `EnterpriseX-Platform/xRules` main) |
 | Namespace | `budget-bb` — deployments `xrules-api`, `xrules-web`, `xrules-engine`, `xrules-ml`, `xrules-postgres` |
 | Images | `registry.nipa.cloud/ebudet-bb-registry/neb-page:xrules-{api,web,engine,ml}.<VERSION>` |

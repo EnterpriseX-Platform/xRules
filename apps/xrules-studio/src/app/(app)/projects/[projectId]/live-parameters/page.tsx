@@ -30,7 +30,7 @@ export default function LiveParametersPage() {
   const perms = usePerms(); const can = useCan({ projectId }); const mayPropose = (product: string) => can('live_params', 'propose', { product }); const qc = useQueryClient();
   const { data, error } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [when, setWhen] = useState('');
+  const [when, setWhen] = useState(''); const [noWhen, setNoWhen] = useState(false);
   const [note, setNote] = useState('');
   const [only, setOnly] = useState('');
   const [marking, setMarking] = useState(false);
@@ -72,7 +72,7 @@ export default function LiveParametersPage() {
         tabs={[{ key: 'values', label: 'Values' }, { key: 'requests', label: 'Requests', count: waiting || undefined }, { key: 'history', label: 'History' }]}
         more={perms.admin ? [{ label: 'Choose live settings', onClick: () => setMarking(true) }] : undefined}
         actions={proposes && tab === 'values' && !changes.length && <span id="lp-first" className="text-[13px] text-[#525252]">Change a value first</span>}
-        primary={proposes && tab === 'values' && <Btn onClick={() => request.mutate()} disabled={!changes.length || request.isPending} aria-describedby={changes.length ? undefined : 'lp-first'}>{request.isPending ? 'Sending' : 'Ask to change'}</Btn>} />
+        primary={proposes && tab === 'values' && <Btn onClick={() => request.mutate()} disabled={!changes.length || noWhen || request.isPending} aria-describedby={changes.length ? undefined : 'lp-first'}>{request.isPending ? 'Sending' : 'Ask to change'}</Btn>} />
       {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
       {msg && <div role="status" className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
 
@@ -90,7 +90,7 @@ export default function LiveParametersPage() {
           <ul className="m-0 p-0 list-none">{changes.map(c => { const r = rows.find(x => x.id === c.settingId); return <li key={key(c.settingId, c.product)} className="py-2 border-b border-[#e0e0e0]">{r?.name}, {c.product}<div className="tabular-nums"><span className="text-[#525252]">{String(r?.values?.[c.product] ?? '—')} to</span> {c.to}</div></li>; })}</ul>
           <Input id="lp-note" label="Why" value={note} onChange={setNote} />
           <details className="group" open={!!when || undefined}><summary className="h-8 flex items-center gap-2 cursor-pointer text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />More options</summary>
-            <div className="mt-2"><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="lp-when" value={when} onChange={setWhen} /></div></details>
+            <div className="mt-2"><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Live from (empty: as soon as it is approved)</label><DateTimeField id="lp-when" value={when} onChange={setWhen} onBad={setNoWhen} /></div></details>
           <div className="flex gap-2"><Btn kind="tertiary" onClick={() => impact.mutate()} disabled={impact.isPending}>{impact.isPending ? 'Running the cases' : 'See the effect'}</Btn>
             <Btn kind="ghost" onClick={() => { setEdits({}); impact.reset(); }}>Discard</Btn></div>
           {(impact.error || request.error) && <div className="text-[#da1e28]">{String(((impact.error || request.error) as any).message)}</div>}

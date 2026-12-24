@@ -36,11 +36,16 @@ test('two blank dates give blank; fields that are no dates stay as they were', (
   assert.equal(calc('x - y', { x: '20250301', y: '20250201' }, dates), 28); assert.equal(calc('x - y', { x: 20250301, y: 20250201 }, dates), 28);
   assert.equal(calc('x - y', { x: 20250301, y: 20250201 }), 100);
 });
-test('the blank days of a calculation are blank for ISBLANK and for "is empty"', () => {
+test('the blank days of a calculation are blank for ISBLANK', () => {
   const r = (data: any) => runCalc({ lines: [{ name: 'gap', expr: 'x - y' }, { name: 'none', expr: 'ISBLANK(gap)' }] }, data, dates as any).none;
   assert.equal(r({ x: null, y: null }), true); assert.equal(r({ x: '20250301', y: '20250201' }), false);
-  const empty = { hitPolicy: 'FIRST', inputs: [{ name: 'gap' }], outputs: [{ name: 'hit' }], rules: [{ inputs: ['NULL'], outputs: [1] }, { inputs: ['!NULL'], outputs: [2] }] };
-  assert.deepEqual([NaN, null, 0].map(gap => evaluateTable(empty, { gap })?.hit), [1, 1, 2]);
+});
+test('any other result that is no number is not blank, as approved rules were answered before', () => {
+  const lines = [{ name: 'DTI', expr: 'debt / income' }, { name: 'none', expr: 'ISBLANK(DTI)' }]; for (const data of [{ debt: 0, income: 0 }, { debt: null, income: null }]) assert.equal(runCalc({ lines }, data).none, false);
+  // a line of the same name that is no longer about dates
+  assert.equal(runCalc({ lines: [{ name: 'r', expr: 'x - y' }, { name: 'r', expr: '0 / 0' }, { name: 'none', expr: 'ISBLANK(r)' }] }, {}, dates as any).none, false);
+  const empty = { hitPolicy: 'FIRST', inputs: [{ name: 'DTI' }], outputs: [{ name: 'hit' }], rules: [{ inputs: ['NULL'], outputs: [1] }, { inputs: ['!NULL'], outputs: [2] }] };
+  assert.deepEqual([NaN, null, 0].map(DTI => evaluateTable(empty, { DTI })?.hit), [2, 1, 2]);
 });
 
 const cat = (types?: any): any => Object.assign([], { project: { aggs: {}, sets: {}, words: [{ term: 'due date', path: 'Due_date' }, { term: 'paid date', path: 'Paid_date' }], ...(types && { types }) } });

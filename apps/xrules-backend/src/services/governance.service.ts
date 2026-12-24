@@ -106,7 +106,7 @@ export async function submit(data: { targetType: string; targetId: string; note?
   const { areaOf, assertCan } = await import('./access.service.js');
   const ar = await areaOf(data.targetType, data.targetId);
   if (moving) data = { ...data, evidence: moving.evidence }; else for (const at of await placesOf(data, ar)) await assertCan(user, at.area, 'submit', { ...at, projectId: t.projectId });
-  if (data.targetType === 'limit') data = { ...data, evidence: await (await limits()).evidenceOf(data.targetId) };   // counted here, never taken from the caller
+  if (data.targetType === 'limit') data = { ...data, evidence: await (await limits()).evidenceOf(data.targetId, user) };   // counted here, never taken from the caller
   const gone = await archived(data.targetType, data.targetId); if (gone) throw new ValidationError(gone);
   if (data.targetType === 'topic' && !(await (await import('../platform/product-live.js')).productChanged(data.targetId)).changed) throw new ValidationError('Nothing to approve: callers already get this product as it is here');
   if (isVersion(data.targetType)) {

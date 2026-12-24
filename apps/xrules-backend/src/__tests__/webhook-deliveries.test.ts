@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { db, person, reset } from './fakes.js';
-import { CLAIM_MS, WAITS_S, after, clean, deliver, lastOf, log, settleDeliveries, startDeliveries, sweep, writeArrived } from '../platform/webhook-deliveries.js';
+import { CLAIM_MS, KEEP_FAILED, MOST, WAITS_S, after, clean, deliver, lastOf, log, settleDeliveries, startDeliveries, sweep, writeArrived } from '../platform/webhook-deliveries.js';
 import * as hooks from '../services/webhooks.service.js';
 import { decrypt } from '../services/connections.service.js';
 import { prisma } from '../config/database.js';
@@ -106,6 +106,17 @@ test('old rows go: 7 days for what arrived, 30 for the rest', async () => {
   const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
   rows().push({ id: 'a', status: 'SENT', createdAt: ago(8) }, { id: 'b', status: 'SENT', createdAt: ago(6) }, { id: 'c', status: 'FAILED', createdAt: ago(29) }, { id: 'd', status: 'FAILED', createdAt: ago(31) });
   await clean(); assert.deepEqual(rows().map(r => r.id), ['b', 'c']);
+});
+test('a receiver that is away for long does not fill the table: the message is still sent once', async () => {
+  const far = { ...hook, id: 'far' }; db('webhook').push(far); const old = new Date(Date.now() - 60_000);
+  for (let i = 0; i < MOST - 1; i++) rows().push({ id: `w${i}`, webhookId: 'far', status: 'WAITING', test: false, createdAt: old, nextAt: new Date(Date.now() + 3_600_000) });
+  status = 503; await deliver(far, 'e', {}); assert.equal(rows().length, MOST); await quiet(() => deliver(far, 'e', {})); assert.deepEqual([rows().length, hits.length], [MOST, 2]);
+  await deliver(hook, 'e', {}); assert.equal(rows().length, MOST + 1, 'another webhook has its own room'); status = 200; await deliver(far, 'e', {}); await writeArrived(); assert.equal(rows().length, MOST + 2, 'what arrives is written down');
+});
+test('of those that failed the newest stay', async () => {
+  const now = Date.now(); for (let i = 0; i < KEEP_FAILED + 3; i++) rows().push({ id: `f${i}`, webhookId: 'h1', status: 'FAILED', test: false, createdAt: new Date(now - i * 1000) });
+  rows().push({ id: 'w', webhookId: 'h1', status: 'WAITING', test: false, createdAt: new Date(now - 9e6) });
+  await clean(); assert.equal(rows().length, KEEP_FAILED + 1); assert.deepEqual([rows().some(r => r.id === `f${KEEP_FAILED - 1}`), rows().some(r => r.id === `f${KEEP_FAILED}`), rows().some(r => r.id === 'w')], [true, false, true]);
 });
 test('a copy that stops writes down what it sent', async () => {
   startDeliveries(); void deliver(hook, 'e', {}); await settleDeliveries(); assert.deepEqual(rows().map(r => r.status), ['SENT']);

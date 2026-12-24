@@ -51,7 +51,7 @@ pipeline {
                     def sha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
                     def ts  = new Date().format('yyyyMMdd.HHmm', TimeZone.getTimeZone('Asia/Bangkok'))
                     env.TAG   = "v1.${ts}-${sha}"
-                    env.PARTS = params.COMPONENT == 'all' ? 'api web engine ml identity' : params.COMPONENT == 'both' ? 'api web' : params.COMPONENT == 'none' ? '' : params.COMPONENT
+                    env.PARTS = params.COMPONENT == 'all' ? 'engine ml api web identity' : params.COMPONENT == 'both' ? 'api web' : params.COMPONENT == 'none' ? '' : params.COMPONENT
                     currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.TAG} ${params.COMPONENT}"
                 }
             }
@@ -148,6 +148,8 @@ pipeline {
                       n=xrules-${d%%:*}; g=${d##*:}
                       kubectl -n "$NS" patch deployment/$n --type=strategic -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":0,"maxSurge":1}},"template":{"spec":{"terminationGracePeriodSeconds":'$g',"containers":[{"name":"'$n'","lifecycle":{"preStop":{"exec":{"command":["sleep","10"]}}}}]}}}}' >/dev/null
                     done
+                    # the migrations run before the API answers: 10 minutes for them (k8s.yaml is applied on the first install only)
+                    kubectl -n "$NS" patch deployment/xrules-api --type=strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"xrules-api","startupProbe":{"httpGet":{"path":"/health","port":4000},"periodSeconds":5,"failureThreshold":120}}]}}}}' >/dev/null
                     TWOFA="${OPERATOR_2FA:-keep}"
                     if [ "$TWOFA" = "keep" ]; then TWOFA="$(kubectl -n "$NS" get deployment/xrules-identity -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OPERATOR_2FA")].value}' 2>/dev/null)"; TWOFA="${TWOFA:-off}"; fi
                     kubectl -n "$NS" set env deployment/xrules-identity IDP_ISSUER="${PUBLIC_URL%/}/idp" OPERATOR_2FA="$TWOFA" >/dev/null
@@ -180,11 +182,10 @@ pipeline {
                     kubectl -n "$NS" create secret generic xrules-admin --from-literal=ADMIN_EMAIL="$ADMIN_EMAIL" --from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
                     kubectl -n "$NS" set env deployment/xrules-api --from=secret/xrules-admin >/dev/null
                     set -x
+                    # one after the other, the engine first: one from before the API refuses its simulations
                     for p in $PARTS; do
                         kubectl -n "$NS" set image deployment/xrules-$p "xrules-$p=docker.io/$IMAGE_REPO/xrules-$p:$TAG"
-                    done
-                    for p in $PARTS; do
-                        if ! kubectl -n "$NS" rollout status deployment/xrules-$p --timeout=8m; then
+                        if ! kubectl -n "$NS" rollout status deployment/xrules-$p --timeout=10m; then
                             echo "Rollout of xrules-$p failed — rolling back"
                             kubectl -n "$NS" rollout undo deployment/xrules-$p || true
                             exit 1

@@ -68,6 +68,8 @@ spec:
             - { name: XRULES_ML_URL, value: "http://xrules-ml-svc:4600" }
           readinessProbe: { httpGet: { path: /health, port: 4000 }, initialDelaySeconds: 10, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /health, port: 4000 }, initialDelaySeconds: 60, periodSeconds: 20 }
+          # the migrations run before it answers: 10 minutes, or the liveness probe stops a long one half way
+          startupProbe: { httpGet: { path: /health, port: 4000 }, periodSeconds: 5, failureThreshold: 120 }
           resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { cpu: "1", memory: 1536Mi } }
 ---
 apiVersion: v1

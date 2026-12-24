@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { dayWord } from '@/lib/when-words';
 import { Btn, Input, Modal, Notice } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { readDay } from '@/components/rule/lineDates';
 
 type Named = { userId: string; why: string; name?: string | null };
 export type Freeze = { from: string; to: string; reason: string; exceptions: Named[]; setBy: string | null; setAt: string; active: boolean };
@@ -41,7 +42,7 @@ export function FreezeForm({ projectId, freeze, people, onClose }: { projectId: 
   const [from, setFrom] = useState(freeze?.from ?? ''); const [to, setTo] = useState(freeze?.to ?? ''); const [reason, setReason] = useState(freeze?.reason ?? '');
   const [named, setNamed] = useState<Named[]>(freeze?.exceptions ?? []); const put = (i: number, x: Partial<Named>) => setNamed(named.map((n, j) => (j === i ? { ...n, ...x } : n)));
   const save = useMutation({
-    mutationFn: () => api.put(`/projects/${projectId}/freeze`, { from, to, reason: reason.trim(), exceptions: named.map(x => ({ userId: x.userId, why: x.why.trim() })) }),
+    mutationFn: () => api.put(`/projects/${projectId}/freeze`, { from: readDay(from) ?? from, to: readDay(to) ?? to, reason: reason.trim(), exceptions: named.map(x => ({ userId: x.userId, why: x.why.trim() })) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: keyOf(projectId) }); onClose(); }, onError: (e: Error) => setErr(e.message) });
   // only who may change rules here can be named; nobody twice
   const able = people.filter(p => p.effectiveRole === 'ADMIN' || p.effectiveRole === 'EDITOR').map(p => ({ value: String(p.userId), label: String(p.name || p.email) }));
@@ -49,7 +50,7 @@ export function FreezeForm({ projectId, freeze, people, onClose }: { projectId: 
   return (
     <Modal title={freeze ? 'Change the freeze' : 'Freeze rules'} submitLabel={freeze ? 'Save' : 'Freeze'} onClose={onClose} error={err}
       submitDisabled={!from || !to || !reason.trim() || named.some(x => !x.userId || !x.why.trim()) || save.isPending} onSubmit={() => { setErr(null); save.mutate(); }}>
-      <div className="grid grid-cols-2 gap-4"><Input id="fz-from" type="date" label="First day" value={from} onChange={setFrom} /><Input id="fz-to" type="date" label="Last day" value={to} onChange={setTo} /></div>
+      <div className="grid grid-cols-2 gap-4"><Input id="fz-from" label="First day" placeholder="2026-12-28" value={from} onChange={setFrom} /><Input id="fz-to" label="Last day" placeholder="2027-01-05" value={to} onChange={setTo} /></div>
       <Input id="fz-reason" label="Reason" value={reason} onChange={setReason} />
       <fieldset><legend className="text-[12px] text-[#525252] mb-1.5">Who may change rules all the same</legend>
         <div className="space-y-3">{named.map((x, i) => (

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
     CONSTRAINT "webhook_deliveries_webhookId_fkey" FOREIGN KEY ("webhookId") REFERENCES "webhooks"("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 CREATE INDEX IF NOT EXISTS "webhook_deliveries_webhookId_createdAt_idx" ON "webhook_deliveries"("webhookId", "createdAt");
+CREATE INDEX IF NOT EXISTS "webhook_deliveries_webhookId_status_nextAt_idx" ON "webhook_deliveries"("webhookId", "status", "nextAt");
 CREATE INDEX IF NOT EXISTS "webhook_deliveries_status_nextAt_idx" ON "webhook_deliveries"("status", "nextAt");
 CREATE INDEX IF NOT EXISTS "webhook_deliveries_createdAt_idx" ON "webhook_deliveries"("createdAt");
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "replacedById" TEXT;

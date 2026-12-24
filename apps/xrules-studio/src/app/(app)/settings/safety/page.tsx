@@ -10,6 +10,7 @@ import { SettingRow } from '@/components/settings/SettingRow';
 import { Btn, Input, Notice, Panel, fmtTime } from '@/components/pipeline/ui';
 import { api, tenantApi } from '@/lib/api';
 import { appLocale } from '@/lib/locale';
+import { typedNumber } from '@/lib/typed-number';
 
 const DAY = 86_400_000;
 const daysOf = (n: string) => `${n} day${n === '1' ? '' : 's'}`;
@@ -30,7 +31,7 @@ export default function SafetyPage() {
   // Anything outside 30 to 3650 goes to the server, which says what is wrong.
   const removesMore = keepChanged && Number.isInteger(n) && n >= 30 && n <= 3650 && (!keepWas || n < Number(keepWas));
   const save = useMutation({ meta: { silent: true },
-    mutationFn: () => tenantApi.update({ ...(dueChanged && { approvalDays: dueNow === '' ? null : Number(dueNow) }), ...(keepChanged && { keepDecisionsDays: keepNow === '' ? null : n }), ...(keyChanged && { apiKeyMaxDays: keyNow === '' ? null : Number(keyNow) }), ...(removesMore && { confirm: true }) }),
+    mutationFn: () => tenantApi.update({ ...(dueChanged && { approvalDays: dueNow === '' ? null : typedNumber(dueNow) }), ...(keepChanged && { keepDecisionsDays: keepNow === '' ? null : typedNumber(keepNow) }), ...(keyChanged && { apiKeyMaxDays: keyNow === '' ? null : typedNumber(keyNow) }), ...(removesMore && { confirm: true }) }),
     onSuccess: async () => { setAsk(null); await qc.invalidateQueries({ queryKey: ['tenant'] }); setDue(null); setKeep(null); setKey(null); } });
   const error = save.error ? String((save.error as any).message) : null;
 

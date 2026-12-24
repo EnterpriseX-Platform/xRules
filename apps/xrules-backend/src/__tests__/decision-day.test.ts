@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
-import { chosenDay, cleanZone, dayIn, decisionDay, forgetZones, NoDecisionDateError, onFlowDay, startOf, zoneOf } from '../platform/decision-day.js';
+import { chosenDay, cleanZone, dayIn, decisionDay, forgetZones, NoDecisionDateError, onFlowDay, onRuleDay, startOf, zoneOf } from '../platform/decision-day.js';
 import { onDay, runDay, withDecisionDate } from '../services/table-eval.js';
 import { compileTopic, runTopic, topicSettings } from '../platform/topic-run.js';
 import { executeRule } from '../services/execute.service.js';
@@ -71,6 +71,10 @@ test('what a run hands on to the products and rules it calls', () => {
   withDecisionDate(null, () => assert.equal(day({}, {}), null));
   onFlowDay({ decisionDate: '2025-01-06' }, () => assert.deepEqual([iso(runDay()), runDay()?.by], ['2025-01-06', 'case']));
   onFlowDay({ amount: 5 }, () => assert.equal(runDay(), undefined));
+  // the flow of an API gets the parts of the call
+  const call = (o: any) => ({ params: {}, query: {}, body: undefined, headers: {}, ...o });
+  for (const o of [{ body: { decisionDate: '2025-01-06' } }, { query: { decision_date: '2025-01-06' } }, { body: { decision_date: '2025-01-06' }, query: { decision_date: '2025-01-07' } }]) onFlowDay(call(o), () => assert.deepEqual([iso(runDay()), runDay()?.by], ['2025-01-06', 'case']));
+  for (const x of [call({}), call({ body: 'text' }), call({ body: { amount: 5 } }), { body: { decisionDate: '2025-01-06' } }, null]) onFlowDay(x, () => assert.equal(runDay(), undefined));
 });
 
 test('today is the day of the calendar in the time zone of the organization', async () => {
@@ -91,6 +95,16 @@ test('a product, a rule alone and a batch use the same day', async () => {
   }
   assert.equal((await (await compileTopic(id, { day: '2025-01-02' })).decide({ decisionDate: '2025-01-06' })).output.days, 1);
   topic().settings = FIELD; await assert.rejects(ran({ a: 1 }), { code: 'NO_DECISION_DATE' }); await assert.rejects(alone({ a: 1 }), { code: 'NO_DECISION_DATE' });
+});
+
+test('the cases of a list that ask together read the settings once, and one with its own day reads none', async () => {
+  product({ decisionDate: '2025-01-03' }); const { findFirst } = prisma.topic; let reads = 0; Object.assign(prisma.topic, { findFirst: (a: any) => { if (a?.select?.settings) reads++; return (findFirst as any).call(prisma.topic, a); } });
+  const rule = { projectId: 'p1', topicId: id }; const day = (input: any) => onRuleDay(rule, input, async () => iso(runDay()));
+  try {
+    assert.deepEqual(await Promise.all([1, 2, 3, 4].map(a => day({ a }))), Array(4).fill('2025-01-03')); assert.equal(reads, 1);
+    assert.equal(await day({ decisionDate: '2025-01-06' }), '2025-01-06'); assert.equal(reads, 1);
+    topic().settings = { decisionDate: '2025-01-21' }; assert.equal(await day({}), '2025-01-21', 'the next call reads again');
+  } finally { Object.assign(prisma.topic, { findFirst }); }
 });
 
 test('when the database does not answer, the time zone read last goes on, and a rule does not go on with today', async () => {

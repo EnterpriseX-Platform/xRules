@@ -12,7 +12,7 @@ import { inForce, needsOf, ranksOf, type Limit, type LimitContent, type Reads } 
 
 const NAMES = [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank'];
 /** The words of the answer itself. */
-const ANSWER = ['outcome', 'reason', 'reasons', 'reasonText', 'decisionResult'];
+export const ANSWER = ['outcome', 'reason', 'reasons', 'reasonText', 'decisionResult'];
 const TEXT = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g;
 
 const codeOf = (when: string, paths: string[], types: Record<string, string>): string =>

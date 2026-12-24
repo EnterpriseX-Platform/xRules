@@ -10,6 +10,7 @@ import { PageHead, Table, Td, Btn, Input, Notice, Modal } from '@/components/pip
 import { MoreOptions } from '@/components/pipeline/MoreOptions';
 import { ReplaceKey } from '@/components/integration/ReplaceKey';
 import { CopyButton, Empty, OverflowMenu, Status } from '@/components/ui/frame';
+import { typedNumber } from '@/lib/typed-number';
 import { endingOf, timeAgo } from '@/lib/when-words';
 import { usePerms } from '@/lib/perms';
 import { useListRemove } from '@/lib/listRemove';
@@ -52,7 +53,7 @@ export default function ApiKeysPage() {
   const remove = useListRemove<any>({ queryKey: ['keys', wsSlug, projectId], also: [['keys']], noun: 'API key', name: k => k.name, remove: k => apiKeysApi.remove(k.id),
     effect: k => <><div className="font-mono text-[13px] text-[#525252] mb-2">{k.prefix}</div>{k.active !== false ? 'This key is on. ' : ''}{k.lastUsedAt ? `Last used ${fmtDay(k.lastUsedAt)}. ` : 'Never used. '}Calls with this key will be refused.</> });
   const inv = () => qc.invalidateQueries({ queryKey: ['keys'] });
-  const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/api-keys', { name: f.name, systemName: f.systemName, specIds: f.specIds, scopes: f.scopes, rateLimitPerMin: Number(f.rate) || 600, expiresInDays: f.days.trim() ? Number(f.days) : null, workspaceSlug: wsSlug }), onSuccess: k => { setCreated(k); setOpen(false); inv(); } });
+  const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/api-keys', { name: f.name, systemName: f.systemName, specIds: f.specIds, scopes: f.scopes, rateLimitPerMin: Number(f.rate) || 600, expiresInDays: f.days.trim() ? typedNumber(f.days) : null, workspaceSlug: wsSlug }), onSuccess: k => { setCreated(k); setOpen(false); inv(); } });
   const upd = useMutation({ mutationFn: ({ id, body }: any) => api.put(`/api-keys/${id}`, body), onSuccess: inv });
   const start = () => { create.reset(); setF({ ...NEW, days: firstDays }); setOpen(true); };
   const ordered = inOrder(keys as any[]); const urgent = ordered.filter(k => place(k) < 2).length;
