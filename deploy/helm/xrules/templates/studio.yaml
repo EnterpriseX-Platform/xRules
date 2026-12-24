@@ -24,43 +24,26 @@ spec:
       labels:
         {{- include "xrules.selector" (merge (dict "component" "studio") .) | nindent 8 }}
     spec:
+      {{- include "xrules.pod" . | nindent 6 }}
       containers:
         - name: studio
-          image: "{{ .Values.studio.image.repository }}:{{ include "xrules.imageTag" (dict "Chart" .Chart "tag" .Values.studio.image.tag) }}"
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.studio.image) | quote }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
           ports: [{ containerPort: 3000, name: http }]
           env:
-            - { name: NEXT_PUBLIC_BACKEND_URL, value: "http://{{ .Release.Name }}-backend:{{ .Values.backend.service.port }}" }
+            # the address of the API (/_studio) is written into the pages when the image is built
             - { name: NODE_ENV, value: "production" }
+            - { name: TZ, value: {{ .Values.timeZone | quote }} }
           resources: {{- toYaml .Values.studio.resources | nindent 12 }}
           readinessProbe:
-            httpGet: { path: /, port: 3000 }
-            initialDelaySeconds: 15
-{{- if .Values.ingress.enabled }}
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: {{ .Release.Name }}-studio
-  labels: {{- include "xrules.labels" . | nindent 4 }}
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: 25m
-spec:
-  ingressClassName: {{ .Values.ingress.className }}
-  rules:
-    - host: {{ .Values.ingress.host }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ .Release.Name }}-studio
-                port:
-                  number: {{ .Values.studio.service.port }}
-  {{- if .Values.ingress.tls.enabled }}
-  tls:
-    - hosts: [{{ .Values.ingress.host }}]
-      secretName: {{ .Values.ingress.tls.secretName }}
-  {{- end }}
-{{- end }}
+            httpGet: { path: /login, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /login, port: 3000 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6

@@ -26,17 +26,30 @@ spec:
       labels:
         {{- include "xrules.selector" (merge (dict "component" "engine") .) | nindent 8 }}
     spec:
+      {{- include "xrules.pod" . | nindent 6 }}
       containers:
         - name: engine
-          image: "{{ .Values.engine.image.repository }}:{{ include "xrules.imageTag" (dict "Chart" .Chart "tag" .Values.engine.image.tag) }}"
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.engine.image) | quote }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
           ports:
             - { containerPort: 50051, name: http }
             - { containerPort: 50060, name: grpc }
           env:
             - { name: PORT,      value: "50051" }
             - { name: GRPC_PORT, value: "50060" }
+            - { name: TZ, value: {{ .Values.timeZone | quote }} }
+            - { name: BACKEND_URL, value: "http://{{ .Release.Name }}-backend:{{ .Values.backend.service.port }}" }
+            {{- include "xrules.fromSecret" (dict "root" . "name" "JWT_SECRET") | nindent 12 }}
+            {{- include "xrules.fromSecret" (dict "root" . "name" "JWT_REFRESH_SECRET" "optional" true) | nindent 12 }}
           resources: {{- toYaml .Values.engine.resources | nindent 12 }}
           readinessProbe:
             httpGet: { path: /api/v1/health, port: 50051 }
             initialDelaySeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: 50051 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6

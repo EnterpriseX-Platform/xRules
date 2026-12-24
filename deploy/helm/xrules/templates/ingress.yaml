@@ -1,0 +1,45 @@
+{{- if .Values.ingress.enabled }}
+{{- /*
+One host for everything. A path with a regular expression comes before "/" when it is longer, so each of these is served by its part:
+  /                      the Studio
+  /_studio/…             the API of the Studio, without the prefix
+  /{tenant}/v{n}/…       the public API, as /api/{tenant}/v{n}/…
+  /idp, /{tenant}/idp    sign-in (identity.enabled)
+*/}}
+{{- $regex := dict "nginx.ingress.kubernetes.io/use-regex" "true" }}
+{{- $backend := dict "service" (printf "%s-backend" .Release.Name) "port" .Values.backend.service.port }}
+{{- $identity := dict "service" (printf "%s-identity" .Release.Name) "port" 4700 }}
+{{- $routes := list
+  (dict "name" "studio" "path" "/" "type" "Prefix" "to" (dict "service" (printf "%s-studio" .Release.Name) "port" .Values.studio.service.port) "notes" dict)
+  (dict "name" "studio-api" "path" "/_studio(/|$)(.*)" "type" "ImplementationSpecific" "to" $backend "notes" (merge (dict "nginx.ingress.kubernetes.io/rewrite-target" "/$2") $regex))
+  (dict "name" "public-api" "path" "/([a-z0-9][a-z0-9-]*)/(v[0-9]+)(/.*)?$" "type" "ImplementationSpecific" "to" $backend "notes" (merge (dict "nginx.ingress.kubernetes.io/rewrite-target" "/api/$1/$2$3") $regex))
+}}
+{{- if .Values.identity.enabled }}
+{{- $routes = append $routes (dict "name" "identity" "path" "/idp" "type" "Prefix" "to" $identity "notes" dict) }}
+{{- $routes = append $routes (dict "name" "identity-tenants" "path" "/[a-z0-9][a-z0-9-]*/idp(/.*)?$" "type" "ImplementationSpecific" "to" $identity "notes" $regex) }}
+{{- end }}
+{{- $common := dict "nginx.ingress.kubernetes.io/proxy-body-size" "50m" "nginx.ingress.kubernetes.io/proxy-read-timeout" "300" }}
+{{- range $routes }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $.Release.Name }}-{{ .name }}
+  labels: {{- include "xrules.labels" $ | nindent 4 }}
+  annotations: {{- toYaml (merge (dict) .notes $.Values.ingress.annotations $common) | nindent 4 }}
+spec:
+  ingressClassName: {{ $.Values.ingress.className }}
+  {{- if $.Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ $.Values.ingress.host | quote }}]
+      secretName: {{ $.Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ $.Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: {{ .path | quote }}
+            pathType: {{ .type }}
+            backend: { service: { name: {{ .to.service }}, port: { number: {{ .to.port }} } } }
+{{- end }}
+{{- end }}

@@ -2,6 +2,44 @@
 
 Settings of the API server (`apps/xrules-backend`) that decide what it may call, and addresses that outside systems use.
 
+How to install and upgrade: [Installing XRules](deployment/docker.md).
+
+## Secrets
+
+| Setting | What it protects | When it is lost or changed |
+|---|---|---|
+| `JWT_SECRET` | Who is signed in | Everybody signs in again |
+| `JWT_REFRESH_SECRET` | The longer sign-in that renews the short one. Not set: made from `JWT_SECRET` | Everybody signs in again |
+| `CONNECTION_ENC_KEY` | The passwords of connections, encrypted in the database | They cannot be read any more. Keep a copy |
+| `XRULES_SIGNING_KEY` | The signature of releases. Not set: made from `JWT_SECRET`. Installations that take releases from each other need the same one | Releases signed before are not recognized as signed |
+| the password in `DATABASE_URL` | The database | The API does not start |
+
+Make each one with `openssl rand -hex 32`. `install.sh`, the Helm chart and `k8s/create-secret.sh` do it, and never show them.
+
+With `NODE_ENV=production` the API looks at them when it starts. A secret that is missing, shorter than 32 characters, or
+that stands in this repository (a default, an example, a guide) is named in the log, without its value:
+
+```
+[secrets] JWT_SECRET is a value published with the source code or its guides. See docs/self-hosting.md, "Secrets".
+```
+
+An installation that runs keeps running; [change the secret](deployment/docker.md#changing-a-secret) at a time that suits you. A **new**
+installation is not made with a missing or published one: the step that makes the tables refuses it.
+`XRULES_STRICT_SECRETS=true` refuses such a start everywhere; a short one stays a warning.
+
+## Tables and migrations
+
+`node dist/install/database.js migrate` makes the tables or brings them up to the version of the image. It runs before the API, in a
+container of its own, and copies that start together wait for each other. The API itself changes no tables. For a database made with
+`prisma db push` see [From db push to migrations](deployment/docker.md#from-db-push-to-migrations).
+
+`prisma db push` is for development only: it can drop a column with its data to make the tables match.
+
+## Who can make an account
+
+On a new installation everybody who reaches the sign-in page can make an account, with an organization of its own. Turn "Self sign-up"
+off in the settings of the administrator when only invited people should get in.
+
 ## Calls to outside addresses
 
 Flows, webhooks, connections, alerts, files and model settings hold addresses that people of an organization write. The

@@ -16,6 +16,8 @@ metadata:
   labels: {{- include "xrules.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.backend.replicas }}
+  # the first start waits for the database and makes the tables
+  progressDeadlineSeconds: 1200
   selector:
     matchLabels:
       {{- include "xrules.selector" (merge (dict "component" "backend") .) | nindent 6 }}
@@ -24,27 +26,38 @@ spec:
       labels:
         {{- include "xrules.selector" (merge (dict "component" "backend") .) | nindent 8 }}
     spec:
+      {{- include "xrules.pod" . | nindent 6 }}
+      # calls that are running are finished before a pod stops
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # makes the tables or brings them up to this version; pods that start together wait for the one that does it
+        - name: database
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.backend.image) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
+          command: ["node", "dist/install/database.js", "migrate"]
+          env:
+            {{- include "xrules.backendEnv" . | nindent 12 }}
+          resources: {{- toYaml .Values.backend.resources | nindent 12 }}
       containers:
         - name: backend
-          image: "{{ .Values.backend.image.repository }}:{{ include "xrules.imageTag" (dict "Chart" .Chart "tag" .Values.backend.image.tag) }}"
+          image: {{ include "xrules.image" (dict "root" . "image" .Values.backend.image) | quote }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "xrules.container" . | nindent 10 }}
           ports: [{ containerPort: 4000, name: http }]
           env:
-            - name: DATABASE_URL
-              value: "postgresql://{{ .Values.postgres.user }}:$(POSTGRES_PASSWORD)@{{ .Release.Name }}-postgres:5432/{{ .Values.postgres.database }}"
-            - { name: ENGINE_HUB_URL, value: "http://{{ .Release.Name }}-engine:{{ .Values.engine.service.httpPort }}" }
-            - { name: PORT, value: "4000" }
-            - { name: NODE_ENV, value: "production" }
-            - { name: JWT_SECRET,         valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: JWT_SECRET } } }
-            - { name: CONNECTION_ENC_KEY, valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: CONNECTION_ENC_KEY } } }
-            - { name: POSTGRES_PASSWORD,  valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: POSTGRES_PASSWORD } } }
-            {{- if .Values.llm.openaiKey }}
-            - { name: OPENAI_API_KEY,     valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: OPENAI_API_KEY } } }
-            {{- end }}
-            {{- if .Values.llm.anthropicKey }}
-            - { name: ANTHROPIC_API_KEY,  valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-secrets, key: ANTHROPIC_API_KEY } } }
-            {{- end }}
+            {{- include "xrules.backendEnv" . | nindent 12 }}
           resources: {{- toYaml .Values.backend.resources | nindent 12 }}
           readinessProbe:
             httpGet: { path: /health, port: 4000 }
-            initialDelaySeconds: 10
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 4000 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            preStop: { exec: { command: ["sleep", "10"] } }

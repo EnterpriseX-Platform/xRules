@@ -23,6 +23,9 @@ out/
 .env.local
 .env.*.local
 
+# Made by install.sh: copies of the database before an upgrade
+/backups/
+
 # Debug logs
 npm-debug.log*
 yarn-debug.log*

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const root = join(__dirname, '../../../..'); const read = (f: string) => readFileSync(join(root, f), 'utf8');
 test('the address of the database is the port docker-compose opens', () => {
-  const port = read('docker-compose.yml').match(/"(\d+):5432"/)![1];
+  const port = read('docker-compose.yml').match(/"(?:127\.0\.0\.1:)?(\d+):5432"/)![1];
   for (const f of ['apps/xrules-backend/src/config/env.ts', 'apps/xrules-backend/.env.example']) assert.equal(read(f).match(/@localhost:(\d+)\/xrulesdb/)![1], port, f);
 });
 test('the db scripts work where the schema is, and call scripts that exist', () => {

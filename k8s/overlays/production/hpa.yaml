@@ -1,0 +1,27 @@
+# Two pods or more of each part. Without the metrics server of the cluster it stays at two.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: xrules-engine }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: xrules-engine }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: xrules-api }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: xrules-api }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: xrules-studio }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: xrules-studio }
+  minReplicas: 2
+  maxReplicas: 6
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } } }]

@@ -1,0 +1,50 @@
+# One host for everything, for ingress-nginx. The TLS certificate is the Secret xrules-tls (cert-manager or your own).
+#   /                      the Studio
+#   /_studio/…             the API of the Studio, without the prefix
+#   /{tenant}/v{n}/…       the public API, as /api/{tenant}/v{n}/…
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-studio
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.example.com], secretName: xrules-tls }]
+  rules:
+    - host: xrules.example.com
+      http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: xrules-studio, port: { number: 3000 } } } }] }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-studio-api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.example.com], secretName: xrules-tls }]
+  rules:
+    - host: xrules.example.com
+      http: { paths: [{ path: "/_studio(/|$)(.*)", pathType: ImplementationSpecific, backend: { service: { name: xrules-api, port: { number: 4000 } } } }] }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-public-api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /api/$1/$2$3
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.example.com], secretName: xrules-tls }]
+  rules:
+    - host: xrules.example.com
+      http: { paths: [{ path: "/([a-z0-9][a-z0-9-]*)/(v[0-9]+)(/.*)?$", pathType: ImplementationSpecific, backend: { service: { name: xrules-api, port: { number: 4000 } } } }] }
