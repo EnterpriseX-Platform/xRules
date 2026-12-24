@@ -1,0 +1,68 @@
+// npx tsx --test src/components/rule/longTable.test.ts
+// A long table in the Studio: overlap checks that say the same as comparing every pair, and saves that send only what changed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { putLines } from '../../../../xrules-backend/src/services/line-save';
+import { lineSave } from './lineSave';
+import { lineChanges, lineFindings, type Line, type TableDef } from './tableDef';
+
+const say = (d: TableDef) => lineFindings(d, x => x, (_, n) => String(n));
+const table = (hitPolicy: string, rows: any[][]): TableDef => ({ hitPolicy, inputs: rows[0].map((_, i) => ({ name: `c${i}` })), outputs: [{ name: 'out' }], rules: rows.map((inputs, i) => ({ id: `r${i}`, inputs, outputs: [i] })) });
+
+/** The checks as they are said, pair by pair: a line on its own with one other is a table of two. */
+function pairs(hitPolicy: string, rows: any[][]): string[] {
+  const out: string[] = [];
+  for (let j = 1; j < rows.length; j++) for (let i = 0; i < j; i++) {
+    const f = say(table(hitPolicy, [rows[i], rows[j]])).find(x => x.kind === 'unused' || x.kind === 'overlap'); if (!f) continue;
+    out.push(`${f.kind} ${i + 1}-${j + 1}`); if (hitPolicy === 'FIRST') break;
+  }
+  return out.sort();
+}
+const CELLS = ['-', '= A', 'IN A, B', 'IN B, C, D', '!= A', '!IN A, B', '= 5', 'IN 5, 7', 'BTW 1 AND 10', '> 5', '>= 5', '< 20', 'BTW 5 AND 5', 'BTW 9 AND 2', 'null', '!null', 'C TXT x', '= 1,000', '1000', 'IN 05, 6'];
+
+test('looked up by value, the checks say what comparing every pair says', () => {
+  // a fixed run of numbers: the same tables every time
+  let seed = 7; const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  for (const policy of ['FIRST', 'UNIQUE']) for (let k = 0; k < 60; k++) {
+    const rows = Array.from({ length: 12 }, () => [CELLS[next(CELLS.length)], CELLS[next(CELLS.length)]]);
+    const got = say(table(policy, rows)).filter(f => f.kind === 'unused' || f.kind === 'overlap').map(f => `${f.kind} ${f.rows.join('-')}`).sort();
+    // the same conditions on two lines are told whatever the policy, against the first of them only
+    const want = pairs(policy, rows); const extra = got.filter(x => !want.includes(x)), missing = want.filter(x => !got.includes(x));
+    assert.deepEqual({ extra, missing }, { extra: [], missing: [] }, `${policy} ${JSON.stringify(rows)}`);
+  }
+});
+
+const long = (n: number) => table('FIRST_MATCH', Array.from({ length: n }, (_, i) => [`= B${Math.floor(i / 20)}`, `IN P${i % 4}, Q${i % 4}`, `BTW RO ${300 + (i % 5) * 100} AND ${400 + (i % 5) * 100}`, `<= ${1000 + i}`]));
+
+test('20,000 lines are checked and compared with the live version in about a second', () => {
+  const d = long(20_000); d.rules![19_999] = { ...d.rules![0], id: 'copy' };
+  for (const policy of ['FIRST_MATCH', 'UNIQUE']) {
+    const t = performance.now(); const f = say({ ...d, hitPolicy: policy }); const ms = performance.now() - t; console.log(`# ${policy}: ${ms.toFixed(0)} ms`);
+    assert.ok(f.some(x => x.kind === 'overlap' && x.rows.join() === '1,20000')); assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
+  }
+  const t = performance.now(); const c = lineChanges({ ...d, rules: d.rules!.map(({ id, ...r }) => r) }, d); assert.equal(c.of.size, 0); assert.equal(c.removed, 0); assert.ok(performance.now() - t < 5000);
+});
+test('ranges alone cannot be looked up: the check stops in time and says from which line', () => {
+  const d = table('FIRST_MATCH', Array.from({ length: 12_000 }, (_, i) => [`BTW ${i} AND ${i + 0.5}`])); const f = say(d);
+  const stopped = f.find(x => x.kind === 'unchecked'); assert.ok(stopped); assert.match(stopped!.text, /lines from [\d,]+ on are not checked/);
+});
+
+const d = long(400);
+const through = (was: TableDef, now: TableDef) => { const s = lineSave(was, now); assert.ok(s, 'sent as lines'); assert.deepEqual(putLines(was, JSON.parse(JSON.stringify(s))), now); return s!; };
+test('an edit sends the lines it changed, and the server ends with the same table', () => {
+  const edit = (ri: number, p: Partial<Line>) => d.rules!.map((r, i) => (i === ri ? { ...r, ...p } : r));
+  const one = through(d, { ...d, rules: edit(7, { outputs: [99] }) }); assert.equal(one.put.length, 1); assert.equal(one.remove.length, 0);
+  const n = (id: string): Line => ({ id, inputs: ['= X', '-', '-', '-'], outputs: [1] }); const r = d.rules!;
+  through(d, { ...d, rules: [n('top'), n('top2'), ...r.slice(0, 5), n('m1'), n('m2'), n('m3'), ...r.slice(6), n('end')] });
+  through(d, { ...d, rules: r.slice(10) }); through(d, { ...d, hitPolicy: 'STANDARD', note: 'kept' }); through(d, { ...d, rules: [...r, ...Array.from({ length: 150 }, (_, i) => n(`new${i}`))] });
+});
+test('what lines alone cannot say is sent whole, and lines made from another table are refused', () => {
+  const r = d.rules!; assert.equal(lineSave(long(50), long(51)), null); assert.equal(lineSave(d, { ...d, rules: [r[1], r[0], ...r.slice(2)] }), null); assert.equal(lineSave({ ...d, rules: r.map(({ id, ...x }) => x) }, d), null);
+  assert.equal(lineSave(d, { ...d, rules: r.map(x => ({ ...x, outputs: [0.5] })) }), null);
+  const s = lineSave(d, { ...d, rules: r.map((x, i) => (i === 3 ? { ...x, outputs: ['new'] } : x)) });
+  const refused = (held: any) => assert.throws(() => putLines(held, s), (e: any) => e.code === 'LINES_CHANGED' && e.statusCode === 409);
+  refused({ ...d, rules: r.slice(1) }); refused({ ...d, inputs: [...d.inputs!].reverse() }); refused({ ...d, rules: r.map((x, i) => (i === 3 ? { ...x, id: 'other' } : x)) }); refused(null);
+  // somebody else's change to another line stays
+  const theirs = { ...d, rules: r.map((x, i) => (i === 9 ? { ...x, outputs: ['theirs'] } : x)) }; const both = putLines(theirs, s); assert.deepEqual([both.rules[3].outputs, both.rules[9].outputs], [['new'], ['theirs']]);
+  for (const bad of [{}, { from: {}, rest: [] }, { ...s, put: [{ line: { inputs: [] } }] }]) assert.throws(() => putLines(d, bad), /does not say which lines/);
+});

@@ -24,9 +24,11 @@ import { RuleSentences } from './RuleSentences';
 import { ColumnForm, namesFor, TableDesigner } from './TableDesigner';
 import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
 import { exportLines, findTexts } from './tableSheet';
+import type { Finding } from './tableChecks';
 import { useOpenCase } from './useOpenCase';
 
 const VIEW_KEY = 'xrules:table-view';
+const CHECKED_AT_ONCE = 500;
 const POLICY_TH = [
   { value: 'FIRST_MATCH', label: 'First line that matches' },
   { value: 'STANDARD', label: 'Every line that matches' },
@@ -93,7 +95,12 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   }, [rules, find, texts, only, search]);
   const pages = Math.max(1, Math.ceil(matched.length / PAGE)); const pg = Math.min(page, pages - 1);
   const shown = matched.slice(pg * PAGE, pg * PAGE + PAGE);
-  const findings = useMemo(() => lineFindings(def, label, (n, v) => showValue(v, term(n))), [def, label]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a long table is checked once the typing stops; until then the line above the lines keeps what it said
+  const check = () => lineFindings(latest.current, label, (n, v) => showValue(v, term(n)));
+  const long = rules.length > CHECKED_AT_ONCE; const now = useMemo(() => (long ? null : check()), [def, label, long]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [later, setLater] = useState<Finding[]>([]);
+  useEffect(() => { if (!long) return; const t = setTimeout(() => setLater(check()), 600); return () => clearTimeout(t); }, [def, label, long]); // eslint-disable-line react-hooks/exhaustive-deps
+  const findings = now || later;
 
   // a line asked for: the filters go, its page opens, and the focus lands on it
   const [goTo, setGoTo] = useState<{ ri: number; at: number } | null>(null);

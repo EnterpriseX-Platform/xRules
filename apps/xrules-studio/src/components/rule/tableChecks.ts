@@ -6,7 +6,8 @@ import { setOf } from '@/lib/terms';
 
 type Num = { k: 'num'; lo: number; loIn: boolean; hi: number; hiIn: boolean };
 type Cond = { k: 'any' } | Num | { k: 'set'; vals: string[]; neg: boolean } | { k: 'null'; neg: boolean } | { k: '?' };
-export type Finding = { kind: 'overlap' | 'gap' | 'unused'; rows: number[]; text: string };
+/** `unchecked`: from this line on the check stopped, said so nobody takes silence for "no overlaps". */
+export type Finding = { kind: 'overlap' | 'gap' | 'unused' | 'unchecked'; rows: number[]; text: string };
 
 const INF = Infinity;
 const toNum = (v: any) => (v === '' || v === null || v === undefined || isNaN(Number(String(v).replace(/,/g, ''))) ? NaN : Number(String(v).replace(/,/g, '')));
@@ -104,11 +105,52 @@ function setCoverage(def: any, label: (name: string) => string): Finding[] {
   return out;
 }
 
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** Is every value of `b` also one of `a`: the common part of the two (meet) is `b` itself. */
+function covers(a: Cond, b: Cond): boolean {
+  if (a.k === 'any') return b.k !== '?';
+  if (b.k === 'num' && (b.lo > b.hi || (b.lo === b.hi && !(b.loIn && b.hiIn)))) return false;   // no value at all
+  if (a.k === 'num' && b.k === 'num') return (a.lo < b.lo || (a.lo === b.lo && (a.loIn || !b.loIn))) && (a.hi > b.hi || (a.hi === b.hi && (a.hiIn || !b.hiIn)));
+  const m = meet(a, b); if (!m || m.k !== b.k) return false;
+  if (m.k === 'set' && b.k === 'set') return m.neg === b.neg && sameSet(m.vals, b.vals);
+  if (m.k === 'null' && b.k === 'null') return m.neg === b.neg;
+  return m.k === 'num' && b.k === 'num' ? m.lo === b.lo && m.hi === b.hi && m.loIn === b.loIn && m.hiIn === b.hiIn : m.k === 'any';
+}
+/** The values a condition names one by one (= A, IN A, B), as keys that agree wherever `meet` would find a common value;
+ *  null for a condition that is no such list (any, a range, not A). */
+function namedValues(c: Cond): (string | number)[] | null {
+  const key = (v: string) => { const n = toNum(v); return isNaN(n) ? v : n; };
+  if (c.k === 'num') return c.lo === c.hi ? [c.lo] : null;
+  return c.k === 'set' && !c.neg ? Array.from(new Set(c.vals.map(key))) : null;
+}
+/** The lines before the one asked about that can have a value in common with it, found by the values they name instead of
+ *  going through all of them. Lines are added in order, after they were asked about. */
+class Before {
+  private cols: { named: Map<string | number, number[]>; open: number[] }[];
+  private all: number[] = [];
+  constructor(n: number) { this.cols = Array.from({ length: n }, () => ({ named: new Map(), open: [] })); }
+  add(ri: number, line: Cond[]) {
+    this.all.push(ri);
+    line.forEach((c, k) => { const col = this.cols[k]; const vs = namedValues(c); if (!vs) { col.open.push(ri); return; } for (const v of vs) { const at = col.named.get(v); if (at) at.push(ri); else col.named.set(v, [ri]); } });
+  }
+  /** `covering`: only lines that hold all of this one's cases are wanted, and a list of values never holds an open condition. */
+  for(line: Cond[], covering: boolean): number[] {
+    let best: number[][] = [this.all], size = this.all.length;
+    line.forEach((c, k) => { const { named, open } = this.cols[k]; const vs = namedValues(c); if (!vs && !covering) return;
+      const lists = [open, ...(vs || []).map(v => named.get(v)).filter((x): x is number[] => !!x)]; const n = lists.reduce((a, x) => a + x.length, 0); if (n < size) { best = lists; size = n; } });
+    return best.length === 1 ? best[0] : Array.from(new Set(best.flat())).sort((a, b) => a - b);
+  }
+}
+/** Pairs of lines compared at most: past this the check stops and says where, rather than holding up the page. */
+const MOST_PAIRS = 20_000_000, MOST_OVERLAPS = 500;
+
 function plainChecks(def: any, label: (name: string) => string, fmt: (name: string, n: number) => string): Finding[] {
   const cols: any[] = def?.inputs || [];
   const rows: any[] = (def?.rules || []);
   if (!cols.length || !rows.length) return [];
-  const grid: Cond[][] = rows.map(r => cols.map((_, i) => read(r.inputs?.[i])));
+  // the same condition stands on many lines: it is read once
+  const known = new Map<string, Cond>(); const cond = (cell: any): Cond => { if (typeof cell !== 'string') return read(cell); let c = known.get(cell); if (!c) known.set(cell, c = read(cell)); return c; };
+  const grid: Cond[][] = rows.map(r => cols.map((_, i) => cond(r.inputs?.[i])));
   // dates are kept as numbers (20240630): a column holds them by its type, or when that says nothing and every limit is a day
   const isDay = (n: number) => Math.abs(n) === INF || !!date8(n);
   const days = cols.map((c, k) => { const kind = kindOf(c.type); const xs = grid.map(r => r[k]).filter((x): x is Num => x.k === 'num'); return kind === 'date' || (kind !== 'number' && xs.some(x => x.lo !== x.hi) && xs.every(x => isDay(x.lo) && isDay(x.hi))); });
@@ -123,25 +165,36 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
   // "every line that matches" collects: a case no line covers simply adds nothing, so gaps are not reported
   const collects = !first && !unique;
 
+  const before = new Before(cols.length); let pairs = 0;
+  const stop = (ri: number, why: string) => out.push({ kind: 'unchecked', rows: [ri + 1], text: `${why}: lines from ${(ri + 1).toLocaleString('en-US')} on are not checked for overlaps` });
+  const same = (i: number, j: number) => JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs);
+
   // first match: lines overlap on purpose (720, then 660, then 600); told is only the line that can never be reached
-  if (first) for (let j = 1; j < rows.length; j++) {
+  if (first) for (let j = 0; j < rows.length; j++) {
     if (grouped(j)) continue;
-    const i = rows.findIndex((_, x) => x < j && !grouped(x) && cols.every((_c, k) => { const m = meet(grid[x][k], grid[j][k]); return !!m && JSON.stringify(m) === JSON.stringify(grid[j][k]); }));
-    if (i < 0) continue;
-    out.push(JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs) ? { kind: 'overlap', rows: [i + 1, j + 1], text: `Lines ${i + 1} and ${j + 1} have the same conditions` }
+    const maybe = before.for(grid[j], true); if (pairs > MOST_PAIRS) { stop(j, 'A long table'); break; }
+    let i = -1; for (const x of maybe) { pairs++; if (grid[x].every((c, k) => covers(c, grid[j][k]))) { i = x; break; } }
+    // a line that is never reached reaches nothing itself: whatever it covers, the line that covers it does too
+    if (i < 0) { before.add(j, grid[j]); continue; }
+    out.push(same(i, j) ? { kind: 'overlap', rows: [i + 1, j + 1], text: `Lines ${i + 1} and ${j + 1} have the same conditions` }
       : { kind: 'unused', rows: [i + 1, j + 1], text: `Line ${j + 1} is never used: line ${i + 1} matches first` });
   }
 
   // only one may match: every column has a common value (lines that collect are meant to overlap)
-  if (unique) for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
-    if (allAny(i) || allAny(j) || grouped(i) || grouped(j)) continue;
-    const common: (Cond | null | undefined)[] = cols.map((_, c) => meet(grid[i][c], grid[j][c]));
-    if (common.some(c => c === null || c === undefined)) continue;
-    const where = common.map((c, k) => (c as Cond).k === 'any' ? '' : `${label(cols[k].name)} ${rangeText(c as Cond, say(k))}`).filter(Boolean).join(' and ');
-    const same = JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs);
-    out.push({ kind: 'overlap', rows: [i + 1, j + 1], text: same
-      ? `Lines ${i + 1} and ${j + 1} have the same conditions`
-      : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'} · only one may match` });
+  if (unique) { const hits: Finding[] = [];
+    for (let j = 0; j < rows.length; j++) {
+      if (allAny(j) || grouped(j)) continue;
+      if (pairs > MOST_PAIRS || hits.length >= MOST_OVERLAPS) { stop(j, pairs > MOST_PAIRS ? 'A long table' : 'Many overlaps'); break; }
+      for (const i of before.for(grid[j], false)) {
+        pairs++; const common: Cond[] = [];
+        for (let k = 0; k < cols.length; k++) { const m = meet(grid[i][k], grid[j][k]); if (!m) break; common.push(m); }
+        if (common.length < cols.length) continue;
+        const where = common.map((c, k) => (c.k === 'any' ? '' : `${label(cols[k].name)} ${rangeText(c, say(k))}`)).filter(Boolean).join(' and ');
+        hits.push({ kind: 'overlap', rows: [i + 1, j + 1], text: same(i, j) ? `Lines ${i + 1} and ${j + 1} have the same conditions` : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'} · only one may match` });
+      }
+      before.add(j, grid[j]);
+    }
+    out.push(...hits.sort((a, b) => a.rows[0] - b.rows[0] || a.rows[1] - b.rows[1]));
   }
 
   // gaps: only when every row constrains the same one column (others any) — then the union on that column is exact

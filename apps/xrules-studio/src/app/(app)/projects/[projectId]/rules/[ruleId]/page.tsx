@@ -31,6 +31,7 @@ import { CasePanel, useCaseRuns } from '@/components/test/CasePanel';
 import { RuleDetails } from '@/components/rule/RuleDetails';
 import { RuleHistory } from '@/components/rule/RuleHistory';
 import { DecisionTableView } from '@/components/rule/DecisionTableView';
+import { lineSave } from '@/components/rule/lineSave';
 import { TreeDesigner } from '@/components/rule/TreeDesigner';
 import { ScriptingDesigner } from '@/components/rule/ScriptingDesigner';
 import { CalcDesigner } from '@/components/rule/CalcDesigner';
@@ -212,10 +213,24 @@ function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit,
 // =============================================================================
 
 function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; projectId: string; /** after each save that reached the server */ onSaved: () => void; /** a change is saved by itself: said in the head */ onState: (s: SaveState) => void }) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(); const t = String(rule.type || '').toUpperCase();
+  // the definition as the server has it: a long table sends only what differs from it
+  const stored = useRef<any>(rule.definition);
   const save = useMutation({
-    mutationFn: (patch: any) => rulesApi.update(rule.id, patch),
-    onSuccess: () => { onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved'); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); },
+    mutationFn: async (patch: any) => {
+      const def = patch.definition; const lines = def && t === 'DECISION_TABLE' ? lineSave(stored.current, def) : null; let done: any;
+      // somebody else changed the table since: the whole of it is sent, as for a short one
+      if (lines) done = await rulesApi.update(rule.id, { ...patch, definition: undefined, definition_lines: lines }).catch(e => { if (e?.code !== 'LINES_CHANGED') throw e; });
+      const short = !!done; done ||= await rulesApi.update(rule.id, patch);
+      if (def) stored.current = def; return { done, short };
+    },
+    onSuccess: ({ done, short }, patch: any) => {
+      onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved');
+      // a long table is not read again after every edit: the answer says what else an edit changes
+      if (!short || done.splitApproval) { qc.invalidateQueries({ queryKey: ['rule', rule.id] }); return; }
+      const { version, status, reviewState, updatedAt, libraryRef } = done;
+      qc.setQueryData(['rule', rule.id], (was: any) => was && { ...was, version, status, reviewState, updatedAt, libraryRef, definition: patch.definition });
+    },
     onError: () => onState('Not saved'),
   });
   const readOnly = useReadOnly();
@@ -239,7 +254,6 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
       }
     }
     onState('Saving'); Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
-  const t = String(rule.type || '').toUpperCase();
 
   if (t === 'DECISION_TABLE') {
     return <DecisionTableView rule={rule} projectId={projectId} onChange={(def) => mut.mutate({ definition: def })} />;

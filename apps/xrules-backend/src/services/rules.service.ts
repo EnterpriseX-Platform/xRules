@@ -338,6 +338,11 @@ export async function updateRule(
   }
 
   if (!opts.approved) await assertEditItem('rule', id, user);
+  // a long table is saved by the lines that changed: from here on it is the whole definition, as if it had been sent
+  if ((data as any).definition_lines) {
+    if (rule.type !== 'DECISION_TABLE') throw new ValidationError('definition_lines is for decision tables');
+    const { definition_lines, ...others } = data as any; data = { ...others, definition: (await import('./line-save.js')).putLines(rule.definition, definition_lines) };
+  }
   if (rule.locked && rule.lockedById !== user.userId) {
     throw new ValidationError('Rule is locked. Unlock it before editing.');
   }

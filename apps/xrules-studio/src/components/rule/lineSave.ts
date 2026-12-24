@@ -1,0 +1,30 @@
+// What an edit of a long decision table sends: the lines it changed, not the whole table. The server puts them into the table
+// it holds (xrules-backend/src/services/line-save.ts) and refuses when that is not the table they were made from.
+import { colName, type Line, type TableDef } from './tableDef';
+
+export type LineSave = {
+  /** the table the edit was made from */ from: { inputs: string[]; outputs: string[]; lines: number };
+  /** everything but the lines */ rest: Record<string, any>;
+  remove: string[];
+  /** a line in place of the one with its id; with `after`, a new line under that one (null: at the top) */
+  put: { line: Line; after?: string | null }[];
+};
+/** From this many lines on. Under it the whole table is small enough to send. */
+export const LONG = 200;
+
+/** Null when the lines alone do not say it: a short table, lines without an id of their own, another order, or most lines changed. */
+export function lineSave(was: TableDef | undefined | null, now: TableDef): LineSave | null {
+  const old = was?.rules || [], lines = now.rules || []; if (old.length < LONG || lines.length < LONG) return null;
+  const at = new Map<string, number>(); for (let i = 0; i < old.length; i++) { const id = old[i]?.id; if (!id || at.has(id)) return null; at.set(id, i); }
+  const put: LineSave['put'] = []; const kept = new Set<string>(); let last = -1, before: string | null = null;
+  for (const line of lines) {
+    const id = line?.id; if (!id || kept.has(id)) return null; kept.add(id);
+    const i = at.get(id);
+    if (i === undefined) put.push({ line, after: before });
+    else { if (i < last) return null; last = i; if (old[i] !== line && JSON.stringify(old[i]) !== JSON.stringify(line)) put.push({ line }); }
+    before = id;
+  }
+  if (put.length > lines.length / 3) return null;
+  const { rules, ...rest } = now; void rules;
+  return { from: { inputs: (was!.inputs || []).map(colName), outputs: (was!.outputs || []).map(colName), lines: old.length }, rest, remove: old.map(r => r.id!).filter(id => !kept.has(id)), put };
+}

@@ -46,7 +46,9 @@ router.post('/', authMiddleware, async (req: Request, res: Response, next: NextF
 
 router.put('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const result = await rulesService.updateRule(req.params.id, req.body, req.user!);
+    const result: any = await rulesService.updateRule(req.params.id, req.body, req.user!);
+    // who sends only the lines that changed holds the table: it is not sent back
+    if (req.body?.definition_lines) delete result.definition;
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });

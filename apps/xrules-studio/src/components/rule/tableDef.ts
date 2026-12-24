@@ -128,22 +128,30 @@ export function restoreColumn(def: TableDef, g: GoneColumn): TableDef {
 
 // ---- reading many lines: what changed, what is found, where a line is
 
+// a line is replaced when it is edited, never changed in place: what it says is worked out once
+const SIGNS = new WeakMap<Line, { inputs: any; outputs: any; text: string }>();
 /** What a line says, whatever the order of its columns, so a column added to the table does not make every line "Changed". */
 export function lineSign(def: TableDef, r: Line): string {
+  const known = SIGNS.get(r); if (known && known.inputs === def.inputs && known.outputs === def.outputs) return known.text;
   const cell = (c: any) => { const p = parseCellExpression(c); return formatCellExpression(p.operator, p.args); };
   const named = (cols: any[] | undefined, cells: any[] | undefined, skip: (c: any) => boolean, as: (c: any) => any) => (cols || []).map((c, i) => [colName(c), cells?.[i]] as [string, any]).filter(x => !skip(x[1])).map(([n, c]) => [n, as(c)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return JSON.stringify([named(def.inputs, r.inputs, isAny, cell), (r.inputs || []).some(isElse), named(def.outputs, r.outputs, noResult, x => x),
+  const text = JSON.stringify([named(def.inputs, r.inputs, isAny, cell), (r.inputs || []).some(isElse), named(def.outputs, r.outputs, noResult, x => x),
     r.or || [], r.more || [], r.match || '', r.reasons || [], r.clear || [], r.decision || '', r.annotation || '']);
+  SIGNS.set(r, { inputs: def.inputs, outputs: def.outputs, text }); return text;
 }
 export function lineChanges(def: TableDef, live?: TableDef | null): { of: Map<number, 'New' | 'Changed'>; removed: number } {
   const of = new Map<number, 'New' | 'Changed'>(); if (!live) return { of, removed: 0 };
   const rules = def.rules || [], old = live.rules || []; const left = new Set(old.map((_, i) => i)); const was = new Map<number, number>();
   const signs = rules.map(r => lineSign(def, r)), oldSigns = old.map(r => lineSign(live, r));
-  const pair = (test: (i: number, o: number) => boolean) => rules.forEach((_, i) => { if (was.has(i)) return; const o = Array.from(left).find(x => test(i, x)); if (o !== undefined) { was.set(i, o); left.delete(o); } });
   // by id; lines saved before they had one: by what they say, then by their place
   const ids = new Map(old.map((r, o) => [r.id, o] as [string | undefined, number])); rules.forEach((r, i) => { const o = r.id ? ids.get(r.id) : undefined; if (o !== undefined && left.has(o)) { was.set(i, o); left.delete(o); } });
   const noId = (i: number, o: number) => !rules[i].id || !old[o].id;
-  if (was.size < rules.length && left.size) { pair((i, o) => noId(i, o) && signs[i] === oldSigns[o]); pair((i, o) => i === o && noId(i, o)); }
+  if (was.size < rules.length && left.size) {
+    const says = new Map<string, number[]>(); left.forEach(o => { const xs = says.get(oldSigns[o]); if (xs) xs.push(o); else says.set(oldSigns[o], [o]); });
+    const take = (i: number, o: number | undefined) => { if (o !== undefined) { was.set(i, o); left.delete(o); } };
+    rules.forEach((_, i) => { if (!was.has(i)) take(i, says.get(signs[i])?.find(o => left.has(o) && noId(i, o))); });
+    rules.forEach((_, i) => { if (!was.has(i) && left.has(i) && noId(i, i)) take(i, i); });
+  }
   rules.forEach((_, i) => { const o = was.get(i); if (o === undefined) of.set(i, 'New'); else if (oldSigns[o] !== signs[i]) of.set(i, 'Changed'); });
   return { of, removed: left.size };
 }
@@ -185,10 +193,11 @@ export function repeats(rules: Line[]): Map<number, number> {
 export function lineFindings(def: TableDef, label: (n: string) => string, fmt: (n: string, v: number) => string): Finding[] {
   const found = tableChecks(def, label, fmt); const told = new Set(found.filter(f => f.kind === 'overlap').map(f => f.rows.join('-')));
   repeats(def.rules || []).forEach((first, i) => { if (!told.has(`${first + 1}-${i + 1}`)) found.push({ kind: 'overlap', rows: [first + 1, i + 1], text: `Lines ${first + 1} and ${i + 1} have the same conditions` }); });
-  return [...found.filter(f => f.kind === 'gap'), ...found.filter(f => f.kind !== 'gap')];
+  // a check that stopped is said right after the gaps, before a long list of overlaps
+  const of = (...kinds: Finding['kind'][]) => found.filter(f => kinds.includes(f.kind)); return [...of('gap'), ...of('unchecked'), ...of('overlap', 'unused')];
 }
 /** "2 gaps, 1 repeat" */
 export function findingsText(fs: Finding[]): string {
   const n = (k: Finding['kind']) => fs.filter(f => f.kind === k).length; const g = n('gap'), u = n('unused'), o = n('overlap');
-  return [g ? `${g} gap${g === 1 ? '' : 's'}` : '', o ? `${o} overlap${o === 1 ? '' : 's'}` : '', u ? `${u} line${u === 1 ? '' : 's'} never used` : ''].filter(Boolean).join(', ');
+  return [g ? `${g} gap${g === 1 ? '' : 's'}` : '', o ? `${o} overlap${o === 1 ? '' : 's'}` : '', u ? `${u} line${u === 1 ? '' : 's'} never used` : '', n('unchecked') ? 'some lines not checked' : ''].filter(Boolean).join(', ');
 }
