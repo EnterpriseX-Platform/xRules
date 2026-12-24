@@ -9,7 +9,8 @@ import * as gov from '../services/governance.service.js';
 import * as ops from '../platform/ops.js';
 import * as units from '../platform/units.js';
 import { emergencyRevert } from '../services/breakglass.service.js';
-import { replacePlan } from '../platform/go-live-plan.js';
+import { inbox } from '../platform/decision-monitor.js';
+import { replacePlan, tellOfUnit } from '../platform/go-live-plan.js';
 import { localStamp } from '../utils/stamp.js';
 import { parseWhen } from '../utils/when.js';
 
@@ -122,9 +123,15 @@ test('a watch says nothing about calls after it was over', async () => {
 });
 test('what happened while nobody looked is told to the people of the project', async () => {
   const notes = () => db('monitorNotification').map(n => [n.workspaceId, n.title, n.href]);
-  env('prod', 'PROD', { overrides: plan('u2', minutes(-90)) }); await units.checkWatches(); assert.deepEqual(notes(), [['ws1', 'Did not go live as planned: Gold Card in PROD', '/p/p1/units']]); assert.match(db('monitorNotification')[0].body, /^u2: It could not go live/);
+  env('prod', 'PROD', { overrides: plan('u2', minutes(-90)) }); await units.checkWatches(); assert.deepEqual(notes(), [['ws1', 'Did not go live as planned: Gold Card in PROD', '/p/p1/units?unit=product%3AGold%20Card']]); assert.match(db('monitorNotification')[0].body, /^u2: It could not go live/);
   get('environment', 'prod').overrides = watching(20); failing(-5); await units.checkWatches(); assert.equal(notes()[1][1], 'Rolled back by its checks: Gold Card in PROD'); assert.match(db('monitorNotification')[1].body, /Error rate 100\.0% is over 5\.0%\. u1 is live again/);
   get('environment', 'prod').overrides = watching(20); pin().history = [{ releaseId: 'u2' }]; await units.checkWatches(); await units.checkWatches(); assert.deepEqual(notes().slice(2).map(n => n[1]), ['Not rolled back: Gold Card in PROD'], 'once');
+});
+test('such a note is for who may see the unit: it holds its rates and the name of its release', async () => {
+  const of = (o: any) => ({ rights: { data: [], ...o } }) as any; setTeams([{ name: 'Gold', members: ['cp'], products: ['Gold Card'], ...of({ products: ['view'] }) }, { name: 'Silver', members: ['pa'], products: ['Silver Card'], ...of({ products: ['view'] }) }, { name: 'Models', members: ['risk'], ...of({ models: ['view'] }) }, { name: 'Ops / Release', members: ['ops'] }]); P.risk = person('risk');
+  const e = { name: 'PROD', projectId: 'p1' }; await tellOfUnit(e, UNIT, 'A', 'x'); await tellOfUnit(e, 'scorecard:risk & age', 'B', 'x'); for (const n of db('monitorNotification')) n.readBy = [];
+  const seen = async (who: any) => (await inbox(who)).items.map(i => i.title[0]).sort().join('');
+  assert.deepEqual(await Promise.all([P.cp, P.pa, P.risk, P.ops, P.boss].map(seen)), ['A', '', 'B', 'AB', 'AB']);
 });
 test('a note that cannot be written changes nothing', async () => {
   env('prod', 'PROD', { overrides: watching(20) }); failing(-5); const real = any.monitorNotification.create, was = console.error; let said = ''; console.error = (...a: any[]) => { said += a.join(' '); }; any.monitorNotification.create = async () => { throw new Error('no connection'); };

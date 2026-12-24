@@ -133,6 +133,12 @@ async function unitsSeen<T extends { kind: UnitKind; key: string }>(projectId: s
   const may = await Promise.all(units.map(u => maySeeAny(projectId, user, [AREA[u.kind] as any], { product: productOfUnit(u) })));
   return units.filter((_, i) => may[i]);
 }
+/** Of these units ("kind:key") of one project, the ones this person may see. */
+export async function unitsOpenTo(projectId: string, ids: string[], user: AuthUser): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const known = ids.flatMap(id => { try { return [parseUnit(id)]; } catch { return []; } });
+  return new Set((await unitsSeen(projectId, known, user)).map(u => u.id));
+}
 const between = <E extends { from: string; to: string }>(edges: E[], units: { id: string }[]) => { const ids = new Set(units.map(u => u.id)); return edges.filter(e => ids.has(e.from) && ids.has(e.to)); };
 export async function graph(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);

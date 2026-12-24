@@ -51,12 +51,13 @@ export function replacePlan(pin: any, by: { releaseId: string; what: string; own
   return was;
 }
 
-/** What happened to a unit while nobody looked: a note for the people of the project, and the webhooks for monitoring.alert.
+/** What happened to a unit while nobody looked: a note for the people who may see the unit (its address names it: decision-monitor.ts,
+ *  inbox), and the webhooks for monitoring.alert.
  *  It never throws: the switch, or what stopped it, stands whether or not it could be told. */
 export async function tellOfUnit(e: { name: string; projectId: string }, unit: string, title: string, message: string, details: Record<string, any> = {}) {
   try {
     const p = await prisma.project.findUnique({ where: { id: e.projectId }, select: { workspaceId: true } }); if (!p) return;
-    const href = `/p/${e.projectId}/units`; const alert = `${title}: ${unit.slice(unit.indexOf(':') + 1)} in ${e.name}`;
+    const href = `/p/${e.projectId}/units?unit=${encodeURIComponent(unit)}`; const alert = `${title}: ${unit.slice(unit.indexOf(':') + 1)} in ${e.name}`;
     await prisma.monitorNotification.create({ data: { workspaceId: p.workspaceId, title: alert, body: message, href } });
     const { dispatch } = await import('../services/webhooks.service.js');
     dispatch('monitoring.alert', { event: 'alert.firing', alert, metric: 'release_unit', message, details: { projectId: e.projectId, unit, environment: e.name, href, ...details } }, { workspaceId: p.workspaceId });
