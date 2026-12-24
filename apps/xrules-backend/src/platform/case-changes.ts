@@ -8,7 +8,8 @@ import { assertCapable } from '../services/access.service.js';
 import { mayViewIds } from '../services/view.js';
 import { NotFoundError } from '../utils/errors.js';
 import { causeOf, type Changed, type LastPass } from './case-cause.js';
-import type { Kept } from './case-parts.js';
+import { partOf, type Kept } from './case-parts.js';
+import { dayIn, zoneOf } from './decision-day.js';
 import { openTo } from './decision-cases.js';
 import { markOf } from './ran-on.js';
 import { canOpen } from './scope.js';
@@ -119,13 +120,25 @@ async function whoChanged(c: any, items: Changed[], rows: Map<Changed, any>, fro
   return out;
 }
 
+/** Did all that a result ran on stay as its parts say until it was there? A run of many reads the content once, before its first case: what was edited, or a day that
+ *  began, before this case had its turn is in its answer and not in its parts. */
+async function stoodStill(projectId: string, ran: { at: string; parts?: Kept }): Promise<boolean> {
+  if (!ran.parts) return false; const from = new Date(ran.parts.from), to = new Date(ran.at), zone = await zoneOf(projectId); if (+dayIn(zone, from) !== +dayIn(zone, to)) return false;
+  const parts = Object.keys(ran.parts.marks).map(partOf), projects = [...new Set([projectId, ...parts.map(p => p.projectId)].filter(Boolean))], ids = [...new Set(parts.map(p => p.id).filter(Boolean))];
+  const home = await prisma.project.findMany({ where: { id: { in: projects } }, select: { workspaceId: true } });
+  return !(await prisma.auditLog.count({ where: { workspaceId: { in: [...new Set(home.map(p => p.workspaceId))] }, createdAt: { gt: from, lt: to }, NOT: [{ action: { startsWith: 'case.' } }, { action: { contains: '.cases' } }],
+    OR: [{ resourceId: { in: ids } }, { resourceId: { in: projects }, action: { in: WIDE } }, { resource: { in: ['setting', 'word', 'list', 'reason', 'limit'] } }] } }));
+}
+
 /** Why this case fails: null when it does not, when it never passed since that is kept, or when it holds a recorded decision the person may not read. */
 export async function whyFails(id: string, user: AuthUser): Promise<{ cause: Why | null }> {
   const c: any = await prisma.testCase.findUnique({ where: { id } }); if (!c?.projectId || c.deletedAt) throw new NotFoundError('Test case');
   await assertProjectAccess(c.projectId, user);
   const was = c.lastPass as LastPass | null, now = c.lastResult as any; if (!['FAIL', 'ERROR'].includes(String(c.lastStatus)) || !was || !now || !(await openTo([c], user))(c)) return { cause: null };
-  const exps = expsOf(c), late = exps.some((e, i) => e.kind === 'max_ms' && now.checks?.[i]?.ok === false), parts = now.parts as Kept | undefined;
-  const cause = causeOf(was, { input: markOf(c.input ?? null), expectations: exps, parts, app: now.app, exact: c.lastStatus === 'FAIL' && !late }, passesWith(c, was.expectations || [])); if (!cause) return { cause: null };
+  const exps = expsOf(c), checks: any[] = now.checks || [], late = exps.some((e, i) => e.kind === 'max_ms' && checks[i]?.ok === false), broke = checks.slice(exps.length).some(k => !k.ok), parts = now.parts as Kept | undefined;
+  const cause = causeOf(was, { input: markOf(c.input ?? null), expectations: exps, parts, app: now.app, exact: c.lastStatus === 'FAIL' && !late && !broke }, passesWith(c, was.expectations || [])); if (!cause) return { cause: null };
+  // only other expected values: judged on the answer itself, whatever was edited while it ran
+  const certain = cause.certain && (cause.items.every(x => x.kind === 'expected') || (await stoodStill(c.projectId, was) && await stoodStill(c.projectId, now)));
   const shown = cause.items.slice(0, SHOWN), rows = await rowsOf(shown), open = await openItems(shown, rows, user), seen = shown.filter(open);
   const who = await whoChanged(c, seen, rows, was.parts?.from ?? was.at, now.at, user);
   const items = shown.map((x): Item => {
@@ -134,5 +147,5 @@ export async function whyFails(id: string, user: AuthUser): Promise<{ cause: Why
     const name = row ? TABLES[x.kind]!.name(row) : ['setting', 'word', 'reason', 'missing'].includes(x.kind) ? id : null;
     return { ...said, ...(id && { name }), ...(between && { startsAt: String(starts) }), ...(change && { change }) };
   });
-  return { cause: { since: cause.since, certain: cause.certain, items, more: cause.items.length - shown.length } };
+  return { cause: { since: cause.since, certain, items, more: cause.items.length - shown.length } };
 }

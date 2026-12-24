@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { stable } from '../services/live-version.js';
-import { decisionDateIn, usesGroupsOrReasons } from '../services/table-eval.js';
+import { decisionDateIn, toDate, usesGroupsOrReasons } from '../services/table-eval.js';
 import { inForce, spanOf } from '../services/effective.js';
 import { bodyKey, draftRuns, graphOf, itemRuns, uncommented, type Body } from './live-use.js';
 import { dayIn, zoneOf } from './decision-day.js';
@@ -106,8 +106,8 @@ async function listsRead(lines: boolean, texts: Texts[], c: Catalogue): Promise<
   if ((!lines || totals) && all.some(t => t.groups)) for (const g of c.groups) if (all.some(t => t.names(g.by))) out.push(g.mark);
   return out.sort();
 }
-/** The parts these marks are of. With any of them goes what the names of that project stand for: a name nothing had before may be read now. */
-const namedIn = (c: Catalogue, marks: string[]): Parts => (marks.length ? Object.fromEntries([[partKey('names', c.projectId, ''), c.names(null)], ...marks.map(m => { const [key, of] = c.parts.get(m) ?? [partKey('reasons', c.projectId, '')]; return [key, of ?? markOf(m)]; })]) : {});
+/** The parts these marks are of. What the names of that project stand for goes with them, also where none was read: a name nothing had before may be read now. */
+const namedIn = (c: Catalogue, marks: string[]): Parts => Object.fromEntries([[partKey('names', c.projectId, ''), c.names(null)], ...marks.map(m => { const [key, of] = c.parts.get(m) ?? [partKey('reasons', c.projectId, '')]; return [key, of ?? markOf(m)]; })]);
 /** Is it certain which reasons this raises? Where its reasons are written out; of a flow, a model or a script that works them out nobody knows, so all of the project count. */
 function namesItsReasons(b: Body, source: () => string[]): boolean {
   const d: any = b.content; const made = () => makes({ definition: d }).every(n => n !== 'reasons' && n !== 'lines');
@@ -196,8 +196,8 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
     };
     /** The settings in its cells, each with its value for this product (undefined: for all of them). */
     const settingParts = (c: Catalogue, product?: string | null): Parts => {
-      const l = settingsNamed([...cells, ...aside], c.settings); if (!l.length) return {};
-      return Object.fromEntries([[partKey('names', c.projectId, ''), c.names(null)], ...l.map(s => [partKey('setting', c.projectId, s.name, product), markOf((product === undefined ? s.values : valueFor(s.values, product)) ?? null)])]);
+      const l = settingsNamed([...cells, ...aside], c.settings);
+      return { ...namedIn(c, []), ...Object.fromEntries(l.map(s => [partKey('setting', c.projectId, s.name, product), markOf((product === undefined ? s.values : valueFor(s.values, product)) ?? null)])) };
     };
     /** For one product; what has no value stops the step. */
     const forOne = once(async (product: string | null): Promise<any> => {
@@ -270,7 +270,10 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
   };
   const askedOf = (input: any): [first: string | null, named: string[], dated: boolean] => [asks ? nameIn(input) : null, asks ? [...new Set(productsNamed(input))].sort() : [], asks && !!decisionDateIn(input)];
   const marks = (input: any) => { const by = askedOf(input), key = JSON.stringify(by); let m = done.get(key); if (!m) done.set(key, m = work(...by)); return m; };
-  // whether a case names a day matters to the parts also where no mark asks for it
-  const partsFor = (input: any) => { const [first, named] = askedOf(input), by: [string | null, string[], boolean] = [first, named, !!decisionDateIn(input)], key = JSON.stringify(by); let p = partDone.get(key); if (!p) partDone.set(key, p = marks(input).then(m => partWork(...by, m))); return p; };
+  // whether a case names a day matters to the parts also where no mark asks for it. One that nobody can read is decided today (decision-day.ts), which no part says
+  const partsFor = async (input: any): Promise<Kept> => {
+    const [first, named] = askedOf(input), given = decisionDateIn(input), by: [string | null, string[], boolean] = [first, named, !!given], key = JSON.stringify(by); let p = partDone.get(key); if (!p) partDone.set(key, p = marks(input).then(m => partWork(...by, m)));
+    const kept = await p; return given && !toDate(given) ? { ...kept, all: false } : kept;
+  };
   return { bodies, asks, marks, parts: partsFor };
 }

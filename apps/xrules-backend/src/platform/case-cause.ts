@@ -1,12 +1,13 @@
 // Why a test case that passed before fails now: what is another one since then, of all that is kept with its last pass and its last result
 // (case-parts.ts). Only what is kept is compared, nothing is run again. It is certain in two cases: the expected values of the last pass still
-// pass, so only what is expected changed; or everything the answer can depend on is among the parts and exactly one of them is another one.
+// pass, so only what is expected changed; or everything the answer can depend on is among the parts, exactly one of them is another one, and
+// nothing is read beside it that the last pass did not read: that has no mark of then to be compared with, so it may have been edited as well.
 // In every other case it is likely. No database here; who changed it and when: case-changes.ts.
 import { partOf, type Kept, type PartKind, type Parts } from './case-parts.js';
 
 /** TestCase.lastPass. input: its mark. app: the program that ran it. */
 export type LastPass = { at: string; input: string; expectations: any[]; parts?: Kept; app?: string | null };
-/** The last result, which failed. exact: it is a wrong value, and not an error or an answer that took too long. */
+/** The last result, which failed. exact: it is a wrong value, and not an error, a step that failed or an answer that took too long. */
 export type NowFails = { input: string; expectations: any[]; parts?: Kept; app?: string | null; exact: boolean };
 export type How = 'changed' | 'new' | 'gone';
 /** aspect: of a product, its steps, its settings or its day. products: of a setting, whose value it is ("" = every product). live: of a flow, its published copy, which a call runs. names: of expected values, their paths.
@@ -53,6 +54,7 @@ function changedParts(was: Parts, now: Parts, otherInput: boolean): { items: Cha
   const there = new Set(parts.filter(x => x.kind === 'product' && (x.sides.has('same') || x.sides.has('changed'))).map(x => x.id)), said = new Set<string>();
   for (const x of parts) {
     if (x.sides.has('changed') || (x.sides.size === 1 && x.sides.has('same'))) continue;
+    if (edits && x.sides.has('new')) hidden = true;
     const mixed = x.sides.size > 1, how: How = x.sides.has('new') ? 'new' : 'gone', other = renamed.has(x.projectId!);
     // read in another way: the part itself is another one only where names changed
     if (mixed) { if (other && edits) hidden = true; else if (other) items.push(bare(x, 'changed')); continue; }
@@ -77,7 +79,9 @@ export function causeOf(was: LastPass | null | undefined, now: NowFails, stillPa
   const all = [...input, ...expected, ...items, ...program, ...other];
   // a rule that runs now, or no longer, is part of the edit that says so
   const logic = items.some(x => LOGIC.has(x.kind) && x.how === 'changed'), counts = all.filter(x => !(logic && LOGIC.has(x.kind) && x.how !== 'changed')).length;
-  const certain = counts === 1 && !hidden && !program.length && !other.length && now.exact && known(was.app) && known(now.app) && was.parts.all && now.parts.all;
+  // the values of the last pass do not come either, on parts that are all the same: what made them others is none of these
+  const onlyExpected = all.every(x => x.kind === 'expected');
+  const certain = counts === 1 && !hidden && !onlyExpected && !program.length && !other.length && now.exact && known(was.app) && known(now.app) && was.parts.all && now.parts.all;
   return { since, certain, items: inOrder(all) };
 }
 /** What was changed first, then what only came or went. */
