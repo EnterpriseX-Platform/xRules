@@ -71,7 +71,7 @@ function LimitForm({ projectId, limit, places, onClose, onSaved }: { projectId: 
   const save = useMutation({ meta: { silent: true }, mutationFn: () => (limit ? api.patch<any>(`/limits/${limit.id}`, { ...body, name: f.name, startsAt: start }) : api.post<any>('/limits', { ...body, projectId, topicId: place || null, name: f.name, startsAt: start })),
     onSuccess: r => { toastChanged([`Saved ${f.name.trim()}`, ...(r?.warnings || [])].join(' · ')); onSaved(); }, onError: failed });
   const tried = useMutation({ meta: { silent: true }, mutationFn: () => api.post<Tried>('/limits/try', { ...body, projectId: limit?.projectId || projectId, topicId: place || null }), onMutate: () => setErr(null), onError: failed });
-  const set = (x: Partial<typeof f>) => { setF({ ...f, ...x }); tried.reset(); };
+  const set = (x: Partial<typeof f>) => { setF(o => ({ ...o, ...x })); tried.reset(); };
   const field = (id: string, label: string, box: React.ReactNode) => <div><label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>{box}</div>;
   return (
     <Modal title={limit ? limitName(limit) : 'Add a limit'} submitLabel="Save" submitDisabled={!f.name.trim() || !f.when.trim() || save.isPending} error={err} onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}>
