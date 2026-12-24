@@ -3,6 +3,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptNote } from './product-live.js';
@@ -39,7 +40,7 @@ export async function listSets(projectIdOrSlug: string, user: AuthUser) {
   return sets.map(s => ({ ...s, words: words.filter(w => w.valueSetId === s.id) }));
 }
 export async function saveSet(data: any, user: AuthUser) {
-  const p = await assertEdit(data.projectId, user, 'data');
+  const p = await assertEdit(data.projectId, user, 'data'); await assertNotFrozen(p.id, user);
   const f = clean(data);
   const clash = await prisma.valueSet.findFirst({ where: { projectId: p.id, name: f.name, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
   if (clash) throw new ValidationError(`"${f.name}" is already a value set`);
@@ -56,13 +57,13 @@ export async function saveSet(data: any, user: AuthUser) {
 }
 export async function removeSet(id: string, user: AuthUser) {
   const s = await prisma.valueSet.findFirst({ where: { id, deletedAt: null } }); if (!s) throw new NotFoundError('Value set');
-  await assertEdit(s.projectId, user, 'data'); await keepLive(s.projectId);
+  await assertEdit(s.projectId, user, 'data'); await assertNotFrozen(s.projectId, user); await keepLive(s.projectId);
   await prisma.valueSet.update({ where: { id }, data: { deletedAt: new Date() } });
   await log(s.projectId, user, 'list.remove', id, { name: s.name });
 }
 export async function restoreSet(id: string, user: AuthUser) {
   const s = await prisma.valueSet.findFirst({ where: { id } }); if (!s) throw new NotFoundError('Value set');
-  await assertEdit(s.projectId, user, 'data'); await keepLive(s.projectId);
+  await assertEdit(s.projectId, user, 'data'); await assertNotFrozen(s.projectId, user); await keepLive(s.projectId);
   const out = await prisma.valueSet.update({ where: { id }, data: { deletedAt: null } });
   await log(s.projectId, user, 'list.restore', id, { name: s.name });
   return out;

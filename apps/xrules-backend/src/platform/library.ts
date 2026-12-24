@@ -11,6 +11,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertNotFrozen, frozenAmong } from '../services/freeze.js';
 import { generateSlug } from '../utils/slug.js';
 import { DATES } from '../services/effective.js';
 import { assertViewItem, mayPick, mayView, mayViewProducts } from '../services/view.js';
@@ -176,11 +177,15 @@ export async function takeVersion(r: any, ref: any, definition: any): Promise<bo
   await refresh(r.id, { local: waits }); return waits;
 }
 
-/** Every reference that follows the latest approved version takes the item's new version. */
+/** Every reference that follows the latest approved version takes the item's new version. In a project that is frozen the steps stay on
+ *  the version they have: an approval in another project does not change what it decides. In the item's own project whoever put the
+ *  item live was asked. */
 export async function refreshUsers(itemId: string) {
   const refs = await usersOf(itemId);
   const item = await prisma.rule.findUnique({ where: { id: itemId } });
+  const frozen = await frozenAmong(refs.map(r => r.projectId).filter(p => p !== item?.projectId));
   for (const r of refs) {
+    if (frozen.has(r.projectId)) continue;
     if (String(r.status) === 'ARCHIVED') continue;                              // out of use: it takes the newest version when it is published again
     if (refOf(r)!.mode !== 'own' && refOf(r)!.pin === 'latest') await refresh(r.id);
     else if (item && String(r.status) !== 'PUBLISHED') await refreshLive(r, item);   // the draft left the library, what is live follows it
@@ -258,7 +263,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
   if (!name) throw new ValidationError('A library item needs a name');
   if (name.length > 120) throw new ValidationError('A name is at most 120 characters');
   const item = await prisma.rule.findFirst({ where: { id: itemId, library: true } }); if (!item) throw new NotFoundError('Library item');
-  await assertEditItem('rule', item.id, user);
+  await assertEditItem('rule', item.id, user); await assertNotFrozen(item.projectId, user);
   const users = (await usersOf(item.id)).filter((r: any) => r.name === item.name);
   await prisma.$transaction([prisma.rule.update({ where: { id: item.id }, data: { name } }), ...users.map((r: any) => prisma.rule.update({ where: { id: r.id }, data: { name } }))]);
   if (name !== item.name) await log(item.projectId, user, 'library.rename', item.id, { name, from: item.name, to: name, renamed: users.length });
@@ -268,7 +273,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
 /** A step takes a library item: Use, Extend or Own. */
 export async function reference(data: { topicId: string; stageId?: string; itemId: string; mode?: Mode; pin?: 'latest' | number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertEditItem('topic', t.id, user); await assertNotWaiting({ topicIds: [t.id] });
+  await assertEditItem('topic', t.id, user); await assertNotWaiting({ topicIds: [t.id] }); await assertNotFrozen(t.projectId, user);
   const item = await prisma.rule.findFirst({ where: { id: data.itemId, library: true, projectId: t.projectId } }); if (!item) throw new NotFoundError('Library item');
   const mode: Mode = data.mode === 'own' || data.mode === 'extend' ? data.mode : 'use';
   const pin = data.pin && data.pin !== 'latest' ? Number(data.pin) : 'latest';
@@ -522,7 +527,7 @@ export async function duplicates(projectIdOrSlug: string, user: AuthUser) {
 export async function newProduct(data: { topicId: string; product: string; name?: string; modes?: Record<string, Mode>; copyCases?: boolean }, user: AuthUser) {
   const src = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!src) throw new NotFoundError('Product');
   const product = String(data.product || '').trim(); if (!product) throw new ValidationError('Name the new product');
-  await assertEdit(src.projectId, user, 'products', { product }); await assertViewItem('topic', src.id, user);   // the new product shows what is in the first
+  await assertEdit(src.projectId, user, 'products', { product }); await assertNotFrozen(src.projectId, user); await assertViewItem('topic', src.id, user);   // the new product shows what is in the first
   if (await prisma.topic.findFirst({ where: { projectId: src.projectId, deletedAt: null, product, name: data.name?.trim() || src.name } })) throw new ValidationError(`${product} already has a product named ${data.name?.trim() || src.name}`);
   const rules = await prisma.rule.findMany({ where: { topicId: src.id } });
   // a rule both products will share and that is not in the library yet moves there first: that changes the source product and

@@ -29,7 +29,8 @@ export async function holdSet(tx: Prisma.TransactionClient, id: string) {
   if (!(await tx.dataset.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count) return null;
   return tx.dataset.findUnique({ where: { id }, select: { id: true, projectId: true, name: true, origin: true, activeSnapshotId: true } });
 }
-export const changeOrigin = (id: string, to: (was: SetOrigin | null) => SetOrigin) => prisma.$transaction(async tx => { const d = await holdSet(tx, id); if (d) await tx.dataset.update({ where: { id }, data: { origin: to(originOf(d)) as any } }); });
+export const changeOriginIn = async (tx: Prisma.TransactionClient, id: string, to: (was: SetOrigin | null) => SetOrigin) => { const d = await holdSet(tx, id); if (d) await tx.dataset.update({ where: { id }, data: { origin: to(originOf(d)) as any } }); };
+export const changeOrigin = (id: string, to: (was: SetOrigin | null) => SetOrigin) => prisma.$transaction(tx => changeOriginIn(tx, id, to));
 /** The cases of a product that were made from decisions. Prisma where. */
 export const DECISION_CASES = (topicId: string) => ({ targetType: 'topic', targetId: topicId, source: { path: ['kind'], equals: 'decision' } });
 
@@ -66,8 +67,13 @@ export const bareResult = (r: any) => ({ id: r.id, name: r.name, pass: r.pass, r
 /** The case itself, for somebody who may not read the decision it was made from. */
 const closed = <T extends Case>(c: T): T => { const { input: _i, expected: _e, lastResult, ...rest } = c as any; return { ...rest, input: {}, expectations: [], inputHidden: true,
   lastResult: lastResult ? { at: lastResult.at, status: lastResult.status, ms: lastResult.ms, checks: (lastResult.checks || []).map(bareCheck) } : null }; };
+/** Without what is kept for case-changes.ts: the parts a case ran on name items of other projects, and the last pass holds what it expected then. */
+export function withoutParts<T>(c: T): T {
+  const { lastPass: _pass, ...rest } = c as any; if (!rest.lastResult?.parts && !rest.lastResult?.app) return rest;
+  const { parts: _parts, app: _app, ...lastResult } = rest.lastResult; return { ...rest, lastResult };
+}
 /** For every answer that holds cases. */
-export async function casesSeen<T extends Case>(cases: T[], user?: AuthUser | null): Promise<T[]> { const may = await openTo(cases, user); return cases.map(c => (may(c) ? c : closed(c))); }
+export async function casesSeen<T extends Case>(cases: T[], user?: AuthUser | null): Promise<T[]> { const may = await openTo(cases, user); return cases.map(c => withoutParts(may(c) ? c : closed(c))); }
 
 /** A case saved with exactly the request of a case made from a decision (a copy of it, a sheet that was read in again) holds the same applicant: it gets the same mark. */
 export async function markFor(targetType: string, targetId: string): Promise<(input: any) => CaseSource | undefined> {

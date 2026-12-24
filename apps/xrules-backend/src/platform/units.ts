@@ -26,6 +26,7 @@ import { noteOf, said } from './move-notes.js';
 import { assertPlanStands, assertStillAhead, plannedAt, replacePlan, tellOfUnit, tooLate, type Waiting } from './go-live-plan.js';
 import { servingEnvironment } from './serving-env.js';
 import { withoutDecisions } from './decision-cases.js';
+import { assertNotFrozen, frozenFor, frozenOn, frozenText } from '../services/freeze.js';
 
 const who = (u: AuthUser) => u.email || u.userId;
 export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
@@ -421,6 +422,8 @@ export async function envValues(projectId: string, env: string, user: AuthUser) 
 }
 export async function setEnvValues(data: { projectId: string; env: string; values: { key: string; value?: any; secretRef?: string; override?: boolean; remove?: boolean }[] }, user: AuthUser) {
   const p = await assertReleaser(data.projectId, user); const e = await envOf(p.id, data.env);
+  // a value is part of what a release is asked (decide), so it waits for the end of a freeze; a reference to a secret is not, and is changed when the secret is
+  const now: Record<string, any> = stateOf(e).values; if ((data.values || []).some(v => { const was = now[String(v.key || '').trim()]; return (!v.remove && !v.secretRef) || (was && !was.secretRef); })) await assertNotFrozen(p.id, user);
   await changeState(e.id, s => {
     for (const v of data.values || []) {
       const k = String(v.key || '').trim(); if (!/^[A-Za-z][\w.-]*$/.test(k)) throw new ValidationError(`"${k}" is not a key name (letters, digits, dot)`);
@@ -481,12 +484,13 @@ export async function checkCompatibility(projectId: string, releaseRow: any, env
   return { ok: !blockers.length, blockers, warnings };
 }
 
+const goesAt = (at: Date | null) => (at && at > new Date() ? at : new Date());
 /** Ask to put a release live in an environment (approval by someone else): now or at a time, all calls or a canary share. */
 export async function requestActivate(data: { releaseId: string; env: string; at?: string; canaryPercent?: number; autoRollback?: boolean; thresholds?: any; note?: string; skipCheck?: boolean }, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!r || (r.manifest as any)?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
   const m: any = r.manifest; await mustRelease(user, r.projectId, parseUnit(m.unit));
   const e = await envOf(r.projectId, data.env);
-  const at = plannedAt(data.at);
+  const at = plannedAt(data.at); await assertNotFrozen(r.projectId, user, { on: goesAt(at) });
   await assertPathOrder(r, m.unit, e, user, at);
   const checks = await assertUnitReady(r, e);
   const check = await checkCompatibility(r.projectId, r, e);
@@ -550,7 +554,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     if (!r || !e) throw new NotFoundError('Release or environment');
     if (s.at && new Date(s.at) > new Date()) {
       const by = `${r.name} planned for ${localStamp(new Date(s.at))}`;
-      const was = await changeState(e.id, st => { const pin = pinOf(st, s.unit); const gone = replacePlan(pin, { releaseId: r.id, what: by }); pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, ...asked }; return { gone }; });
+      const was = await changeState(e.id, st => { const pin = pinOf(st, s.unit); const gone = replacePlan(pin, { releaseId: r.id, what: by }); pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, askerId: review.submittedById ?? null, ...asked }; return { gone }; });
       await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at, ...asked }); await replaced(e, s.unit, was.gone, by, approver); return { scheduled: s.at };
     }
     return { activated: await activate(e.id, { ...s, approvedBy: who(approver), ...asked }, approver) };
@@ -640,6 +644,7 @@ export async function cancelPlan(data: { projectId: string; env: string; unit: s
 export async function completeCanary(data: { projectId: string; env: string; unit: string }, user: AuthUser) {
   const u = parseUnit(data.unit); const p = await mustRelease(user, data.projectId, u);
   const e = await envOf(p.id, data.env); await assertOpenHere(p.id, e, user); const c = stateOf(e).units[u.id]?.canary; if (!c) throw new ValidationError('No canary running');
+  const f = await frozenFor(p.id, user); if (f) throw new AppError('PROJECT_FROZEN', `${await frozenText(f)}. The partial rollout goes on at ${c.percent}% of the calls until then`, 409);
   return switchPin(e.id, u.id, c.releaseId, user, 'canary-complete', said({ approvedBy: c.approvedBy, requestedBy: c.requestedBy, note: c.note }));
 }
 
@@ -701,6 +706,21 @@ async function metrics(envName: string, releaseId: string, since: Date, until?: 
 const planDue = (pin: any) => !!pin?.scheduled && new Date(pin.scheduled.at) <= new Date() && !(new Date(pin.scheduled.takenUntil || 0) > new Date());
 /** Until it was closed, however late: the API may have stood still when it ended. */
 const watched = (pin: any) => !!pin?.watch?.until && !pin.watch.ended;
+/** How often a plan that waits says that somebody still looks at it. */
+const SEEN = 15 * 60_000;
+/** The project is frozen when the time of a plan comes: the plan stays, says until when, and goes live at the first look after the
+ *  freeze. Whoever asked for it, or approved it, may be named in the freeze: then it goes live as planned. */
+async function heldByFreeze(e: { id: string; name: string; projectId: string }, unit: string, plan: any): Promise<boolean> {
+  const f = await frozenOn(e.projectId, [plan.askerId, plan.approverId]); if (!f) return false;
+  const marked = await changeState(e.id, st => { const p = st.units[unit]?.scheduled; if (!p || p.releaseId !== plan.releaseId || p.at !== plan.at) return false; const was = p.held;
+    if (was?.until === f.to && Date.now() - +new Date(was.seen) < SEEN) return false;
+    p.held = { until: f.to, seen: new Date().toISOString() }; return { first: !was }; });
+  if (!marked || !marked.first) return true;
+  const text = `${await frozenText(f)}. It goes live after that`;
+  await audit(e.projectId, { userId: plan.approverId, email: '' } as AuthUser, 'unit.activate.held', plan.releaseId, { env: e.name, unit, at: plan.at, until: f.to, reason: f.reason });
+  await tellOfUnit(e, unit, 'Planned go-live waits', `${plan.release || plan.releaseId}: ${text}`, { releaseId: plan.releaseId, at: plan.at, until: f.to });
+  return true;
+}
 /** A planned go-live whose time has come. The plan stays until the switch takes it away, only marked as taken: a copy of the API that
  *  stops half way, or a database that does not answer, leaves it for the next look. Two copies do not take the same one. */
 async function runPlan(e: { id: string; name: string; slug: string; projectId: string }, unit: string): Promise<boolean> {
@@ -710,10 +730,10 @@ async function runPlan(e: { id: string; name: string; slug: string; projectId: s
   const by = { userId: s.approverId, email: u?.email } as any;
   // a plan that was replaced, or a release that somebody put live meanwhile, is left as it is
   try {
-    const r = await liveable(e.projectId, s.releaseId); await assertPlanStands(r, unit, e, s.at, by);
+    const r = await liveable(e.projectId, s.releaseId); await assertPlanStands(r, unit, e, s.held?.seen ?? s.at, by);   // late is counted from the end of the freeze it waited for
     // what else runs there may have changed since it was approved
     const check = await checkCompatibility(e.projectId, r, await prisma.environment.findUniqueOrThrow({ where: { id: e.id } })); if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
-    const { takenUntil, tries: _n, ...plan } = s; await activate(e.id, { ...plan, unit, at: null }, by, takenUntil);
+    const { takenUntil, tries: _n, held: _h, ...plan } = s; await activate(e.id, { ...plan, unit, at: null }, by, takenUntil);
   } catch (err: any) {
     // nobody is at the screen when the time comes: what stopped it is kept beside the unit and in the change history
     const message = String(err?.message || err);
@@ -758,7 +778,9 @@ async function look() {
     try {
       // what happened since the list was read counts: an environment before this one can take a while
       const e = await prisma.environment.findUnique({ where: { id: seen.id } }); const pin = e && stateOf(e).units[unit]; if (!e || !pin) continue;
-      if (planDue(pin) ? await runPlan(e, unit) : watched(pin) && await lookAt(e, unit, pin)) n++;
+      // a plan that waits for the end of a freeze does not keep a watch from being looked at
+      const goes = planDue(pin) && !(await heldByFreeze(e, unit, pin.scheduled));
+      if (goes ? await runPlan(e, unit) : watched(pin) && await lookAt(e, unit, pin)) n++;
     } catch (err: any) { console.error('[units]', seen.id, unit, err?.message || err); }
   }
   return n;
@@ -810,7 +832,7 @@ export async function overview(projectIdOrSlug: string, user: AuthUser) {
     environments: envs.map(e => ({ id: e.id, name: e.name })),
     units: units.map(u => {
       const mine = rels.filter(r => (r.manifest as any).unit === u.id);
-      const live = Object.fromEntries(envs.map(e => { const pin = stateOf(e).units[u.id] || {}; return [e.name, { releaseId: pin.releaseId || null, release: name(pin.releaseId), canary: pin.canary ? { release: name(pin.canary.releaseId), percent: pin.canary.percent } : null, scheduled: pin.scheduled ? { release: name(pin.scheduled.releaseId), at: pin.scheduled.at } : null, missed: pin.missed ? { release: name(pin.missed.releaseId), at: pin.missed.at, message: pin.missed.message } : null, smoke: pin.smoke || null, watch: pin.watch || null, history: (pin.history || []).slice(-10) }]; }));
+      const live = Object.fromEntries(envs.map(e => { const pin = stateOf(e).units[u.id] || {}; return [e.name, { releaseId: pin.releaseId || null, release: name(pin.releaseId), canary: pin.canary ? { release: name(pin.canary.releaseId), percent: pin.canary.percent } : null, scheduled: pin.scheduled ? { release: name(pin.scheduled.releaseId), at: pin.scheduled.at, waitsUntil: pin.scheduled.held?.until ?? null } : null, missed: pin.missed ? { release: name(pin.missed.releaseId), at: pin.missed.at, message: pin.missed.message } : null, smoke: pin.smoke || null, watch: pin.watch || null, history: (pin.history || []).slice(-10) }]; }));
       // a shared rule with a newer approved release than the version this product runs: adopt when ready
       const updates = u.kind === 'product' ? edges.filter(e => e.from === u.id && e.to.startsWith('shared_rule:')).map(e => {
         const latest = latestShared.get(e.to); const pinned = (mine.find(r => r.status === 'PUBLISHED')?.manifest as any)?.pins?.find((x: any) => x.unit === e.to)?.version ?? null;
@@ -862,6 +884,7 @@ export async function importRelease(data: { projectId: string; env: string; file
   let f = data.file; if (typeof f === 'string') { try { f = JSON.parse(f); } catch { f = null; } }
   if (!f || f.format !== 'xrules-release-bundle' || !f.body?.content) throw new ValidationError('Not an xRules release file (.xrb)');
   const u = parseUnit(f.body.unit); const p = await mustRelease(user, data.projectId, u);
+  if (data.apply) await assertNotFrozen(p.id, user, { on: goesAt(plannedAt(data.at)) });   // before a release is kept that could not go live
   const steps: { step: string; ok: boolean; detail?: any }[] = [];
   // 1 signature and checksum
   const sum = checksumOf(f.body); const sumOk = sum === f.checksum;

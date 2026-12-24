@@ -1,6 +1,7 @@
 // Large-scale simulation: what one slice of rows adds up to, decided by version A and version B of a topic.
 // Pure functions shared by the worker threads (which aggregate a slice) and the run (which merges chunks).
 import { limitsIn, type Limit } from './limits-run.js';
+import { matches, namedKey, OTHERS, type NamedSegment } from './segment-match.js';
 
 export interface SimSpec {
   topicId: string; overridesA: Record<string, any>; overridesB: Record<string, any>;
@@ -11,7 +12,7 @@ export interface SimSpec {
   /** the day every row is decided for, instead of its own */
   decisionDate?: string | null;
   approve: string[]; lineField: string | null; riskField: string | null; /** the yearly interest rate */ rateField?: string | null;
-  segments: { field: string; bands?: number[] }[]; mask: string[]; samplesPerSlice: number;
+  segments: { field: string; bands?: number[] }[]; /** segments of the project, as they were when the run was started */ named?: NamedSegment[]; mask: string[]; samplesPerSlice: number;
 }
 /** rev: limit × interest rate, el: limit × chance of going bad, of the approved rows that have both; N: how many those are; limits: per limit how many decisions broke it; turned: how many a limit changed */
 export interface Side { approved: number; line: number; lineN: number; rev: number; revN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number>; limits: Record<string, number>; turned: number }
@@ -104,13 +105,13 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
     const dir = a.approved && !b.approved ? 'ad' : !a.approved && b.approved ? 'da' : null;
     if (dir === 'ad') agg.sw[1].ad++; else if (dir === 'da') agg.sw[1].da++;
     if (String(a.o?.outcome) !== String(b.o?.outcome)) agg.sw[1].changed++;
-    for (const s of spec.segments) {
-      const v = s.field.startsWith('out.') ? getPath(a.o, s.field.slice(4)) : getPath(input, s.field);
-      const bucket = bandOf(v, s.bands);
-      const m = (agg.seg[s.field] ||= {}); const c = (m[bucket] ||= { n: 0, ap: [0, 0], line: [0, 0], el: [0, 0] });
+    const count = (field: string, value: string) => {
+      const m = (agg.seg[field] ||= {}); const c = (m[value] ||= { n: 0, ap: [0, 0], line: [0, 0], el: [0, 0] });
       c.n++;
       sides.forEach((x, i) => { if (x.approved) { c.ap[i]++; c.line[i] += x.line || 0; c.el[i] += (x.line || 0) * (x.risk || 0); } });
-    }
+    };
+    for (const s of spec.segments) count(s.field, bandOf(s.field.startsWith('out.') ? getPath(a.o, s.field.slice(4)) : getPath(input, s.field), s.bands));
+    for (const s of spec.named || []) count(namedKey(s), matches(s.rules, input) ? s.name : OTHERS);
     if (dir && (dir === 'ad' ? sad : sda) < spec.samplesPerSlice) {
       if (dir === 'ad') sad++; else sda++;
       const pick = (x: typeof a): Pick1 => ({ outcome: x.o?.outcome ?? null, reason: x.o?.reason ?? null, line: x.line, reasons: Array.isArray(x.o?.reasons) ? x.o.reasons.map(String) : [] });

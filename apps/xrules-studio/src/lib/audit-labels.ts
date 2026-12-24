@@ -21,8 +21,9 @@ const LABEL: Record<string, string> = {
   'list.create': 'Added list', 'list.update': 'Edited list', 'list.remove': 'Removed list', 'list.restore': 'Restored list',
   'reason.create': 'Added reason', 'reason.update': 'Edited reason', 'reason.remove': 'Removed reason', 'reason.import': 'Imported reasons',
   'setting.create': 'Added product setting', 'setting.update': 'Edited product setting', 'setting.remove': 'Removed product setting', 'setting.restore': 'Restored product setting',
-  'live_param.request': 'Requested live setting change', 'live_param.apply': 'Live setting change applied', 'live_param.tunable': 'Changed which settings are live settings',
+  'live_param.request': 'Requested live setting change', 'live_param.apply': 'Live setting change applied', 'live_param.waits': 'Live setting change waits for the end of a freeze', 'live_param.tunable': 'Changed which settings are live settings',
   'limit.create': 'Added limit', 'limit.update': 'Edited limit', 'limit.discard': 'Took back a change of a limit', 'limit.remove': 'Removed limit', 'limit.live': 'Put limit live', 'limit.end': 'Ended limit',
+  'segment.create': 'Added segment', 'segment.update': 'Edited segment', 'segment.delete': 'Deleted segment',
   // models
   'model.create': 'Created model', 'model.import': 'Imported model', 'model.train': 'Trained model', 'model.update': 'Edited model', 'model.gate': 'Changed limits of a model', 'model.input_map': 'Changed inputs of a model',
   'model.snapshot': 'Took model snapshot', 'model.signoff': 'Signed off model version', 'model.publish': 'Put model version live', 'model.reject': 'Rejected model version', 'model.delete': 'Deleted model',
@@ -32,7 +33,7 @@ const LABEL: Record<string, string> = {
   'bundle.import': 'Imported bundle', 'bundle.publish': 'Published bundle', 'project.import': 'Imported project', 'project.restore': 'Restored project', 'evidence.export': 'Exported evidence pack',
   // release units
   'unit.classify': 'Changed unit contents', 'unit.release.create': 'Created release of a unit', 'unit.release.approve': 'Approved unit release',
-  'unit.activate.request': 'Asked to put a release live', 'unit.activate.scheduled': 'Scheduled a release to go live', 'unit.activate.failed': 'A scheduled release did not go live', 'unit.activate.replaced': 'A scheduled release was replaced', 'unit.activate.cancelled': 'Cancelled a scheduled go-live', 'unit.activate': 'Put unit release live', 'unit.smoke': 'Ran smoke check',
+  'unit.activate.request': 'Asked to put a release live', 'unit.activate.scheduled': 'Scheduled a release to go live', 'unit.activate.held': 'A scheduled release waits for the end of a freeze', 'unit.activate.failed': 'A scheduled release did not go live', 'unit.activate.replaced': 'A scheduled release was replaced', 'unit.activate.cancelled': 'Cancelled a scheduled go-live', 'unit.activate': 'Put unit release live', 'unit.smoke': 'Ran smoke check',
   'unit.canary.start': 'Started a partial rollout', 'unit.canary-complete': 'Finished a partial rollout', 'unit.rollback.request': 'Requested unit rollback', 'unit.rollback': 'Rolled back unit', 'unit.auto-rollback': 'Unit rolled back by its checks', 'unit.auto-rollback.failed': 'A unit could not be rolled back by its checks',
   'unit.export': 'Exported unit', 'unit.import.dry-run': 'Checked a unit import', 'unit.import.apply': 'Imported unit', 'unit.shared.send-to-all': 'Sent shared unit to all products',
   // go-live checks, champion / challenger
@@ -52,9 +53,10 @@ const LABEL: Record<string, string> = {
   'alert.create': 'Added alert', 'alert.update': 'Edited alert', 'alert.delete': 'Deleted alert',
   'webhook.create': 'Added webhook', 'webhook.update': 'Edited webhook', 'webhook.delete': 'Deleted webhook', 'webhook.test': 'Sent a test to a webhook', 'webhook.resend': 'Sent a webhook message again',
   'dataset.create': 'Added data set', 'dataset.update': 'Edited data set', 'dataset.delete': 'Deleted data set',
-  'dataset.from_decisions': 'Saved decisions as a data set', 'dataset.clean': 'Removed old decisions from a data set',
+  'dataset.from_decisions': 'Saved decisions as a data set', 'dataset.clean': 'Removed old decisions from a data set', 'dataset.sample': 'Took a sample as a data set',
   // projects
   'project.create': 'Created project', 'project.update': 'Edited project', 'project.delete': 'Deleted project',
+  'project.freeze': 'Froze the rules of a project', 'project.unfreeze': 'Ended the freeze of a project',
   'project.member.add': 'Gave a role in the project', 'project.member.update': 'Changed a role in the project', 'project.member.remove': 'Took away a role in the project',
   // people, sign-in, safety
   'member.add': 'Added member', 'member.update': 'Changed member role', 'member.remove': 'Removed member', 'access.update': 'Changed teams and permissions', 'access.model': 'Changed areas and actions',

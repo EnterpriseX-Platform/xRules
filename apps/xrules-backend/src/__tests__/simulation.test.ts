@@ -77,6 +77,15 @@ test('broken limits are counted per version, and a part kept before they were co
   const [a, b] = summarise(mergeAgg(mergeAgg(emptyAgg(), agg), old), true).versions; assert.deepEqual([a.limits, a.turned], [{ a: n, b: n }, n]); assert.deepEqual([b.limits, b.turned], [{ a: n, b: n }, 0]);
 });
 
+// the same rows and totals as in sim/agg.rs of the engine
+test('a segment of the project counts its rows and the others', async () => {
+  const row = (amount: any, __recorded: any) => ({ amount, __recorded }); const list = [row(5000, { outcome: 'Approve', line: 100, pd: 0.1 }), row('1000', { outcome: 'Decline', line: 900 }), row(10, { outcome: 'Approve', line: 50, pd: 0.2 })];
+  const named = [{ id: 's1', name: 'Large', rules: [{ field: 'amount', op: 'gte' as const, value: 1000 }] }, { id: 's2', name: 'None', rules: [{ field: 'amount', op: 'empty' as const }] }];
+  const { agg } = await aggregateSlice({ ...money, rateField: null, segments: [], named }, recorded, recorded, list, 0); const g = mergeAgg(mergeAgg(emptyAgg(), agg), agg);
+  assert.deepEqual(g.seg, { 'segment:s1': { Large: { n: 4, ap: [2, 2], line: [200, 200], el: [20, 20] }, 'All others': { n: 2, ap: [2, 2], line: [100, 100], el: [20, 20] } }, 'segment:s2': { 'All others': { n: 6, ap: [4, 4], line: [300, 300], el: [40, 40] } } });
+  assert.deepEqual(summarise(g, true).segments[0].rows.map(r => [r.value, r.n, r.rates]), [['Large', 4, [0.5, 0.5]], ['All others', 2, [1, 1]]]);
+});
+
 test('samples are capped per slice and personal fields are masked', async () => {
   const { samples } = await aggregateSlice(spec, version(600), version(650), rows, 0);
   assert.equal(samples.length, 5);

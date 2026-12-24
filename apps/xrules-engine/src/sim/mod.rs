@@ -8,6 +8,7 @@ pub mod agg;
 pub mod expr;
 pub mod js;
 pub mod limits;
+pub mod segments;
 pub mod table;
 pub mod topic;
 

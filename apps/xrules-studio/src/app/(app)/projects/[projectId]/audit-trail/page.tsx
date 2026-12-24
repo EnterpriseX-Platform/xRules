@@ -42,11 +42,12 @@ export default function AuditTrailPage() {
   const { projectId } = useParams<{ projectId: string }>();
   // server-side: search, filters, sort and pages run on the server (the history grows without end)
   const [noise, setNoise] = useState(false);
-  const item = useSearchParams()?.get('item') || '';   // only the changes of one item
+  const query = useSearchParams(), item = query?.get('item') || '', entry = query?.get('entry');   // only the changes of one item; entry: the one that is open at first
   const params = `${useListParams('audit', AUDIT_COLS)}${noise ? '' : '&signins=0'}${item ? `&f.resourceId=${encodeURIComponent(item)}` : ''}`;
-  const [sel, setSel] = useState<any>(null);
+  const [chosen, setSel] = useState<any>(undefined);
   const { data: pg, isError } = useQuery({ meta: { page: true }, queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
   const items = (pg?.items || []) as any[];
+  const sel = chosen === undefined ? items.find(a => a.id === entry) ?? null : chosen;
   // many entries keep only the id of what was changed; its name is the one it has now
   const { data: rules } = useQuery(namesOf('rule', projectId)); const { data: flows } = useQuery(namesOf('flow', projectId)); const { data: topics } = useQuery(namesOf('topic', projectId));
   const names = useMemo(() => new Map([...(rules || []), ...(flows || []), ...(topics || [])].map(x => [x.id, x.name])), [rules, flows, topics]);

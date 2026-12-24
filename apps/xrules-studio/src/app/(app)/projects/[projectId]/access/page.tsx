@@ -13,6 +13,7 @@ import { projectsApi, projectAccessApi, tenantApi, api } from '@/lib/api';
 import { usePerms } from '@/lib/perms';
 import { peopleHere } from '@/lib/people-here';
 import { useAuth } from '@/lib/store';
+import { FreezeForm, FreezeLine, useFreeze } from '@/components/ProjectFreeze';
 
 const INHERIT = 'INHERIT';
 const ROLE_OPTS = [
@@ -35,6 +36,7 @@ export default function ProjectAccessPage() {
   const { data: access } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), enabled: perms.admin });
   const { data: members } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members, enabled: perms.admin });
   const [err, setErr] = useState<string | null>(null); const [editing, setEditing] = useState(false);
+  const [freezing, setFreezing] = useState(false); const freeze = useFreeze(projectId);
   const inv = () => { setErr(null); qc.invalidateQueries({ queryKey: ['project-members', projectId] }); qc.invalidateQueries({ queryKey: ['project', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); };
   const role = useMutation({ mutationFn: (v: { userId: string; role: string | null }) => projectAccessApi.setRole(projectId, v.userId, v.role), onSuccess: inv, onError: (e: any) => setErr(e.message) });
   const admin = p?.myRole === 'ADMIN';
@@ -59,9 +61,10 @@ export default function ProjectAccessPage() {
   return (
     <PageContent>
       <PageHead title="Project settings" status={p && <Tag>{p.visibility === 'PRIVATE' ? 'Only people added here' : 'Everyone in the organization'}</Tag>}
-        primary={admin && <Btn onClick={() => setEditing(true)}>Edit project</Btn>} more={admin ? [{ label: 'Delete project', danger: true, onClick: remove }] : undefined} />
+        primary={admin && <Btn onClick={() => setEditing(true)}>Edit project</Btn>} more={admin ? [{ label: freeze ? 'Change the freeze' : 'Freeze rules', onClick: () => setFreezing(true) }, { label: 'Delete project', danger: true, onClick: remove }] : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       {!admin && p && <div className="mb-4"><Notice>Only project admins can change access. Your role here is {cap(p.myRole)}.</Notice></div>}
+      <FreezeLine projectId={projectId} mayEnd={admin} />
       <Table head={[{ label: 'Person', width: '26%' }, { label: 'Role in this project', width: '230px' }, ...(may ? [{ label: 'Teams', width: '16%' }, { label: 'May do', width: '30%' }] : [])]} empty={isFetched ? undefined : null}>
         {(people as any[]).map(m => { const x = may?.get(m.userId); const name = m.name || m.email; const same = `Same as in the organization (${cap(m.tenantRole)})`; return (
           <tr key={m.userId}>
@@ -76,6 +79,7 @@ export default function ProjectAccessPage() {
           </tr>); })}
       </Table>
       {byGroup.length > 0 && <div className="mt-2 text-[14px] text-[#525252]">{byGroup.join(', ')} also take members from directory groups; those people are listed with their role only, because their groups are read when they sign in.</div>}
+      {freezing && <FreezeForm projectId={projectId} freeze={freeze} people={people as any[]} onClose={() => setFreezing(false)} />}
       {editing && p && <EditProject p={p} onClose={() => setEditing(false)} onDone={() => { setEditing(false); inv(); }} />}
     </PageContent>
   );

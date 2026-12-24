@@ -17,6 +17,7 @@ import { isFew, liveQuery, middleBand, movedMost, psiWord, readCount, readLive, 
 import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, DropZone, fileToBase64, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { LiveSegments } from '@/components/segments/Segments';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const RANGES: [string, string, number][] = [['24h', 'Last 24 hours', 24], ['7d', 'Last 7 days', 168], ['30d', 'Last 30 days', 720]];
@@ -104,6 +105,7 @@ export default function DecisionsPage() {
                 </tr>))}
             </Table>
             {!every && moved.length > TOP && <button type="button" className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(true)}>Show all {moved.length}</button>}
+            <LiveSegments rows={d.segments} />
             <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4 mt-6">
               <Panel title={<h2>Approval rate over time</h2>}><RateLine rows={d.series} base={d.baseline?.approvalRate ?? null} /></Panel>
               <Panel title={<h2>Decisions over time</h2>}><HourBars rows={d.series} /></Panel>

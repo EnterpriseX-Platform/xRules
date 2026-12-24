@@ -6,6 +6,7 @@ import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } fro
 import { changesOf } from '../utils/changes.js';
 import { cuid } from '../utils/cuid.js';
 import { assertViewItem, mayView, mayViewRows, namesOnly, onlySeen } from '../services/view.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
@@ -115,7 +116,7 @@ function cleanStages(input: any[]): Stage[] {
 }
 
 export async function create(data: { projectId: string; name: string; description?: string; goal?: string; shape?: string; stages?: string[]; product?: string }, user: AuthUser) {
-  const p = await assertEdit(data.projectId, user, 'products', { product: data.product?.trim() || null });
+  const p = await assertEdit(data.projectId, user, 'products', { product: data.product?.trim() || null }); await assertNotFrozen(p.id, user);
   const t = await insertTopic(p.id, data, user);
   await log(p.id, user, 'product.create', t.id, { name: t.name, product: t.product });
   return t;
@@ -133,7 +134,7 @@ export async function insertTopic(projectId: string, data: { name: string; descr
 /** Replace the ordered steps of a steps topic (names, order and which decisions each holds). */
 export async function setStages(id: string, data: { stages: any[] }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertEditItem('topic', id, user); await assertNotWaiting({ topicIds: [id] });
+  await assertEditItem('topic', id, user); await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user);
   cleanStages(data.stages); await keepLive(t.projectId, id);
   const out = await writeStages(id, data);
   const of = (l: Stage[]) => l.map(s => `${s.name} (${s.items.length})`);
@@ -156,7 +157,7 @@ export async function update(id: string, data: { name?: string; description?: st
   let settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
   if (data.settings && 'decisionDateField' in data.settings) settings = await withDateField(t.projectId, settings, data.settings.decisionDateField);
   // the goal and the description are not part of what is approved
-  if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) await assertNotWaiting({ topicIds: [id] });
+  if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) { await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user); }
   await keepLive(t.projectId, id); const kept = keptOf(await prisma.topic.findUnique({ where: { id } }));
   // the address behind the gateway goes with the approved name; the one callers use now goes on answering after that
   const name = data.name !== undefined ? String(data.name).trim() || t.name : t.name; const address = keepAddress(settings ?? t.settings, kept, { name, product });
@@ -192,7 +193,7 @@ function settingsOf(v: any, prev: any) {
 export async function remove(id: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', id, user);
-  await assertNotWaiting({ topicIds: [id] }); await assertProductNotLive(t);
+  await assertNotWaiting({ topicIds: [id] }); await assertNotFrozen(t.projectId, user); await assertProductNotLive(t);
   const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
   const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -211,7 +212,7 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
   if (data.topicId) { if (!to) throw new NotFoundError('Product'); await assertEditItem('topic', to.id, user); }
   const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
   if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
-  await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
+  await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user); await assertNotFrozen(x.projectId, user);
   if ((x.topicId ?? null) !== (data.topicId ?? null)) await assertNotWaiting({ topicIds: [x.topicId, data.topicId] });
   if (to && to.projectId !== x.projectId) throw new NotFoundError('Product');   // a product holds the rules and flows of its own project
   // what is approved goes on where it runs and does not start where it goes, until each live product is approved

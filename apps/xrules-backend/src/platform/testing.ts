@@ -9,11 +9,12 @@ import type { AuthUser } from '../middleware/auth.js';
 import type { Ctx } from '../services/access.service.js';
 import crypto from 'node:crypto';
 import { stable } from '../services/live-version.js';
-import { keyOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
+import { keyOf, markOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
 import { freshly } from './fresh.js';
 import type { Asked, GoesLive, Left } from './goes-live.js';
 import { runArtifact } from './runner.js';
 import { fitterOf, notInShape } from './body-contract.js';
+import { PROGRAM_VERSION } from '../utils/version.js';
 import { mayRunTests, rehearsing, sendsWhat } from './reach-out.js';
 import type { Body } from './live-use.js';
 import { enqueue, onLost, registerHandler, outbox } from './queue.js';
@@ -70,6 +71,11 @@ function judge(exps: Expectation[], r: { status: number; body: any; ms: number; 
   const checks: any[] = r.error ? [{ ok: false, message: r.error }] : [...exps.map(e => check(e, r)), ...(r.steps || [])];
   return { checks, pass: !r.error && checks.every(x => x.ok) };
 }
+
+/** The kept result of a case that failed, judged by other expected values. The steps that failed fail here as well. */
+export const passesWith = (c: any, exps: Expectation[]): boolean => {
+  const r = c.lastResult; return c.lastStatus === 'FAIL' && !!r && judge(exps, { status: r.status, body: r.output, ms: r.ms, steps: (r.checks || []).slice(expsOf(c).length) }).pass;
+};
 
 /** userId: who the run is for, so it reaches only what they may open; none for the server's own runs. */
 async function execute(c: any, userId?: string): Promise<{ status: number; body: any; ms: number; error?: string; steps?: any[] }> {
@@ -202,7 +208,7 @@ async function runThere(c: any, live: GoesLive, userId?: string): Promise<{ key:
 }
 /** Write a result of a case over what stands there now: another run may keep one at the same moment, and neither loses the other's. Not written when the case was
  *  edited while it ran (a run of many takes minutes): then it is no result of the case as it is now. */
-async function keepResult(c: any, make: (was: any, status: any) => { lastStatus?: any; lastResult: any }) {
+async function keepResult(c: any, make: (was: any, status: any) => { lastStatus?: any; lastResult: any; lastPass?: any }) {
   for (let tries = 0; tries < 20; tries++) {
     const at = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true, lastStatus: true, lastResult: true, updatedAt: true } }); if (!at || otherCase(c, at)) return;
     const was: any = at.lastResult; const same = { id: c.id, lastStatus: at.lastStatus, updatedAt: at.updatedAt, ...(was?.at && { lastResult: { path: ['at'], equals: was.at } }) };
@@ -212,7 +218,7 @@ async function keepResult(c: any, make: (was: any, status: any) => { lastStatus?
 }
 /** The newest of them stay; those of runs for a request do not make room for those of the working copy. */
 const besides = (was: any, more: Record<string, Beside>) => { const all = Object.entries<Beside>({ ...(was?.[BESIDE] || {}), ...more }).sort(([, a], [, b]) => String(b.at).localeCompare(String(a.at))); const stay = [false, true].flatMap(last => all.filter(([, x]) => !!x.last === last).slice(0, KEEP)); return stay.length ? { [BESIDE]: Object.fromEntries(stay) } : {}; };
-const expsOf = (c: any): Expectation[] => (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
+export const expsOf = (c: any): Expectation[] => (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
 type Ran = { total: number; passed: number; results: any[] };
 const going = new Map<string, { run: Promise<Ran>; ids: Set<string> }>();
 /** The run of the cases that goes on now (started on this copy of the server) on what goes live with this request, or for a request by its id. */
@@ -284,18 +290,21 @@ const waitsFor = async (type: string, id: string, projectId?: string | null): Pr
 /** Run a case and keep its result, with the marks of what it ran on (ran-on.ts); who may run it was asked before. `on`: read once for a run of
  *  many, before the first, so that an edit meanwhile leaves results that count as old. waits: the case runs as well on what goes live with the request that waits
  *  for this item, where it writes and sends nothing; else a run performs such a step once, on the working copy, and a request has a run of its own (runRequest).
- *  A pass from before stays beside the new result while requests wait: one of them may count on it. */
+ *  A pass from before stays beside the new result while requests wait: one of them may count on it.
+ *  With the result go the parts it ran on, and a pass is kept on its own (lastPass), also after an edit: what is another one since then is why a case fails (case-changes.ts).
+ *  Neither is in what a run gives back: that is kept in the history as well. */
 async function runKept(c: any, userId?: string, on?: RanOn, waits?: Waiting) {
   waits ??= await waitsFor(...testedBy(c), c.projectId); on ??= await ranOn(...testedBy(c)); const marks = await on?.marks(c.input), live = waits.live;
+  const parts = rehearsing() ? undefined : await on?.parts(c.input).catch((e: any) => { console.error('[tests] the parts a case runs on', c.id, e?.message || e); return undefined; });
   const r = await freshly(() => execute(c, userId)); const { checks, pass } = judge(expsOf(c), r);
   const lastResult: any = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }) }; const said = { id: c.id, name: c.name, pass, ...(r.error && { error: r.error }), ...lastResult };
   if (rehearsing()) return said;   // steps were left out: no result that a request may count
-  const beside: Record<string, Beside> = {};
+  const beside: Record<string, Beside> = {}, ranAs = { ...(parts && { parts }), app: PROGRAM_VERSION };
   if (live) { const row = { ...c, ...(await prisma.testCase.findUnique({ where: { id: c.id }, select: { lastStatus: true, lastResult: true } })) }; const { key, kept } = await live.sends() ? await standing(row, live) : await runThere(row, live, userId); if (kept) beside[key] = kept; }
   await keepResult(c, (was, status) => {
     const { [marks ? contentKey(marks) : '']: _same, ...there } = (was?.[BESIDE] || {}) as Record<string, Beside>;   // this run says how it comes out on that now
     const before = waits!.any && status === 'PASS' && was?.ranOn ? contentKey(was.ranOn) : ''; if (before && !there[before]?.pass && !(marks && before === contentKey(marks))) there[before] = { at: was.at, pass: true, checks: [], last: true };
-    return { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: { ...lastResult, ...besides({ [BESIDE]: there }, beside) } };
+    return { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: { ...lastResult, ...besides({ [BESIDE]: there }, beside), ...ranAs }, ...(pass && { lastPass: { at: lastResult.at, input: markOf(c.input ?? null), expectations: expsOf(c), ...ranAs } }) };
   });
   return said;
 }

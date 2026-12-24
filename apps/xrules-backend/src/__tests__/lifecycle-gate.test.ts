@@ -11,6 +11,7 @@ const WS = 'ws1', P = 'p1';
 let settings: any = {}; let cases: any[] = []; let ofProduct: any[] = []; let topicId: string | null = null; let stages = [{ name: 'Decide', items: ['r1'] }]; let definition: any = { rules: [1] };
 const me = { userId: 'u1', email: 'owner@x', tenant: { id: WS, slug: 'demo', role: 'OWNER' } } as any;
 const fake: Record<string, any> = {
+  projectFreeze: { findUnique: async () => null },
   workspace: { findMany: async () => [], findUnique: async () => ({ id: WS, slug: 'demo', settings }) , update: async () => ({}) },
   workspaceMember: { findFirst: async () => ({ workspaceId: WS, userId: 'u1', role: 'OWNER' }) },
   user: { findUnique: async () => ({ id: 'u1', isSystemAdmin: false }) },

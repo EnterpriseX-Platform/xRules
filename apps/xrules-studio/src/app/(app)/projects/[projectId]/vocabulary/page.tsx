@@ -11,6 +11,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import { ImportTerms } from '@/components/vocab/ImportTerms';
 import { wordName } from '@/lib/terms';
 import { ReasonCodes } from '@/components/vocab/ReasonCodes';
+import { SegmentList } from '@/components/segments/Segments';
 import { ValueSets } from '@/components/vocab/ValueSets';
 import { AggregateWord } from '@/components/vocab/AggregateWord';
 import { PAGE, Pager } from '@/components/vocab/Pager';
@@ -23,7 +24,7 @@ import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
 import { useSentAgain } from '@/components/vocab/SentAgain';
 
-const TABS = [{ key: '', label: 'Data' }, { key: 'values', label: 'Lists of values' }, { key: 'reasons', label: 'Reasons' }, { key: 'write', label: 'Write rules', dev: true }, { key: 'cowork', label: 'Rule Cowork', dev: true }];
+const TABS = [{ key: '', label: 'Data' }, { key: 'values', label: 'Lists of values' }, { key: 'reasons', label: 'Reasons' }, { key: 'segments', label: 'Segments' }, { key: 'write', label: 'Write rules', dev: true }, { key: 'cowork', label: 'Rule Cowork', dev: true }];
 
 export default function VocabularyPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -39,6 +40,7 @@ export default function VocabularyPage() {
       {tab.key === '' && <Terms projectId={projectId} head={head} />}
       {tab.key === 'values' && <ValueSets projectId={projectId} head={head} />}
       {tab.key === 'reasons' && <ReasonCodes projectId={projectId} head={head} />}
+      {tab.key === 'segments' && <SegmentList projectId={projectId} head={head} />}
       {tab.key === 'write' && <Writer projectId={projectId} head={head} />}
       {tab.key === 'cowork' && <Cowork projectId={projectId} head={head} />}
     </div>

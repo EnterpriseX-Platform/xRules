@@ -286,7 +286,7 @@ const expectations = (e: Record<string, any>) => Object.entries(e).map(([path, v
 export async function start(data: { projectId: string; template?: string; description?: string; name?: string }, user: AuthUser) {
   // money words take the organization's currency (Organization settings › General), none when not set
   const cur = await (async () => { try { const pr = await prisma.project.findFirst({ where: { OR: [{ id: data.projectId }, { slug: data.projectId }] }, select: { workspace: { select: { settings: true } } } }); return String((pr?.workspace?.settings as any)?.currency || ''); } catch { return ''; } })();
-  const p = await assertEdit(data.projectId, user, 'products');
+  const p = await assertEdit(data.projectId, user, 'products'); await (await import('../services/freeze.js')).assertNotFrozen(p.id, user);
   const key = data.template || match(data.description || '');
   const tpl = TEMPLATES.find(t => t.key === key); if (!tpl) throw new ValidationError('Unknown template');
   const { upsertTerm } = await import('./vocabulary.js');

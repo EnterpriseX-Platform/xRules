@@ -4,6 +4,7 @@ import { ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from './_access.js';
 import { assertTeam, getConfig, type Area } from './access.service.js';
 import { assertEditable } from './lock.js';
+import { assertNotFrozen } from './freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 /** Where rules are written. */
@@ -19,10 +20,11 @@ export async function assertEditAny(projectId: string, user: AuthUser, areas: Ar
   throw why;
 }
 
-/** Asked before a job that writes several things: may this person change this rule now (the right on it, nobody else's lock, no open approval)?
+/** Asked before a job that writes several things: may this person change this rule now (the right on it, nobody else's lock, no open approval, no freeze)?
  *  updateRule asks the same, but by then the first half of the job would be written. */
-export async function assertRuleChange(r: { id: string; locked?: boolean; lockedById?: string | null; reviewState?: string | null }, user: AuthUser) {
+export async function assertRuleChange(r: { id: string; projectId: string; locked?: boolean; lockedById?: string | null; reviewState?: string | null }, user: AuthUser) {
   await assertEditItem('rule', r.id, user);
   if (r.locked && r.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   assertEditable(r, 'This rule');
+  await assertNotFrozen(r.projectId, user);
 }
