@@ -64,6 +64,9 @@ test('the mark changes with what can change an answer, and with nothing else', a
   db('workspace').find(w => w.id === 'ws1').settings = { requireApproval: false }; await moved('approval is off: every edit is live');
   db('productSetting').push({ id: 's1', projectId: 'p1', name: 'floor', values: { Gold: 1 }, tunable: true, deletedAt: null }); await moved('a setting'); db('productSetting')[0].values = { Gold: 2 }; await moved('its value');
   db('reasonCode').push({ id: 'rc1', projectId: 'p1', code: 'R1', text: 'Too low', outcome: 'Decline', result: null, priority: 1, deletedAt: null }); await moved('a reason');
+  const limit = (effect: string) => ({ name: 'Highest line', when: 'line > 500000', effect, reason: { code: 'R1', text: 'Too low', outcome: 'Decline', result: null, priority: 1 }, reads: { words: ['line'], types: { line: 'number' }, blanks: [] }, startsAt: null, retired: false });
+  db('decisionLimit').push({ id: 'l1', projectId: 'p1', topicId: null, live: limit('record'), draft: null, deletedAt: null }); assert.equal(await mark(), was, 'a limit that is only recorded changes no answer');
+  db('decisionLimit')[0].live = limit('enforce'); await moved('an enforced limit');
 });
 test('the mark follows what a step calls: a rule, a data set and a model', async () => {
   product(); const graph = { nodes: [{ id: 'i', type: 'input' }, { id: 'c', type: 'ruleCall', data: { ruleSlug: 'p2/far' } }, { id: 'l', type: 'lookup', data: { dataset: 'rates' } }, { id: 'm', type: 'model', data: { model: 'pd' } }], edges: [] };

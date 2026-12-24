@@ -14,6 +14,8 @@ import { prisma } from '../config/database.js';
 import { stable } from '../services/live-version.js';
 import { zoneOf } from './decision-day.js';
 import { callsIn, callsKnown, graphOf, productsIn, type Body } from './live-use.js';
+import { limitsFor } from './limits.js';
+import { enforcedMark } from './limits-run.js';
 import { liveContent, readsWith, settingRows } from './product-live.js';
 import { answersFor, markOf } from './ran-on.js';
 import { resolveRef } from './scope.js';
@@ -51,9 +53,8 @@ async function anyRule(projectId: string): Promise<string[]> {
   const newest = new Map<string, typeof versions[number]>(); for (const v of versions) if (v.version > (newest.get(v.ruleId)?.version ?? -1)) newest.set(v.ruleId, v);
   return inOrder(rules.map(r => { const v = newest.get(r.id); return [r.id, r.slug, r.alias ?? null, String(r.status) === 'ARCHIVED', v ? [v.id, v.readsAt ? +new Date(v.readsAt) : 0] : +new Date(r.updatedAt)]; }));
 }
-/** The limits that change an answer after its last step. There are none yet: whoever adds them gives their mark here, else an answer from before a
- *  limit still counts for the product with it. */
-const limitsPart = async (_t: Topic): Promise<any[]> => [];
+/** The limits that change an answer after its last step: without them an answer from before a limit would still count for the product with it. */
+const limitsPart = async (t: Topic): Promise<any[]> => enforcedMark(await limitsFor(t.projectId, t.id));
 /** The mark of a product. plan: what callers get, as servedPlan gives it. asked: the products that led here, which are not gone into again. */
 export async function answerKey(t: Topic, plan: ServedPlan, asked: Set<string> = new Set()): Promise<string> {
   asked.add(t.id); const parts: any[] = [...planParts(plan)], steps = await stepsOf(t, plan), queue = [...steps], bodies: Body[] = [], seen = new Set(steps.map(b => `${b.kind}:${b.id}`)), found = new Set<string>(); const others: any[] = [];
