@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/webhook-rules.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hookRuleIds, mayManageHook } from './webhook-rules';
+import { deliveryWord, hookRuleIds, mayManageHook } from './webhook-rules';
 
 test('a webhook is changed by an administrator, or by who may change all its rules', () => {
   const mine = new Set(['a', 'b']);
@@ -12,4 +12,7 @@ test('a webhook is changed by an administrator, or by who may change all its rul
 });
 test('no rule chosen is never sent as all rules', () => {
   assert.deepEqual(hookRuleIds(true, ['a']), []); assert.deepEqual(hookRuleIds(false, ['a']), ['a']); assert.equal(hookRuleIds(false, []), null);
+});
+test('how a delivery went, in words', () => {
+  assert.deepEqual(['SENT', 'WAITING', 'FAILED'].map(status => deliveryWord({ status }).word), ['Received', 'Will be tried again', 'Not received']);
 });
