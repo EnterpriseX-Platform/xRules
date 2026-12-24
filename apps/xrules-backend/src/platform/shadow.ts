@@ -371,6 +371,7 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
   const reads = await readsIn(t.id, t.projectId, [...new Set(xs.flatMap(x => pathsOf(x.input)))]); const kept = new Set<string>();
   // a case is run on any later day: it carries the day of the decision, unless the request or the product names one
   const { decisionDateIn } = await import('../services/table-eval.js'); const zone = await zoneOf(t.projectId); const own = (await prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }))?.settings as any; const fixed = own?.decisionDate || own?.decisionDateField;
+  if (own?.decisionDateField) reads.paths.add(pathOf(own.decisionDateField));   // no rule may read it, the product does: hidden, there is no day to decide for
   const inputOf = (x: typeof xs[number]) => ({ ...hide(x.input, reads, kept), ...(!fixed && !decisionDateIn(x.input) && { _decisionDate: dayOf(x.at, zone).toISOString().slice(0, 10) }) });
   // where both gave the same, or a person said so, our own answer is what is expected; else the old one in our words
   const expected = (x: typeof xs[number]) => Object.fromEntries(Object.entries(leaves(x.theirs)).flatMap(([field, old]) => {

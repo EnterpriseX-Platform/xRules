@@ -141,6 +141,11 @@ test('a label, a message or a note that holds the word is no rule that reads the
   assert.deepEqual((await kept('DECISION_TABLE', { ...table([]), outputs: [{ name: 'product_name' }] }, who, { answer: { product_name: 'Gold' }, ours: { product_name: 'Gold' } })).expected, ['product_name']);
 });
 
+test('the field the product reads its decision date from stays, though no rule reads it', async () => {
+  const who = { mobile_date: '2025-02-01', name: 'Ann' }; const day = (settings: any) => kept('DECISION_TABLE', table([]), who, { also: () => { db('topic')[0].settings = settings; } });
+  assert.deepEqual(await day({ decisionDateField: 'mobile_date' }), { input: { mobile_date: '2025-02-01', name: X }, kept: ['mobile_date'], expected: ['ok'] }); assert.deepEqual((await day({})).input, { mobile_date: X, name: X });
+});
+
 test('a field stays where a rule reads it, in whatever way', async () => {
   const who = { name: 'Ann', phone: '08', email: 'a@x', address: { city: 'BKK', street: 'Rama 4' }, contacts: [{ name: 'Bob', phone: '09', age: 5 }] }; const stays = async (type: string, d: any, rule?: any) => (await kept(type, d, who, { rule })).kept;
   assert.deepEqual(await stays('DECISION_TABLE', table([{ inputs: ['x'], outputs: ['name'], more: [{ name: 'address.city', cell: 'BKK' }], or: [{ when: { phone: '!NULL' } }] }])), ['address.city', 'name', 'phone']);
