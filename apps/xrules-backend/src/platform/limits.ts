@@ -129,8 +129,12 @@ export async function create(d: LimitInput & { projectId?: any; topicId?: any },
   await log(l, user, 'limit.create', { name: content.name, after: said(content) });
   return one(l.id, user, warnings);
 }
-export async function update(id: string, d: LimitInput, user: AuthUser) {
-  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); await assertNotFrozen(l.projectId, user);
+/** It stays where it was made: another project or product that is sent along is refused, or the sender would believe that it moved. */
+function assertSamePlace(l: { projectId: string; topicId: string | null }, d: { projectId?: any; topicId?: any }) {
+  if ((d.projectId !== undefined && String(d.projectId) !== l.projectId) || (d.topicId !== undefined && (d.topicId ? String(d.topicId) : null) !== l.topicId)) throw new ValidationError('A limit cannot be moved to another product or project: add a new one there and end this one');
+}
+export async function update(id: string, d: LimitInput & { projectId?: any; topicId?: any }, user: AuthUser) {
+  const l = await load(id, user); await assertWrites(l, user); assertSamePlace(l, d || {}); await assertFree(l); await assertNotFrozen(l.projectId, user);
   const was = (l.draft || l.live) as unknown as LimitContent | null; const { content, warnings } = await contentOf(l, was, d || {}, user); assertNoGap(l.live, content);
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { draft: json(content) } });
   await log(l, user, 'limit.update', { name: content.name, before: said(was), after: said(content) });

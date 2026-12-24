@@ -4,6 +4,7 @@
 import { Script } from 'node:vm';
 import { readExpression, type Read } from './sandbox-expr.js';
 import { runInProcess } from './sandbox-pool.js';
+import { AppError } from '../utils/errors.js';
 import { assertRuns } from './script-language.js';
 
 export { readExpression };
@@ -32,12 +33,17 @@ export function runScripting(def: ScriptingDefinition, input: any, ruleVariables
   if (!def?.source) throw new Error('Scripting rule has no source');
   assertRuns(def);
   const ms = Number(def.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  // only the text of an error reaches the script; when it ends the script, the caller gets the error itself (its code, the steps that failed)
+  // the text and the code of an error reach the script; when it ends the script, the caller gets the error itself (its code, the steps that failed)
   const refused = new Map<string, any>();
   return runInProcess(String(def.source), input, ruleVariables || {}, ms > 0 ? Math.min(Math.ceil(ms), MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS, async (slugOrId, payload) => {
     if (!solveResolver) throw new Error('DR.solve() not available — solve resolver not registered');
     return solveResolver(slugOrId, payload, opts).catch(e => { refused.set(String(e?.message ?? e), e); throw e; });
-  }, opts?.projectId).catch(e => { throw refused.get(String(e?.message)) ?? e; });
+  }, opts?.projectId).catch(e => {
+    const whole = refused.get(String(e?.message)); if (whole) throw whole;
+    // caught, said in other words and thrown again: the same refusal
+    const same = [...refused.values()].find(x => x instanceof AppError && x.code === e?.code);
+    throw same ? new AppError(same.code, String(e.message), same.statusCode, same.details) : e;
+  });
 }
 
 // Evaluate a single expression that returns a value. Used by Transform nodes in flows and Formula rules.

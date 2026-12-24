@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { AppError } from '../utils/errors.js';
 
+type Made = { changes: any[]; skipped: any[] };
 type Asked = { id: string; createdAt: Date; snapshot: unknown };
 const day = (r: Asked) => +new Date((r.snapshot as any)?.effectiveAt || 0) || 0;
 /** Not carried out yet, and due: the earliest date first, and of the same date the one asked for first, so that the later one stands. */
@@ -25,8 +26,9 @@ export async function writeValue(c: { settingId: string; product: string; to: an
  * Makes the changes of one approved request: all of them or, when one fails, none. Every copy of the server looks for due changes, so
  * the request is held until it is done and read again once it is free: null when another copy made it, or when it is no longer approved.
  * Without that a slower copy would write an older value over the one a later request has put there since.
+ * `entry` makes the entry of the change history: it is written with the change, so that neither is there without the other.
  */
-export async function carryOutDue(id: string): Promise<{ changes: any[]; skipped: any[] } | null> {
+export async function carryOutDue(id: string, entry?: ((made: Made) => Prisma.AuditLogUncheckedCreateInput) | null): Promise<Made | null> {
   return prisma.$transaction(async tx => {
     const { count } = await tx.reviewRequest.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'APPROVED' } }); if (!count) return null;   // writing the row holds it
     const s: any = (await tx.reviewRequest.findUnique({ where: { id }, select: { snapshot: true } }))?.snapshot || {}; if (s.applied) return null;
@@ -34,6 +36,7 @@ export async function carryOutDue(id: string): Promise<{ changes: any[]; skipped
     for (const c of s.changes || []) (!newer.has(cell(c)) && (await writeValue(c, tx)) ? changes : skipped).push(c);
     // a setting that is gone, or got a newer value while this one waited: what was not changed is said
     await tx.reviewRequest.update({ where: { id }, data: { snapshot: { ...s, applied: true, appliedAt: new Date().toISOString(), ...(skipped.length && { skipped }) } } });
+    if (entry) await tx.auditLog.create({ data: entry({ changes, skipped }) });
     return { changes, skipped };
   });
 }

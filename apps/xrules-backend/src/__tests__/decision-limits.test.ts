@@ -8,6 +8,7 @@ import { prisma } from '../config/database.js';
 import * as gov from '../services/governance.service.js';
 import * as limits from '../platform/limits.js';
 import { compileTopic, runTopic } from '../platform/topic-run.js';
+import { aggregateSlice } from '../platform/sim-agg.js';
 import { recordDecision } from '../platform/decision-record.js';
 import { ranOn } from '../platform/ran-on.js';
 import { forgetEnvironments } from '../platform/units.js';
@@ -55,6 +56,11 @@ test('a change waits while the approved limit goes on, and can be taken back', a
   const id = await live(enforce()); const l = await limits.update(id, { when: 'DSR > 0.9' }, P.cp); assert.equal(l.state, 'Live with changes'); assert.equal((await served()).output.outcome, 'Decline');
   assert.equal((await limits.discard(id, P.cp)).state, 'Live'); assert.equal(row(id).live.when, 'DSR > 0.6'); await assert.rejects(limits.discard(id, P.cp), refused(400, /no change/)); await assert.rejects(limits.submit(id, undefined, P.cp), refused(400, /nothing to approve/));
   await limits.update(id, { when: 'DSR > 0.9' }, P.cp); const s: any = await limits.submit(id, undefined, P.cp); await gov.decide(s.reviewId, 'APPROVED', undefined, P.pa); assert.equal((await served()).output.outcome, 'Approve'); assert.equal(row(id).version, 2);
+});
+test('a change does not move a limit: another product or project is refused, its own may be sent along', async () => {
+  const l = await limits.create(enforce(), P.cp); const before = structuredClone(row(l.id));
+  for (const d of [{ topicId: 't2' }, { topicId: null }, { topicId: '' }, { projectId: 'p2' }, { projectId: 'p2', topicId: 't9' }]) await assert.rejects(limits.update(l.id, { ...d, when: 'DSR > 0.9' }, P.cp), refused(400, /cannot be moved/));
+  assert.deepEqual(row(l.id), before); assert.equal((await limits.update(l.id, { projectId: 'p1', topicId: 't1', when: 'DSR > 0.9' }, P.cp)).draft.when, 'DSR > 0.9');
 });
 test('whoever wrote it does not approve it, whoever sent it', async () => {
   const l = await limits.create(enforce(), P.both); const s: any = await limits.submit(l.id, undefined, P.cp);
@@ -133,7 +139,12 @@ test('the approver reads what the limit would have done lately, counted by the s
 test('an enforced limit that cannot be worked out gives no decision, and names the limit', async () => {
   const id = await live(enforce()); row(id).live = { ...row(id).live, when: '"high"' };
   await assert.rejects(served(), (e: any) => { assert.equal(e.code, 'STEP_FAILED'); assert.match(e.message, /step "Limits" failed \(the limit "Highest DSR" can't be worked out/); return true; });
-  row(id).live = { ...row(id).live, effect: 'record' }; assert.equal((await served()).output.outcome, 'Approve');
+  // the rows of a simulation or a batch of a draft too, as the engine does; the Studio shows it in the trace of one case
+  await assert.rejects((await compileTopic('t1')).decide(OVER), (e: any) => e.code === 'STEP_FAILED' && e.trace.length > 1);
+  const spec: any = { approve: ['Approve'], segments: [], mask: [], samplesPerSlice: 5 }; const c = await compileTopic('t1'); const { agg } = await aggregateSlice(spec, c, await compileTopic('t1', { limits: [] }), [OVER, UNDER], 0);
+  assert.deepEqual([agg.v[0].errors, agg.v[0].outcomes, agg.v[0].approved, agg.v[1].errors, agg.v[1].approved], [2, { '(error)': 2 }, 0, 0, 2]);
+  assert.match((await runTopic('t1', OVER)).trace.at(-1).error, /can't be worked out/);
+  row(id).live = { ...row(id).live, effect: 'record' }; assert.equal((await served()).output.outcome, 'Approve'); assert.equal((await (await compileTopic('t1')).decide(OVER)).output.outcome, 'Approve');
 });
 test('the record of the decision names the limits and keeps every step', async () => {
   const noted = await live(enforce({ name: 'Noted', effect: 'record', reasonCode: null, when: 'DSR > 0.5' })), id = await live(enforce());

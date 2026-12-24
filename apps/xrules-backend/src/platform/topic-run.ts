@@ -99,8 +99,8 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
 }
 
 /** Fail closed: a decision with a failed step is not given, because the step could have declined or cut the amount. */
-function assertDecided(trace: any[], topicId: string, release: any) {
-  const failed = failedSteps(trace);
+function assertDecided(judged: any[], topicId: string, release: any, trace = judged) {
+  const failed = failedSteps(judged);
   if (failed.length) throw new StepFailedError(failed, trace, topicId, release);
 }
 
@@ -125,7 +125,8 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
       const [prep, day] = await Promise.all([prepFor(product), dayFor(t.projectId, input, set, { day: opts.day, asOf })]);
       const res = await inMode(plan ? 'served' : 'draft', () => onDay(day, () => execSteps(prep, input, set, o)));
-      if (plan) assertDecided(res.trace, t.id, release);
+      // of a draft a failed step shows in the trace, and only a limit without an answer takes the decision away: the engine does the same
+      assertDecided(plan ? res.trace : res.trace.filter((x: any) => x.id === 'limits'), t.id, release, res.trace);
       return res;
     },
   };

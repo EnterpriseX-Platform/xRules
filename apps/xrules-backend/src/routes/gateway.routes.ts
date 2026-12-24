@@ -8,7 +8,7 @@ import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { runArtifact, newRequestId } from '../platform/runner.js';
 import { runBatch } from '../platform/bulk.js';
-import { callerText, REFUSALS } from '../platform/served.js';
+import { callerText, OWN_STATUS, REFUSALS } from '../platform/served.js';
 import { servingPin } from '../platform/units.js';
 import { fitterOf, notInShape, type Fitter } from '../platform/body-contract.js';
 import { allow, overLimit, RATE_LIMITED, tellLimit } from '../middleware/rateLimit.js';
@@ -134,7 +134,7 @@ export const handler = async (req: Request, res: Response, next: any) => {
     res.status(status).json(body);
   } catch (e: any) {
     console.error('[Gateway]', requestId, e);
-    err(res, 500, REFUSALS.has(e?.code) ? e.code : 'INTERNAL_ERROR', callerText(e) || 'Gateway error', { requestId });
+    err(res, OWN_STATUS[e?.code] ?? 500, REFUSALS.has(e?.code) ? e.code : 'INTERNAL_ERROR', callerText(e) || 'Gateway error', { requestId });
   }
 };
 r.all('/:tenant/:base/:ver/*', handler);

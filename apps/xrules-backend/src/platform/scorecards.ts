@@ -242,18 +242,20 @@ export async function impact(id: string, data: { topicId: string; version?: numb
   const defOf = (b: any) => lib.materialize(ref.type, b, r.mode === 'extend' ? r.diff : undefined, product).definition;
   const { runTopic } = await import('./topic-run.js');
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: data.topicId }, orderBy: { createdAt: 'asc' } });
-  const c = C(it)!; const rows: any[] = [];
+  const c = C(it)!; const rows: any[] = []; const { openTo } = await import('./decision-cases.js'); const open = await openTo(cases, user); let seen = 0;
   let approvedOld = 0, approvedNew = 0;
   const approved = (o: any) => /^approve/i.test(String(o?.outcome ?? o?.FinalDecision ?? ''));
   for (const k of cases) {
     const a = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(from) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
     const b = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(to) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
-    if (approved(a.output)) approvedOld++; if (approved(b.output)) approvedNew++;
     const sa = a.output?.[c.outputs.score], sb = b.output?.[c.outputs.score];
     const changed = JSON.stringify([a.output?.outcome, a.output?.[c.outputs.band || '']]) !== JSON.stringify([b.output?.outcome, b.output?.[c.outputs.band || '']]);
+    // a recorded decision this person may not read: that it changes, not what it got; the figures are of the others
+    if (!open(k)) { rows.push({ id: k.id, name: k.name, inputHidden: true, changed }); continue; }
+    seen++; if (approved(a.output)) approvedOld++; if (approved(b.output)) approvedNew++;
     rows.push({ id: k.id, name: k.name, scoreBefore: sa, scoreAfter: sb, bandBefore: a.output?.[c.outputs.band || ''], bandAfter: b.output?.[c.outputs.band || ''], outcomeBefore: a.output?.outcome, outcomeAfter: b.output?.outcome, changed });
   }
-  return { scorecard: c.code, from: from.version, to: to.version, total: rows.length, approvalBefore: rows.length ? approvedOld / rows.length : null, approvalAfter: rows.length ? approvedNew / rows.length : null,
+  return { scorecard: c.code, from: from.version, to: to.version, total: rows.length, hidden: rows.length - seen, approvalBefore: seen ? approvedOld / seen : null, approvalAfter: seen ? approvedNew / seen : null,
     changed: rows.filter(x => x.changed).length, rows, notPerformed: [...left] };
 }
 

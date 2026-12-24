@@ -46,6 +46,8 @@ export function callerText(e: any): string {
 
 /** Codes a caller can act on: they go out as they are, with the steps; anything else is a FLOW_ERROR. */
 export const REFUSALS = new Set(['STEP_FAILED', 'NOT_PUBLISHED', 'CALL_LOOP', 'CALL_TOO_DEEP', 'UNKNOWN_REFERENCE', 'EMPTY_KEY', 'NO_DECISION_DATE', 'NOT_IN_FORCE']);
+/** Refusals that have their own status on a published API too, as when the product, rule or flow is called by its name. The others are a 500 there, as before. */
+export const OWN_STATUS: Record<string, number> = { NO_DECISION_DATE: 422, NOT_IN_FORCE: 409 };
 
 // a line that has no result name works nothing out that another step could read: shown in the editor, not a failed decision
 const NAMELESS = /has a (formula|table) but no result name/;

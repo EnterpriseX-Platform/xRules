@@ -22,7 +22,7 @@ const EVENTS = [
   { id: 'rule.archived',     label: 'A rule was archived' },
   { id: 'job.completed',     label: 'A job completed' },
   { id: 'job.failed',        label: 'A job failed' },
-  { id: 'monitoring.alert',  label: 'A decision alert started or ended' },
+  { id: 'monitoring.alert',  label: 'A decision alert started or ended, or a unit did not go live as planned or was rolled back by its checks' },
 ];
 const eventLabel = (id: string) => EVENTS.find(e => e.id === id)?.label || id;
 /** "A call succeeded, a job failed" */

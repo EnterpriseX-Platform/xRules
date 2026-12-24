@@ -71,6 +71,12 @@ export async function rotateApiKey(id: string, data: { overlapDays?: unknown; ex
   return { ...keys.shownOnce(k, made.key), replaces: { id: old.id, prefix: old.prefix, endsAt: iso(endsAt) } };
 }
 
+/** The keys that took the place of these and are still there. One whose new key was deleted counts as not replaced: it can be replaced again. */
+export async function newKeysOf(workspaceId: string, ks: { replacedById?: string | null }[]): Promise<Set<string>> {
+  const ids = ks.map(k => k.replacedById).filter((x): x is string => !!x); if (!ids.length) return new Set();
+  return new Set((await prisma.apiKey.findMany({ where: { workspaceId, id: { in: ids } }, select: { id: true } })).map(k => k.id));
+}
+
 /** Did this key take the place of that one, straight or by way of others? Then it reads back the decisions the old one made. */
 export async function tookPlaceOf(oldId: string | null, k: { keyId: string; workspaceId: string }): Promise<boolean> {
   for (let id = oldId, i = 0; id && i < 10; i++) {
@@ -86,6 +92,7 @@ export async function tookPlaceOf(oldId: string | null, k: { keyId: string; work
  */
 export async function endingKeys(workspaceId: string, days: number, now = Date.now()): Promise<string[]> {
   const ks = await prisma.apiKey.findMany({ where: { workspaceId, active: true, expiresAt: { not: null, gt: new Date(now), lte: new Date(now + days * DAY) } } });
-  return ks.filter(k => !k.replacedById || (k.lastUsedAt && +k.lastUsedAt > now - DAY))
-    .map(k => `${k.name} expires ${k.expiresAt!.toISOString().slice(0, 10)}${k.replacedById ? ' (replaced, still in use)' : ''}`);
+  const there = await newKeysOf(workspaceId, ks); const replaced = (k: { replacedById: string | null }) => !!k.replacedById && there.has(k.replacedById);
+  return ks.filter(k => !replaced(k) || (k.lastUsedAt && +k.lastUsedAt > now - DAY))
+    .map(k => `${k.name} expires ${k.expiresAt!.toISOString().slice(0, 10)}${replaced(k) ? ' (replaced, still in use)' : ''}`);
 }

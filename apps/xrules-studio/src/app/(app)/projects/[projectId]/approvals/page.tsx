@@ -20,6 +20,7 @@ import { GroupedList, type GLColumn } from '@/components/ui/GroupedList';
 import { Empty, PassCount, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { ReleaseChanges } from '../releases/MovePanel';
+import { checked } from '../releases/Moves';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { ChangedLines, changesInAll, type ChangedPart } from '@/components/review/ChangedLines';
 import { changeOf, listedRows, productChange, rollbackList, type Content } from '@/components/review/changes';
@@ -230,6 +231,8 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const say = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any[]>(`/platform/reviews/${r.id}/comments`, { text: note }), onSuccess: (l: any) => { setNote(''); qc.setQueryData(['review-comments', r.id], l); } });
 
   const sim = r.evidence?.simulation; const evCases: any[] | null = Array.isArray(r.evidence?.cases) ? r.evidence.cases : Array.isArray(r.evidence?.topics) ? r.evidence.topics : null;
+  // what the stage asked for and how it stood when the request was made, in the words the move has afterwards
+  const passed = checked(r.evidence?.checks);
   const effect = r.evidence?.error || r.evidence?.cases?.error;
   const failed = (decide.data as any)?.publishError; const busy = decide.isPending || signOff.isPending || withdraw.isPending;
   const err = decide.error ? msg(decide.error) : failed ? `Approved, but it did not take effect: ${failed}` : signOff.error || withdraw.error ? msg(signOff.error || withdraw.error) : null;
@@ -247,6 +250,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         <section><H3>Why</H3>{r.note ? <div className="whitespace-pre-wrap break-words">{r.note}</div> : <div className="text-[#525252]">No reason was given</div>}</section>
         <section><H3>Checks</H3>
           <div className="space-y-2">
+            {passed && <div data-testid="go-live-checks" className="break-words">{passed}<div className="text-[#525252]">{fmtTime(r.evidence.checks.at || r.createdAt)}</div></div>}
             {stands ? <>
               <div className="text-[#525252]">{running ? 'Running the test cases of the product on this change' : <PassCount pass={count.passed} total={count.total} suffix="test cases of the product pass" />}</div>
               {!running && count.passed < count.total && <div><Link href={`/p/${r.projectId}/topics/${stands.id}?step=cases`} className={link}>Open the test cases</Link></div>}
@@ -316,7 +320,7 @@ function PromotedRelease({ r }: { r: any }) {
   const { data: rels } = useQuery({ queryKey: ['releases', r.projectId], queryFn: () => releasesApi.list(r.projectId) });
   const by = (id?: string | null) => (rels as any[] | undefined)?.find(x => x.id === id); const to = by(r.targetId); const s = r.snapshot || {}; const t = r.evidence?.tests;
   return <div className="bg-white border border-[#e0e0e0] p-4 text-[14px] space-y-4">
-    <div>{s.release || 'The release'} goes to {s.stage || 'the next stage'}{s.fromName ? ` in place of ${s.fromName}` : ''}.{t && <span className="text-[#525252]"> {t.passed} of {t.total} test cases passed when it was asked.</span>}</div>
+    <div>{s.release || 'The release'} goes to {s.stage || 'the next stage'}{s.fromName ? ` in place of ${s.fromName}` : ''}.{t && !r.evidence.checks && <span className="text-[#525252]"> {t.passed} of {t.total} test cases passed when it was asked.</span>}</div>
     {to ? <ReleaseChanges title={`What changes in ${s.stage || 'the stage'}`} from={by(s.from)} to={to} none="The first release there" /> : rels ? <div className="text-[#525252]">The release cannot be found any more</div> : <div className="h-8 bg-[#f4f4f4]" aria-busy="true" />}
   </div>;
 }

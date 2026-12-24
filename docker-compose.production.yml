@@ -33,8 +33,15 @@ x-backend-environment: &backend-environment
   NODE_ENV: production
   # what kind of place this is: names that start with "prod" make the Studio read-only
   XRULES_ENV: ${XRULES_ENV:-UAT}
+  # one clock for both: the day a decision is made for, and the times people read and type
   TZ: ${XRULES_TZ:-UTC}
-  DISPLAY_TZ: ${XRULES_TZ:-Asia/Bangkok}
+  DISPLAY_TZ: ${XRULES_TZ:-UTC}
+  # connections to the databases that flows read and write; empty = 10 for each, and a wait of 10 seconds
+  XRULES_DB_POOL_MAX: ${XRULES_DB_POOL_MAX:-}
+  XRULES_DB_POOL_WAIT_MS: ${XRULES_DB_POOL_WAIT_MS:-}
+  # off = answer calls only, no background work
+  XRULES_BACKGROUND: ${XRULES_BACKGROUND:-}
+  XRULES_LOKI_URL: ${XRULES_LOKI_URL:-}
   ENGINE_HUB_URL: http://engine:50051
   XRULES_ML_URL: http://ml:4600
   XRULES_PUBLIC_URL: ${PUBLIC_APP_URL:-}

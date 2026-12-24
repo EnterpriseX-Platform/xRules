@@ -8,6 +8,7 @@ import { prisma } from '../config/database.js';
 import * as sh from '../platform/shadow.js';
 import * as gate from '../platform/gate.js';
 import { answerKeyNow } from '../platform/answer-key.js';
+import { forgetZones } from '../platform/decision-day.js';
 import { giver, LIMITS, UNKNOWN } from '../platform/migrate/reconcile.js';
 import { fieldRates, ruleRates } from '../platform/shadow-rates.js';
 
@@ -55,6 +56,15 @@ test('a compared request keeps which answers were compared, who gave ours, and w
 test('a request without an answer compares no result', async () => {
   product(); rule('r3', [], { type: 'SCRIPT', definition: { source: 'throw new Error("no")' } }); db('ruleVersion').at(-1).definition = { source: 'throw new Error("no")' }; db('topic')[0].stages[0].items.push('r3');
   await sh.start('t1', {}, ann()); const r = await sh.record('t1', { input: { Score: 700 }, answer: { Approved: true } }); assert.equal(r.failed, 1); assert.deepEqual([answers()[0].fields, answers()[0].rules, answers()[0].same], [[], {}, false]);
+});
+
+test('the overview says how many requests its tables are made from, and its days are those of the organization', async () => {
+  forgetZones(); db('workspace').find(w => w.id === 'ws1').settings = { timeZone: 'Pacific/Auckland' }; product(); const a = ann(); await sh.start('t1', {}, a);
+  await sh.record('t1', { items: [{ key: 'A', input: { Score: 700 }, answer: { Approved: true } }, { key: 'B', input: { Score: 1 }, answer: { Approved: true } }, { key: 'C', input: { Score: 2 }, answer: { Approved: true } }] });
+  answers()[0].answeredBy = null; Object.assign(answers()[1], { fields: [], rules: {}, answeredBy: null });   // the mark could not be made; kept before the results were
+  const read: any[][] = [], was = Object.getOwnPropertyDescriptor(prisma, '$queryRaw')!; Object.defineProperty(prisma, '$queryRaw', { value: async (_: any, ...values: any[]) => { read.push(values); return []; }, configurable: true });
+  try { assert.equal((await sh.overview('t1', {}, a)).counted, 2); } finally { Object.defineProperty(prisma, '$queryRaw', was); forgetZones(); }
+  assert.equal(read[0][0], 'Pacific/Auckland');
 });
 
 test('the mark changes with what can change an answer, and with nothing else', async () => {

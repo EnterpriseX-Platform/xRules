@@ -4,7 +4,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ForbiddenError, UnauthorizedError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
-import { endOf, iso, keyAudit, maxDays, newEnd } from './apikey-life.js';
+import { endOf, iso, keyAudit, maxDays, newEnd, newKeysOf } from './apikey-life.js';
 
 const KEY_PREFIX = 'xr_live_';
 
@@ -56,6 +56,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     include: { createdBy: { select: { id: true, name: true, email: true } } },
   });
 
+  const there = await newKeysOf(workspace.id, keys);
   const items = keys.map((k: any) => ({
     id: k.id,
     name: k.name,
@@ -67,7 +68,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     systemName: k.systemName,
     expiresAt: k.expiresAt?.toISOString() || null,
     lastUsedAt: k.lastUsedAt?.toISOString() || null,
-    replacedById: k.replacedById || null,
+    replacedById: there.has(k.replacedById) ? k.replacedById : null,
     createdBy: k.createdBy,
     projectIds: k.projectIds,
     createdAt: k.createdAt.toISOString(),

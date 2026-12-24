@@ -1,5 +1,5 @@
 // API Specs: an API has operations (method + path); each operation owns one flow (kind API).
-import { NO_DECISION } from './apiops.service.js';
+import { NO_DAY, NO_DECISION, OUT_OF_DAYS } from './apiops.service.js';
 import { publicOrigin, apiPath } from '../utils/public-url.js';
 import { BOTH_SAID, takesBoth } from '../utils/body-shape.js';
 import { fitterOf, notInShape } from '../platform/body-contract.js';
@@ -240,7 +240,7 @@ export async function openapi(specId: string, origin?: string, user?: AuthUser) 
     paths[p][op.method.toLowerCase()] = {
       summary: op.summary || `${op.method} ${op.path}`, operationId: op.id, parameters: params,
       ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, ...(takesBoth(op.requestSchema) && { description: BOTH_SAID }), content: { 'application/json': { schema: byProduct(op.requestSchema) } } } } : {}),
-      responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' }, 500: { description: NO_DECISION } },
+      responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 409: { description: OUT_OF_DAYS }, 422: { description: NO_DAY }, 429: { description: 'Too many requests' }, 500: { description: NO_DECISION } },
     };
   }
   const post = s.operations.find(o => o.method === 'POST');

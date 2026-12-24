@@ -11,6 +11,8 @@ import { exportBundle } from '../platform/ops.js';
 import { schemasFor } from '../platform/topic-api.js';
 import { suggest } from '../platform/vocabulary.js';
 import * as testing from '../platform/testing.js';
+import * as topics from '../platform/topics.js';
+import * as cards from '../platform/scorecards.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
 const X = '••••'; const at = new Date('2025-03-05T09:10:11.000Z');
@@ -91,6 +93,20 @@ test('a run of many keeps no value of a recorded decision, whoever starts it: in
   const suite = await testing.runSuite('s1', cp); assert.equal(suite.failed, 1); for (const x of [r, entry, suite]) assert.doesNotMatch(said(x), /717|"Approve"|expected/);
   const over = { r1: { lines: [{ name: 'Approved', expr: 'Score >= 100' }] } }; const [byId] = await testing.dryRunTopic('t1', over, 'cp'), [nobody] = await testing.dryRunTopic('t1', over), [byPerson] = await testing.dryRunTopic('t1', over, cp);
   assert.deepEqual([byId.pass, byId.result, nobody.result, byPerson.result.Approved], [true, {}, {}, true]);
+});
+
+test('what a change does: of a recorded decision somebody may not read it says that the answer changes, and no figure gives it away', async () => {
+  const { cp, mk } = people(); rule().definition = { lines: [{ name: 'Limit', expr: 'Score * 10' }] }; decided('d1', { output: { outcome: 'Approve', Limit: 7170 } }); await makeCases({ topicId: 't1', ids: ['d1'] }, cp); const id = only().id;
+  db('testCase').push({ id: 'own', name: 'own', projectId: 'p1', targetType: 'topic', targetId: 't1', input: { Score: 5 }, expectations: [], suiteIds: [], deletedAt: null, createdAt: new Date(), updatedAt: new Date() });
+  db('topicBaseline').push({ id: 'b', topicId: 't1', takenAt: new Date(), takenBy: 'x', rules: { r1: { definition: { lines: [{ name: 'Limit', expr: 'Score * 20' }] } } } });
+  const ask = (by: any) => topics.impact('t1', { lineWord: 'Limit' }, by); const all = await ask(cp), less = await ask(mk);
+  assert.deepEqual([all.hidden, all.before.cases, all.after.totalApprovedLine, all.changed.length], [0, 2, 7220, 2]); assert.equal(all.changed.find((c: any) => c.id === id).after.line, 7170);
+  assert.deepEqual([less.hidden, less.before.cases, less.after.totalApprovedLine, less.after.outcomes], [1, 1, 50, { Approve: 1 }]);
+  assert.deepEqual(less.changed.find((c: any) => c.id === id), { id, name: only().name, inputHidden: true, before: null, after: null, changed: true, why: [] }); assert.doesNotMatch(JSON.stringify(less), /7170|14340|7220/);
+  // a new version of a scorecard says it the same way
+  db('rule').push({ ...structuredClone(rule()), id: 'card', slug: 'card', topicId: null, library: true, status: 'PUBLISHED', definition: { lines: [{ name: 'Limit', expr: 'Score * 20' }] }, outputSchema: { 'x-contract': { code: 'card', inputs: [], outputs: { score: 'Limit' } } } }); rule().libraryRef = { itemId: 'card', pin: 'latest', version: 1, mode: 'use' };
+  const card = async (by: any) => { const r = await cards.impact('card', { topicId: 't1' }, by); return [r.total, r.hidden, r.rows.find((x: any) => x.id === id)]; };
+  assert.equal((await card(cp))[2].scoreAfter, 14340); assert.deepEqual(await card(mk), [2, 1, { id, name: only().name, inputHidden: true, changed: false }]);
 });
 
 test('a check without its values', () => {

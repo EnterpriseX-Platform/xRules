@@ -366,7 +366,7 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   const steps = (tr: any[]) => new Map((tr || []).map((s: any) => [String(s.name), { added: s.added || [], cleared: s.cleared || [], decision: s.decision ?? null, error: s.error || null, output: s.output && typeof s.output === 'object' ? s.output : {} }]));
   const one = (r: any) => ({ out: pick(r.output), steps: steps(r.trace) });
   const fail = (seen: boolean) => (e: any) => ({ out: { outcome: 'Error', line: null, reasons: seen ? String(e?.message || e) : 'Could not run' }, steps: new Map() });   // the message may name a value of the request
-  const rows: any[] = []; const open = await openTo(cases, user);
+  const rows: any[] = [], shut: any[] = []; const open = await openTo(cases, user);
   for (const c of cases) {
     const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail(open(c))), runTopic(id, c.input, { run }).then(one).catch(fail(open(c)))]));
     const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
@@ -381,15 +381,17 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
       why.push({ step: name, raised: diff(y.added, x.added), noLongerRaised: diff(x.added, y.added), cleared: diff(y.cleared, x.cleared), noLongerCleared: diff(x.cleared, y.cleared),
         words, error: y.error || null, inBaseline: b.steps.has(name), now: a.steps.has(name) });
     }
-    rows.push({ id: c.id, name: c.name, before: b.out, after: a.out, changed, why });
+    // a recorded decision this person may not read: that its answer changes, not what it was
+    if (open(c)) rows.push({ id: c.id, name: c.name, before: b.out, after: a.out, changed, why }); else shut.push({ id: c.id, name: c.name, inputHidden: true, before: null, after: null, changed, why });
   }
+  // the figures are of the others only: with them in, the difference would say what a hidden case got
   const sideStats = (k: 'before' | 'after') => {
     const xs = rows.map(r => r[k]); const approved = xs.filter((x: any) => String(x.outcome || '').toLowerCase() === ok);
     const lines = approved.map((x: any) => x.line).filter((v: any) => typeof v === 'number');
     const mix: Record<string, number> = {}; xs.forEach((x: any) => { const o = String(x.outcome ?? 'error'); mix[o] = (mix[o] || 0) + 1; });
-    return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : 0, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
+    return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : null, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
   };
-  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord, notPerformed: [...left] };
+  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: [...rows, ...shut].filter(r => r.changed), hidden: shut.length, lineWord, notPerformed: [...left] };
 }
 
 /** Can this product be submitted: the one check behind the product's single Submit (and the server). */
