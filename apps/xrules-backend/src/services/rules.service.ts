@@ -4,6 +4,7 @@ import { assertDates } from './effective.js';
 import { contentOf, stable, writeLive } from './live-version.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { isCard } from './access.service.js';
+import { assertNotFrozen, onlyLooks } from './freeze.js';
 import { assertViewItem, namesOnly, onlySeen } from './view.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
@@ -108,7 +109,7 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
     where: { id }, include: { project: true },
   });
   if (!rule) throw new NotFoundError('Rule');
-  await assertEditItem('rule', id, user);
+  await assertEditItem('rule', id, user); await assertNotFrozen(rule.projectId, user);
   await (await import('../platform/live-use.js')).assertAliasFree(rule, sanitized);
   const updated = await prisma.rule.update({
     where: { id },
@@ -262,7 +263,7 @@ export async function createRule(data: NewRule, user: AuthUser) {
   if (!data.project_id || !data.name) {
     throw new ValidationError('Project ID and name are required');
   }
-  const project = await assertNewRule(data.project_id, { type: data.type, topicId: data.topic_id }, user);
+  const project = await assertNewRule(data.project_id, { type: data.type, topicId: data.topic_id }, user); await assertNotFrozen(project.id, user);
   await assertOwnPlace(project.id, { topicId: data.topic_id, folderId: data.folder_id }); await assertNotWaiting({ topicIds: [data.topic_id] });
   const rule = await insertRule({ ...data, project_id: project.id }, user);
   await (await import('./governance.service.js')).audit(project.id, user, 'rule.create', 'rule', rule.id, { name: rule.name, type: rule.type });
@@ -341,7 +342,7 @@ export async function updateRule(
     throw new NotFoundError('Rule');
   }
 
-  if (!opts.approved) await assertEditItem('rule', id, user);
+  if (!opts.approved) { await assertEditItem('rule', id, user); if (!onlyLooks(data)) await assertNotFrozen(rule.projectId, user); }
   // a long table is saved by the lines that changed: from here on it is the whole definition, as if it had been sent
   const byLines = !!(data as any).definition_lines, madeFrom = (data as any).definition_lines?.from?.at;
   if ((data as any).definition_lines) {
@@ -427,7 +428,7 @@ export async function deleteRule(id: string, user: AuthUser) {
   }
 
   // for administrators of the project, as before, and in a team only with the right in the rule's area
-  await assertEditItem('rule', id, user, { perm: 'admin' });
+  await assertEditItem('rule', id, user, { perm: 'admin' }); await assertNotFrozen(rule.projectId, user);
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   await (await import('../platform/product-live.js')).assertNotLive(rule.projectId, id, rule.topicId);
   // stamped soft delete: snapshot (rule, versions, cases, links) kept in Deleted items; Undo or an admin restores it
@@ -456,6 +457,7 @@ export async function publishRule(id: string, user: AuthUser, o: { approved?: bo
     const m = await checkMembership(rule.project.workspaceId, user.userId);
     if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
   } else await (await import('../platform/teams.js')).assertPublisher('rule', id, rule.projectId, user);
+  if (!o.approved) await assertNotFrozen(rule.projectId, user);
   assertScriptLanguage(rule.type, rule.definition);
   // an AI rule without a model would only fail when it runs: say so now
   if (rule.type === 'AI_AGENT') {
@@ -526,7 +528,7 @@ async function contentOfVersion(rule: any, version: any) {
 export async function discardDraft(id: string, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id }, include: { project: true } });
   if (!rule) throw new NotFoundError('Rule');
-  await assertEditItem('rule', id, user);
+  await assertEditItem('rule', id, user); await assertNotFrozen(rule.projectId, user);
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
@@ -552,6 +554,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
     throw new NotFoundError('Rule');
   }
   await assertEditItem('rule', id, user, { perm: 'admin' });   // administrators, as before; in a team also the right in the area
+  await assertNotFrozen(rule.projectId, user);
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
 

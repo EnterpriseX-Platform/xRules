@@ -6,6 +6,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { assertEdit, assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
 import { topicArea, type AreaRef } from '../services/access.service.js';
 import { assertViewItem, onlySeen } from '../services/view.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { applyLimits, inForce, isApproval, unplaced, type Limit, type LimitContent, type LimitReason } from './limits-run.js';
 
@@ -122,14 +123,14 @@ function assertNoGap(live: any, next: LimitContent) {
 export async function create(d: LimitInput & { projectId?: any; topicId?: any }, user: AuthUser) {
   const p = await assertProjectAccess(String(d?.projectId || ''), user, 'write'); const topicId = d.topicId ? String(d.topicId) : null;
   if (topicId && !(await prisma.topic.findFirst({ where: { id: topicId, projectId: p.id, deletedAt: null }, select: { id: true } }))) throw new NotFoundError('Product');
-  await assertWrites({ projectId: p.id, topicId }, user);
+  await assertWrites({ projectId: p.id, topicId }, user); await assertNotFrozen(p.id, user);
   const { content, warnings } = await contentOf({ projectId: p.id, topicId }, null, d, user);
   const l = await prisma.decisionLimit.create({ data: { projectId: p.id, topicId, draft: json(content), version: 0, createdById: user.userId, deletedAt: null } });
   await log(l, user, 'limit.create', { name: content.name, after: said(content) });
   return one(l.id, user, warnings);
 }
 export async function update(id: string, d: LimitInput, user: AuthUser) {
-  const l = await load(id, user); await assertWrites(l, user); await assertFree(l);
+  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); await assertNotFrozen(l.projectId, user);
   const was = (l.draft || l.live) as unknown as LimitContent | null; const { content, warnings } = await contentOf(l, was, d || {}, user); assertNoGap(l.live, content);
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { draft: json(content) } });
   await log(l, user, 'limit.update', { name: content.name, before: said(was), after: said(content) });
@@ -137,7 +138,7 @@ export async function update(id: string, d: LimitInput, user: AuthUser) {
 }
 /** One that was never live goes; one that is live ends when somebody approved it. */
 export async function remove(id: string, user: AuthUser): Promise<{ removed: boolean; reviewId?: string; live?: true }> {
-  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); const live = l.live as unknown as LimitContent | null; const name = ((l.draft || l.live) as any)?.name;
+  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); await assertNotFrozen(l.projectId, user); const live = l.live as unknown as LimitContent | null; const name = ((l.draft || l.live) as any)?.name;
   if (!live || live.retired) { await prisma.decisionLimit.update({ where: { id: l.id }, data: { deletedAt: new Date() } }); await log(l, user, 'limit.remove', { name, before: said(l.draft || l.live) }); return { removed: true }; }
   const end: LimitContent = { ...live, retired: true };
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { draft: json(end) } }); await log(l, user, 'limit.update', { name, before: said(l.draft || live), after: said(end) });
@@ -145,7 +146,7 @@ export async function remove(id: string, user: AuthUser): Promise<{ removed: boo
 }
 /** Takes a change back that is not sent, or was sent back: what is live stays. */
 export async function discard(id: string, user: AuthUser) {
-  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); if (!l.live || !l.draft) throw new ValidationError('There is no change to take back');
+  const l = await load(id, user); await assertWrites(l, user); await assertFree(l); await assertNotFrozen(l.projectId, user); if (!l.live || !l.draft) throw new ValidationError('There is no change to take back');
   await prisma.decisionLimit.update({ where: { id: l.id }, data: { draft: Prisma.DbNull } });
   await log(l, user, 'limit.discard', { name: (l.live as any).name, before: said(l.draft), after: said(l.live) });
   return one(l.id, user);
@@ -156,7 +157,7 @@ export async function submit(id: string, note: string | undefined, user: AuthUse
   const g = await governance(); const { assertCan } = await import('../services/access.service.js');
   if (!(await g.reviewRequired(l.projectId))) {
     await assertProjectAccess(l.projectId, user, 'write'); for (const at of await reachedBy(l.id)) await assertCan(user, at.area, 'submit', { ...at, projectId: l.projectId });
-    await putLive(l.id, draft, user, false); return { live: true };
+    await assertNotFrozen(l.projectId, user); await putLive(l.id, draft, user, false); return { live: true };
   }
   await assertFree(l);
   const r = await g.submit({ targetType: 'limit', targetId: l.id, note }, user); return { reviewId: r.id };

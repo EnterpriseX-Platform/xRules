@@ -75,6 +75,8 @@ export async function restore(workspaceId: string, ref: string, user: AuthUser) 
   if (!d) throw new NotFoundError('Deleted item');
   const s: any = d.snapshot;
   await assertMayRestore(d, s, user);
+  // back in the project it would be a rule, a product or a decision flow more; an API and its flows are none of those
+  const home = s?.projectId || d.projectId; if (home && (['topic', 'rule'].includes(d.kind) || (d.kind === 'flow' && s?.kind === 'DECISION'))) await (await import('./freeze.js')).assertNotFrozen(home, user);
   if (d.kind === 'topic') {
     await prisma.topic.update({ where: { id: d.itemId }, data: { deletedAt: null } });
     if (s.ruleIds?.length) await prisma.rule.updateMany({ where: { id: { in: s.ruleIds }, topicId: null }, data: { topicId: d.itemId } });

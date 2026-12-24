@@ -13,6 +13,7 @@
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as L from './adaptive-learner.js';
 import { assertReach, type Run } from './scope.js';
@@ -136,6 +137,7 @@ export async function decideSnapshot(modelId: string, version: number, body: { d
   if (v.status !== 'READY') throw new ValidationError(`Snapshot ${v.version} is not waiting for approval`);
   const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))?.workspaceId;
   if (v.createdById === user.userId && !(await (await import('../services/testmode.service.js')).sodBypass(user, ws, 'own snapshot'))) throw new ForbiddenError('You took this snapshot; someone else approves it');
+  if (body?.decision === 'approve') await assertNotFrozen(m.projectId, user, { also: [v.createdById] });
   await settle(v.id, body?.decision === 'approve', body?.note, user); await endRequest('adaptive_snapshot', v.id, m.projectId, body?.decision === 'approve', body?.note, user);
   return get(modelId, user);
 }
@@ -214,7 +216,7 @@ export async function createSet(body: { projectId: string; name: string } & Part
 }
 
 export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
-  const m = await modelOf(id, 'nbo'); await assertEditItem('model', id, user);
+  const m = await modelOf(id, 'nbo'); await assertEditItem('model', id, user); await assertNotFrozen(m.projectId, user);
   const next = await checkedSet(m.projectId, { ...cfgOf(m), ...body });
   // offers that callers get change with an approval; the name is not part of an answer
   const waits = await (await import('./model-changes.js')).holdChange(m, next as any, user); if (waits && (!body.name || body.name === m.name)) return getSet(id, user);

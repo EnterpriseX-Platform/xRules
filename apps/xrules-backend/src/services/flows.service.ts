@@ -6,10 +6,14 @@ import { assertNotLive, keepLive, moved } from '../platform/product-live.js';
 import { assertNotCalled, nameInUse } from '../platform/live-use.js';
 import { assertOwnPlace, productNames } from './rules.service.js';
 import { assertViewItem, namesOnly, onlySeen } from './view.js';
+import { assertNotFrozen, onlyLooks } from './freeze.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (flow: { id: string; projectId: string; name: string; kind?: any }, user: AuthUser, action: string, meta: any = {}) =>
   (await import('./governance.service.js')).audit(flow.projectId, user, action, 'decision_flow', flow.id, { name: flow.name, kind: String(flow.kind || 'DECISION').toLowerCase(), ...meta });
+
+/** In a freeze the decision flows stay as they are. What brings data in, sends it out or answers an address goes on being worked on. */
+const notFrozen = async (flow: { projectId: string; kind?: unknown }, user: AuthUser) => { if (String(flow.kind || 'DECISION') === 'DECISION') await assertNotFrozen(flow.projectId, user); };
 
 /** The product a decision flow is a step of must be in the flow's own project. */
 async function assertInProduct(topicId: string, projectId: string, user: AuthUser) {
@@ -90,6 +94,7 @@ export async function createFlow(
   // a decision flow made as a step of a product belongs to the product; every other flow is integration
   if (topicId) await assertInProduct(topicId, p.id, user);
   if (!topicId || kind !== 'DECISION') await assertEdit(p.id, user, 'integration', { tags: data.tags });
+  await notFrozen({ projectId: p.id, kind }, user);
   await assertOwnPlace(p.id, { topicId, folderId: (data as any).folderId }); await assertNotWaiting({ topicIds: [topicId] });
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
@@ -132,6 +137,7 @@ export async function updateFlow(id: string, data: any, user: AuthUser) {
     await assertEdit(flow.projectId, user, area, { ...ref, tags: data.tags || [] });
   }
   (await import('./lock.js')).assertEditable(flow as any, 'This decision flow', data);
+  if (!onlyLooks(data)) await notFrozen(flow, user);
   const update: any = {};
   for (const key of ['name', 'description', 'graph', 'inputSchema', 'outputSchema', 'tags', 'schedule']) {
     if (data[key] !== undefined) update[key] = data[key];
@@ -158,7 +164,7 @@ export async function deleteFlow(id: string, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id }, include: { versions: true } });
   if (!flow) throw new NotFoundError('Flow');
   await assertEditItem('decision_flow', id, user);
-  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow');
+  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow'); await notFrozen(flow, user);
   await assertNotLive(flow.projectId, id, flow.topicId);
   const ws = (await prisma.project.findUnique({ where: { id: flow.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const del = await (await import('./trash.service.js')).record(ws, 'flow', { id, name: flow.name, projectId: flow.projectId }, flow, user);
@@ -172,7 +178,7 @@ export async function archiveFlow(id: string, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertEditItem('decision_flow', id, user);
-  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow');
+  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow'); await notFrozen(flow, user);
   await assertNotCalled(flow.projectId, 'flow', id, 'archive');
   if (flow.topicId) await keepLive(flow.projectId, flow.topicId);
   await prisma.flow.update({ where: { id }, data: { status: 'ARCHIVED' as any, topicId: null } });
@@ -188,7 +194,7 @@ export async function restoreFlow(id: string, was: { status?: string; topicId?: 
   if (String(flow.status) !== 'ARCHIVED') { await assertEditItem('decision_flow', id, user); return { restored: id }; }
   // no place named: back where it was, when that product is still there
   const from = await archivedFrom(flow); const topicId = was?.topicId === undefined ? (from && !from.deletedAt ? from.id : null) : was.topicId ? String(was.topicId) : null;
-  await assertComesBack(flow, from?.id ?? null, topicId, user);
+  await assertComesBack(flow, from?.id ?? null, topicId, user); await notFrozen(flow, user);
   await assertOwnPlace(flow.projectId, { topicId });
   // live again only when a published version is there; the status asked for by the caller is not an approval
   const live = was?.status === 'PUBLISHED' && !!(await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, select: { id: true } }));
@@ -204,7 +210,7 @@ export async function restoreFlow(id: string, was: { status?: string; topicId?: 
 export async function publishFlow(id: string, message: string | undefined, user: AuthUser, o: { approved?: boolean } = {}) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
-  if (!o.approved) await (await import('../platform/teams.js')).assertPublisher('decision_flow', id, flow.projectId, user);
+  if (!o.approved) { await (await import('../platform/teams.js')).assertPublisher('decision_flow', id, flow.projectId, user); await notFrozen(flow, user); }
   if (String(flow.status) === 'ARCHIVED') throw new ValidationError(`"${flow.name}" is archived: restore it first`);
   // decision, trigger and API flows go live only through approval, as rules do
   if (flow.kind === 'DECISION' || flow.kind === 'TRIGGER' || flow.kind === 'API') {

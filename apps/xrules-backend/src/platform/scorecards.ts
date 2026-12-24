@@ -12,6 +12,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import { assertInForce, NotInForceError } from '../services/effective.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { hasTeam, TEAMS } from './teams.js';
@@ -143,6 +144,7 @@ export async function create(data: { ruleId: string; code: string; name?: string
   const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Calculation');
   await assertEdit(r.projectId, user, 'models');
   if (!(await hasTeam(user, r.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes scorecards');
+  await assertNotFrozen(r.projectId, user);
   if (String(r.type).toUpperCase() !== 'FORMULA') throw new ValidationError('A scorecard is a calculation (points table lines and formulas)');
   if (!data.code || !data.outputs?.score) throw new ValidationError('A scorecard needs a code and the data field that holds the score');
   let itemId: string;
@@ -169,6 +171,7 @@ export async function update(id: string, data: { outputs?: Contract['outputs']; 
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user, 'write');
   const c = C(it)!;
   if (!(await hasTeam(user, it.projectId, c.ownerTeam))) throw new ForbiddenError(`Only ${c.ownerTeam} changes this scorecard; products see its contract`);
+  await assertNotFrozen(it.projectId, user);
   const next: Contract = { ...c, ...(data.outputs ? { outputs: data.outputs } : {}), ...(data.segments ? { segments: data.segments } : {}), ...(data.description !== undefined ? { description: data.description } : {}) };
   const def = data.definition ?? it.definition;
   await keepContract(it);                                                     // callers keep the outputs and segments of the version they get
@@ -204,6 +207,7 @@ export async function decide(id: string, version: number, data: { decision: 'app
     if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it');
     // a colleague may have made the version out of this person's edits
     if (data.decision === 'approve' && v.createdById !== user.userId && ws && await (await import('../services/governance.service.js')).wroteRule(it.id, it.projectId, user, ws, v.createdAt) && !(await tm.sodBypass(user, ws, 'own change'))) throw new ForbiddenError('You changed this scorecard since it was last approved; someone else approves it'); }
+  if (data.decision === 'approve') await assertNotFrozen(it.projectId, user, { also: [v.createdById] });
   await settle(v.id, data.decision === 'approve', data.note, user); await endRequest('scorecard_version', v.id, it.projectId, data.decision === 'approve', data.note, user);
   return get(it.id, user);
 }
