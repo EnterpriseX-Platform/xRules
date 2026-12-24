@@ -7,6 +7,8 @@ import type { AuthUser } from '../middleware/auth.js';
 import { assertRight } from './teams.js';
 import { assertNotFrozen } from '../services/freeze.js';
 import { noteOf, said, type MoveChecks } from './move-notes.js';
+import { servingEnvironment } from './serving-env.js';
+import { currentEnvironment } from '../modules/index.js';
 
 /** `promoters` = names of teams or e-mail addresses, comma separated; empty = anyone with the release right. */
 export interface Stage { name: string; approval?: boolean; gate?: StageGate; gateTests?: boolean; promoters?: string; freeze?: string }
@@ -94,6 +96,18 @@ async function ranHere(workspaceId: string, rel: { id: string; name: string }, e
   if (await prisma.auditLog.findFirst({ where: { workspaceId, action: 'environment.pin', resourceId: env.id, OR: [has('releaseId', rel.id), has('from', rel.id), has('from', rel.name)] }, select: { id: true } })) return true;
   const moves = await prisma.auditLog.findMany({ where: { workspaceId, action: 'release.promote', OR: [{ resourceId: rel.id }, has('from', rel.id)] }, select: { resourceId: true, details: true } });
   return moves.some(m => { const d: any = m.details || {}; return d.environmentId ? d.environmentId === env.id : m.resourceId === rel.id && isNamed(env, String(d.to || '')); });
+}
+
+type Made = { id: string; createdAt: Date; manifest: any };
+const made = (id: string): Promise<Made | null> => prisma.release.findUnique({ where: { id }, select: { id: true, createdAt: true, manifest: true } });
+/** Does a roll back of the whole project go forward: to a release that never ran on this server and was made after the one that runs there?
+ *  A roll back makes a release of its own, so what runs there counts as the one it went back to. Without a release there it always goes back. */
+export async function rollsForward(rel: { id: string; name: string; projectId: string; createdAt: Date }): Promise<boolean> {
+  const env = await servingEnvironment(rel.projectId, currentEnvironment()); if (!env?.releaseId || env.releaseId === rel.id) return false;
+  const p = await prisma.project.findUniqueOrThrow({ where: { id: rel.projectId }, select: { workspaceId: true } }); if (await ranHere(p.workspaceId, rel, env)) return false;
+  let runs: Made | null = await made(env.releaseId); const seen = new Set<string>();
+  while (runs?.manifest?.rolledBackFrom && !seen.has(runs.id)) { seen.add(runs.id); const from: Made | null = await made(String(runs.manifest.rolledBackFrom)); if (!from) break; runs = from; }
+  return !!runs && +new Date(rel.createdAt) > +new Date(runs.createdAt);
 }
 
 /** One test case that does not pass stops the move, with its name; how it did before does not count. */

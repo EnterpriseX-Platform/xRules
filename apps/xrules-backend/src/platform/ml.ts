@@ -259,7 +259,8 @@ export async function publish(versionId: string, user: AuthUser) {
   await (await import('../services/testmode.service.js')).assertActAsApprovalAllowed(user, (await prisma.project.findUnique({ where: { id: v.model.projectId }, select: { workspaceId: true } }))!.workspaceId);
   if (v.status !== 'READY' && v.status !== 'RETIRED') throw new ValidationError(`Version ${v.version} is ${v.status.toLowerCase()}`);
   const below = belowGate(v); if (below) throw new ValidationError(below);       // before a request is made that nobody could approve
-  const asked = await prisma.reviewRequest.findFirst({ where: { targetType: 'model_version', targetId: v.id, status: 'PENDING' }, select: { submittedById: true } }); await assertNotFrozen(v.model.projectId, user, { also: [asked?.submittedById] });
+  const asked = await prisma.reviewRequest.findFirst({ where: { targetType: 'model_version', targetId: v.id, status: 'PENDING' }, select: { submittedById: true } });
+  if (v.status !== 'RETIRED') await assertNotFrozen(v.model.projectId, user, { also: [asked?.submittedById] });   // one that was live before goes back
   // with teams a version goes live by the approval of a request, the same one as in Approvals
   if (await usesRequests(v.model.projectId)) await (await import('../services/governance.service.js')).decide((await askFor('model_version', v.id, user, undefined, true)).id, 'APPROVED', undefined, user);
   else { await putLive(v.id, user); await endRequest('model_version', v.id, v.model.projectId, true, null, user); }

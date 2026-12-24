@@ -56,6 +56,12 @@ export async function frozenText(f: Freeze): Promise<string> {
   return `Rules of this project are frozen ${daysText(f.from, f.to)}: ${f.reason.replace(/\.$/, '')}${who.length ? `. ${who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who.at(-1)}` : who[0]} may change them` : ''}`;
 }
 
+/** Why a roll back of the whole project waits, if it does: going back always works, but a release made after the one that runs, that never ran, is no way back. */
+export async function frozenRollback(rel: { id: string; name: string; projectId: string; createdAt: Date }, user: AuthUser, o: Asked = {}): Promise<string | null> {
+  const f = await frozenFor(rel.projectId, user, o); if (!f || !(await (await import('../platform/promotion.js')).rollsForward(rel))) return null;
+  return `${await frozenText(f)}. ${rel.name} is newer than the release that runs and never ran itself, so this does not go back`;
+}
+
 /** Asked by every write that changes what a project decides, after the right to do it. */
 export async function assertNotFrozen(projectId: string, user: AuthUser, o: Asked = {}): Promise<void> {
   const f = await frozenFor(projectId, user, o); if (f) throw new AppError('PROJECT_FROZEN', await frozenText(f), 409);
@@ -64,11 +70,13 @@ export async function assertNotFrozen(projectId: string, user: AuthUser, o: Aske
 // ---------------------------------------------------------------------------------------------- approvals
 /** Requests whose approval changes at once what decides. Any other one is decided as always: rolling back, stopping a split, a release of
  *  a unit (nothing goes live by it), the API. A move of a release is asked in promotion.ts, which knows whether it goes back. */
-const CHANGES = new Set(['rule', 'topic', 'limit', 'model_version', 'model_change', 'adaptive_snapshot', 'scorecard_version', 'split_change']);
+const CHANGES = new Set(['rule', 'topic', 'limit', 'model_change', 'adaptive_snapshot', 'scorecard_version', 'split_change']);
 /** When what is asked for would happen; null: it does not change what decides. */
 async function happensAt(r: { targetType: string; targetId: string; snapshot?: any }): Promise<Date | null> {
   const s: any = r.snapshot || {}, now = new Date(); const later = (at: any) => (at && new Date(at) > now ? new Date(at) : now);
   if (CHANGES.has(r.targetType)) return now;
+  // a version of a model that was live before goes back
+  if (r.targetType === 'model_version') return (await prisma.modelVersion.findUnique({ where: { id: r.targetId }, select: { status: true } }))?.status === 'RETIRED' ? null : now;
   if (r.targetType === 'decision_flow') return (await prisma.flow.findUnique({ where: { id: r.targetId }, select: { kind: true } }))?.kind === 'DECISION' ? now : null;
   if (r.targetType === 'experiment') return s.action === 'promote' || (s.action === 'split' && Number(s.percent) > 0) ? now : null;
   if (r.targetType === 'param_change') return later(s.effectiveAt);
@@ -77,6 +85,7 @@ async function happensAt(r: { targetType: string; targetId: string; snapshot?: a
 }
 /** Why a request cannot be approved during a freeze, if it cannot. It can when the approver, or who asked for it, is named. */
 export async function frozenApproval(r: { projectId: string; targetType: string; targetId: string; submittedById?: string | null; snapshot?: any }, user: AuthUser): Promise<string | null> {
+  if (r.targetType === 'rollback') { const rel = await prisma.release.findUnique({ where: { id: r.targetId }, select: { id: true, name: true, projectId: true, createdAt: true } }); return rel && frozenRollback(rel, user, { also: [r.submittedById] }); }
   const on = await happensAt(r); if (!on) return null;
   const f = await frozenFor(r.projectId, user, { also: [r.submittedById], on }); return f && frozenText(f);
 }

@@ -20,7 +20,7 @@ import { servingEnvironment } from './serving-env.js';
 import { carryOutDue, dueInOrder, markWaiting } from './due-changes.js';
 import { parseWhen } from '../utils/when.js';
 import { withoutDecisions } from './decision-cases.js';
-import { assertNotFrozen, frozenChange } from '../services/freeze.js';
+import { assertNotFrozen, frozenChange, frozenRollback } from '../services/freeze.js';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -492,7 +492,9 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     for (const k of await lockedHere(p.id, bundle, user)) if (todo.delete(k)) locked.push(k);
     const no = await notAllowed(p, bundle, todo, user);
     if (no.length) throw new ForbiddenError(`Nothing was imported. You may not change: ${no.map(x => `${KIND_NAME[x.kind]} (${x.keys.length}): ${x.why}`).join('; ')}. Leave these parts out, or ask someone with the release right to import the bundle`);
-    if (Array.from(todo).some(k => !/^(testCases|apis):/.test(k))) await assertNotFrozen(p.id, user);   // test cases and addresses decide nothing
+    // test cases, addresses and flows that are integration here and in the file decide nothing
+    const decides = new Set([...(bundle.parts.flows || []).map(f => ({ slug: f.key, kind: f.kind })), ...(await prisma.flow.findMany({ where: { projectId: p.id }, select: { slug: true, kind: true } }))].filter(f => String(f.kind || 'DECISION') === 'DECISION').map(f => `flows:${f.slug}`));
+    if (Array.from(todo).some(k => !/^(testCases|apis):/.test(k) && (!k.startsWith('flows:') || decides.has(k)))) await assertNotFrozen(p.id, user);
   }
   if (held) {
     const types = (await typeChangesOf(p.id, bundle)).filter(x => todo.has(`rules:${x.key}`));
@@ -673,6 +675,7 @@ export async function requestRollback(releaseId: string, note: string | undefine
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (!(rel.manifest as any)?.bundle) throw new ValidationError(`Release ${rel.name} lists versions only, so it cannot be restored`);
+  const frozen = await frozenRollback(rel, user); if (frozen) throw new AppError('PROJECT_FROZEN', frozen, 409);
   // the approver sees which approved live values stay as they are
   const keptLive = await keptLiveOf(rel.projectId, (rel.manifest as any).bundle, false, [], true);
   await prisma.reviewRequest.updateMany({ where: { targetType: 'rollback', projectId: rel.projectId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
