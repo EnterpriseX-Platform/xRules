@@ -38,6 +38,8 @@ test('other expected values are certain while those of the last pass still pass,
   const now = fails({ ...BASE, [RULE]: 'b' }, { expectations: [{ kind: 'equals', path: '$.outcome', value: 'Decline' }] });
   const c = causeOf(passed(BASE), { ...now, app: 'dev' }, true)!; assert.deepEqual([c.certain, c.items], [true, [{ kind: 'expected', how: 'changed', names: ['outcome'] }]]); assert.deepEqual(why(passed(BASE), now), [false, ['expected', 'rule r1']]);
   assert.deepEqual(why(passed(BASE), { ...now, input: 'j' }, true), [false, ['input', 'expected', 'rule r1']], 'another input: the old values say nothing about it');
+  // the old values do not come either, and nothing else is another one: something that is not compared
+  assert.deepEqual(why(passed(BASE), fails(BASE, { expectations: now.expectations })), [false, ['expected']]);
 });
 
 test('the expected values that changed, by their path', () => {
@@ -46,16 +48,18 @@ test('the expected values that changed, by their path', () => {
   assert.deepEqual(expectedChanges([{ kind: 'max_ms', value: 5 }], [{ kind: 'max_ms', value: 6 }, { kind: 'has_finding', code: 'E01', severity: 'high' }]), ['time', 'E01']); assert.deepEqual(expectedChanges(undefined as any, []), []);
 });
 
-test('another input is a cause of its own, and what is read because of it is none', () => {
-  const other = partKey('setting', 'p1', 'max', 'Card'); assert.deepEqual(why(passed({ ...BASE, [MAX]: 'a' }), fails({ ...BASE, [other]: 'b' }, { input: 'j' })), [true, ['input']]);
+test('another input is a cause of its own, and likely where it reads what the last pass did not', () => {
+  assert.deepEqual(why(passed({ ...BASE, [MAX]: 'a' }), fails(BASE, { input: 'j' })), [true, ['input']]);
+  const other = partKey('setting', 'p1', 'max', 'Card'); assert.deepEqual(why(passed({ ...BASE, [MAX]: 'a' }), fails({ ...BASE, [other]: 'b' }, { input: 'j' })), [false, ['input']]);
   assert.deepEqual(why(passed(BASE), fails({ ...BASE, [LIST]: 'b' }, { input: 'j' })), [false, ['input', 'list v1']]);
 });
 
-test('what comes or goes with an edit is part of it; a rule is still named', () => {
-  assert.deepEqual(from({ ...BASE, [MAX]: 'a' }, { ...BASE, [RULE]: 'b', [partKey('reason', 'p1', 'R1')]: 'x' }), [true, ['rule r1']]); assert.deepEqual(from(BASE, { ...BASE, [RULE]: 'b', [RULE2]: 'a' }), [true, ['rule r1', 'rule r2 new']]);
+test('what goes with an edit is part of it; what comes with it may have been edited since then, so it is likely; a rule is still named', () => {
+  assert.deepEqual(from({ ...BASE, [MAX]: 'a' }, { ...BASE, [RULE]: 'b' }), [true, ['rule r1']]); assert.deepEqual(from({ ...BASE, [RULE2]: 'a' }, { ...BASE, [STEPS]: 'b' }), [true, ['product steps', 'rule r2 gone']]);
+  assert.deepEqual(from(BASE, { ...BASE, [RULE]: 'b', [partKey('reason', 'p1', 'R1')]: 'x' }), [false, ['rule r1']]); assert.deepEqual(from(BASE, { ...BASE, [RULE]: 'b', [RULE2]: 'a' }), [false, ['rule r1', 'rule r2 new']]);
   // unless a name stands for something else now: then the setting that came may be the reason
   assert.deepEqual(from(BASE, { ...BASE, [NAMES]: 'b', [RULE]: 'b', [MAX]: 'x' }), [false, ['rule r1', 'setting max new']]); assert.deepEqual(from({ ...BASE, [MAX]: 'a' }, { ...BASE, [NAMES]: 'b' }), [true, ['setting max gone']]);
-  assert.deepEqual(from(without(BASE, GOOD), { ...BASE, [RULE]: 'b' }), [true, ['rule r1']], 'a group that is read now'); assert.deepEqual(from(without(BASE, GOOD), { ...BASE, [RULE]: 'b', [NAMES]: 'b' }), [false, ['rule r1']]);
+  assert.deepEqual(from(without(BASE, GOOD), { ...BASE, [RULE]: 'b' }), [false, ['rule r1']], 'a group that is read now'); assert.deepEqual(from(without(BASE, GOOD), { ...BASE, [RULE]: 'b', [NAMES]: 'b' }), [false, ['rule r1']]);
   assert.deepEqual(from(without(BASE, GOOD), { ...BASE, [NAMES]: 'b' }), [true, ['list v1']]); assert.deepEqual(from({ [RULE]: 'a' }, { [RULE]: 'a', [STEPS]: 'a', [SET]: 'a' }), [true, ['product t1 new']], 'the sides of a product that came are one');
 });
 
@@ -70,7 +74,7 @@ test('dated lines are told while the rule is the same one; beside an edit of it 
 
 test('the day is told with its dates, and is no reason where it is only read now', () => {
   const ms = (d: string) => String(Date.parse(d)); const c = causeOf(passed({ ...BASE, [DAY]: ms('2026-01-01') }), fails({ ...BASE, [DAY]: ms('2026-02-03') }), false)!;
-  assert.deepEqual([c.certain, c.items[0].kind, c.items[0].from, c.items[0].to], [true, 'day', '2026-01-01', '2026-02-03']); assert.deepEqual(from(BASE, { ...BASE, [RULE]: 'b', [DAY]: ms('2026-02-03') }), [true, ['rule r1']]);
+  assert.deepEqual([c.certain, c.items[0].kind, c.items[0].from, c.items[0].to], [true, 'day', '2026-01-01', '2026-02-03']); assert.deepEqual(from(BASE, { ...BASE, [RULE]: 'b', [DAY]: ms('2026-02-03') }), [false, ['rule r1']]);
 });
 
 test('a called flow is told apart from its draft; a name that finds nothing is said', () => {

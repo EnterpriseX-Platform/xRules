@@ -79,9 +79,15 @@ test('what is kept is in no answer and not in the history, and the marks are the
 
 test('the parts of a run: only what it reads', async () => {
   person('ann'); product(); db('reasonCode').push({ id: 'x', projectId: 'p1', code: 'R1', text: 't', outcome: 'Refer', result: null, priority: 1, deletedAt: null, ...at() }); db('productSetting').push({ id: 's1', projectId: 'p1', name: 'Min', values: { Loan: 1 }, tunable: false, deletedAt: null, ...at() });
-  const kindsOf = async () => { const p = await (await ranOn('topic', 't1'))!.parts({ Score: 1 }); return [p.all, [...new Set(Object.keys(p.marks).map(k => partOf(k).kind))].sort()]; }; assert.deepEqual(await kindsOf(), [true, ['product', 'rule']]);
-  get('rule', 'r1').definition = { lines: [{ name: 'Approved', expr: 'YEARS(Birth, today) >= 18' }] }; assert.deepEqual(await kindsOf(), [true, ['day', 'product', 'rule']]);
-  get('topic', 't1').settings = { decisionDate: '2025-01-01' }; assert.deepEqual(await kindsOf(), [true, ['product', 'rule']], 'the product has a day of its own'); get('rule', 'r1').type = 'SCRIPT'; get('rule', 'r1').definition = { source: 'return {}' }; assert.equal((await kindsOf())[0], false);
+  const kindsOf = async () => { const p = await (await ranOn('topic', 't1'))!.parts({ Score: 1 }); return [p.all, [...new Set(Object.keys(p.marks).map(k => partOf(k).kind))].sort()]; }; assert.deepEqual(await kindsOf(), [true, ['names', 'product', 'rule']]);
+  get('rule', 'r1').definition = { lines: [{ name: 'Approved', expr: 'YEARS(Birth, today) >= 18' }] }; assert.deepEqual(await kindsOf(), [true, ['day', 'names', 'product', 'rule']]);
+  get('topic', 't1').settings = { decisionDate: '2025-01-01' }; assert.deepEqual(await kindsOf(), [true, ['names', 'product', 'rule']], 'the product has a day of its own'); get('rule', 'r1').type = 'SCRIPT'; get('rule', 'r1').definition = { source: 'return {}' }; assert.equal((await kindsOf())[0], false);
+  get('rule', 'r1').type = 'FORMULA'; get('rule', 'r1').definition = line(600); const all = async (input: any) => (await (await ranOn('topic', 't1'))!.parts(input)).all; assert.deepEqual([await all({ Score: 1, decisionDate: '2025-01-01' }), await all({ Score: 1, decisionDate: 'soon' })], [true, false], 'a day that nobody can read');
+});
+
+test('a data field that is made beside an edit is told as well, also where the project had none', async () => {
+  const ann = person('ann'); product('FORMULA', line(600)); await run(true); db('vocabularyTerm').push({ id: 'w1', projectId: 'p1', term: 'Score', path: 'Score', type: 'text', valueSetId: null, aggregate: null, deletedAt: null, ...at() }); get('rule', 'r1').definition = line(800); await run(false); released();
+  const { certain, items } = (await said(ann))!; assert.deepEqual([certain, items], [false, [['rule', 'Rule r1', 'changed'], ['word', 'Score', 'new']]]);
 });
 
 // ---------------------------------------------------------------- names, people and links of kept parts
@@ -146,4 +152,17 @@ test('a case that is not there, removed, or of a project that is not open is not
 test('an answer that took too long, or an error, is never certain', async () => {
   const ann = person('ann'); product(); const key = partKey('rule', 'p1', 'r1'); one(key); assert.equal((await whyFails('c1', ann)).cause!.certain, true); c1().lastStatus = 'ERROR'; assert.equal((await whyFails('c1', ann)).cause!.certain, false);
   c1().expectations = [{ kind: 'max_ms', value: 5 }]; one(key); c1().lastResult.checks = [{ ok: false, message: '9 ms (max 5)' }]; assert.equal((await whyFails('c1', ann)).cause!.certain, false);
+  c1().expectations = eq('Approved', true); one(key); assert.equal((await whyFails('c1', ann)).cause!.certain, true); c1().lastResult.checks.push({ ok: false, step: 'r1', message: 'Rule r1: no answer' }); assert.equal((await whyFails('c1', ann)).cause!.certain, false, 'a step that failed');
+});
+
+test('what was edited while a run of many cases went on is in the answer and not in the parts: likely', async () => {
+  const ann = person('ann'); person('bob', 'ADMIN'); product(); const certain = async () => (await whyFails('c1', ann)).cause!.certain; const key = partKey('rule', 'p1', 'r1'); const during = (action: string, id: string) => { db('auditLog').splice(0); log('bob', action, id, {}, T(1)); return certain(); }; one(key);
+  assert.equal(await certain(), true); assert.equal(await during('rule.update', 'r1'), false); assert.equal(await during('setting.update', 's9'), false); assert.equal(await during('bundle.import', 'p1'), false);
+  assert.equal(await during('rule.update', 'elsewhere'), true); assert.equal(await during('topic.cases.run', 'r1'), true); assert.equal(await during('case.update', 'r1'), true); db('auditLog').splice(0); log('bob', 'rule.update', 'r1', {}, T(5)); assert.equal(await certain(), true, 'after the result');
+  db('auditLog').splice(0); c1().lastResult.at = T(48).toISOString(); assert.equal(await certain(), false, 'another day began');
+});
+
+test('a team that may not view a product reads neither its name nor who changed it', async () => {
+  const mk = person('mk'), ann = person('ann'); person('bob', 'ADMIN'); product(); setTeams([{ name: 'Cards', members: ['mk'], products: ['Card'], rights: { products: ['view'], audit: ['view'] } as any }]); one(partKey('product', 'p1', 't1', 'steps')); log('bob', 'product.steps', 't1', {}, T(1));
+  const closed = await whyFails('c1', mk); assert.deepEqual(closed.cause!.items, [{ kind: 'product', how: 'changed', aspect: 'steps', hidden: true }]); assert.doesNotMatch(JSON.stringify(closed), /Loan|bob/); assert.equal((await whyFails('c1', ann)).cause!.items[0].name, 'Loan');
 });
