@@ -68,6 +68,14 @@ test('what lines alone cannot say is sent whole, and lines made from another tab
   refused({ ...d, rules: r.map((x, i) => (i === 3 ? { ...x, outputs: ['theirs'] } : x)) }); refused({ ...d, rules: r.filter((_, i) => i !== 3) });
   // a line they removed or added, and what they chose for the table, stay
   const less = putLines({ ...d, hitPolicy: 'STANDARD', rules: [...r.slice(1), { id: 'more', inputs: [], outputs: [1] }] }, s); assert.equal(less.rules.length, 400); assert.equal(less.rules[399].id, 'more'); assert.deepEqual(less.rules[2].outputs, ['new']); assert.equal(less.hitPolicy, 'STANDARD');
+  // a line they changed is not removed unseen; one that is there already as sent (the answer got lost) is no clash
+  const gone = lineSave(d, { ...d, rules: r.filter((_, i) => i !== 9) }); assert.equal(putLines(d, gone).rules.length, 399); assert.equal(putLines(putLines(d, gone), gone).rules.length, 399);
+  assert.throws(() => putLines({ ...d, rules: r.map((x, i) => (i === 9 ? { ...x, outputs: ['theirs'] } : x)) }, gone), (e: any) => e.code === 'LINES_CHANGED');
+  const again = lineSave(d, { ...d, rules: [...r.map((x, i) => (i === 3 ? { ...x, outputs: ['new'] } : x)), { id: 'n1', inputs: [], outputs: [1] }, { id: 'n2', inputs: [], outputs: [2] }] }); assert.deepEqual(putLines(putLines(d, again), again), putLines(d, again));
+  // one setting each: both stay; the same one: refused; one that was open and is chosen by now: theirs
+  const note = lineSave(d, { ...d, note: 'mine' } as any); const two = putLines({ ...d, hitPolicy: 'STANDARD' }, note); assert.deepEqual([two.hitPolicy, two.note], ['STANDARD', 'mine']);
+  const wins = lineSave(d, { ...d, hitPolicy: 'UNIQUE' }); assert.throws(() => putLines({ ...d, hitPolicy: 'STANDARD' }, wins), (e: any) => e.code === 'LINES_CHANGED'); assert.equal(putLines(d, wins).hitPolicy, 'UNIQUE');
+  const { hitPolicy: _h, ...open } = d; assert.equal(putLines({ ...open, hitPolicy: 'STANDARD' }, lineSave(open, { ...open, hitPolicy: 'FIRST' })).hitPolicy, 'STANDARD');
   // somebody else's change to another line stays
   const theirs = { ...d, rules: r.map((x, i) => (i === 9 ? { ...x, outputs: ['theirs'] } : x)) }; const both = putLines(theirs, s); assert.deepEqual([both.rules[3].outputs, both.rules[9].outputs], [['new'], ['theirs']]);
   for (const bad of [{}, { from: {}, rest: [] }, { ...s, put: [{ line: { inputs: [] } }] }]) assert.throws(() => putLines(d, bad), /does not say which lines/);

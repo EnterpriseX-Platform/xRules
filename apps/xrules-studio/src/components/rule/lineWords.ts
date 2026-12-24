@@ -17,8 +17,9 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
   const anyCase = new Map<string, string>(); byTerm.forEach(t => { if (!anyCase.has(t.term.toLowerCase())) anyCase.set(t.term.toLowerCase(), t.path); });
   const names = Array.from(new Set([...Array.from(exact.keys()), ...Array.from(paths)])).sort((a, b) => b.length - a.length);
   const anyName = names.length ? new RegExp(`(?<![\\p{L}\\p{N}_.])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
+  const letter = new RegExp('\\p{L}', 'u');
   const toPaths = (v: string) => { if (!/[×÷*/+()^]|\s-\s|^[A-Z_]+\(/.test(v)) return v; if (!anyName || !own.length) return signs(v);
-    const formula = !/\p{L}/u.test(v.replace(anyName, '').replace(/[A-Z_]+\(/g, '('));
+    const formula = !letter.test(v.replace(anyName, '').replace(/[A-Z_]+\(/g, '('));
     return signs(v.replace(anyName, m => exact.get(m) ?? (paths.has(m) || !formula ? m : anyCase.get(m.toLowerCase()) ?? m))); };
   /** Does the text name a word (whole, not inside another)? Yes while no word is known yet. */
   const all = Array.from(new Set(known.flatMap(k => [k.term.toLowerCase(), k.path.toLowerCase()]))); const inWord = new RegExp('[\\p{L}\\p{N}_.]', 'u'), after = new RegExp('[\\p{L}\\p{N}_]', 'u');

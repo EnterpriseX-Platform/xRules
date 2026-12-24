@@ -636,8 +636,11 @@ async function autoRollback(envId: string, unit: string, releaseId: string, user
       delete pin.canary; pin.watch = { ...(pin.watch || {}), ended: 'auto rollback' }; return { live: pin.releaseId }; });
     if (back) { await audit(e.projectId, user, 'unit.auto-rollback', back.live, { env: e.name, unit, why, canary: true }); return; }
     const pin: any = stateOf(await prisma.environment.findUnique({ where: { id: envId } }) || e).units[unit]; if (pin?.releaseId !== releaseId) return;
-    const prev = (pin.history || []).filter((h: any) => h.releaseId !== releaseId).slice(-1)[0];
-    if (prev) await switchPin(envId, unit, prev.releaseId, user, 'auto-rollback', { why }, { instead: releaseId });
+    // the last one that ran here and was not revoked since
+    const ran: string[] = (pin.history || []).map((h: any) => String(h.releaseId)).filter((x: string) => x !== releaseId).reverse();
+    const good = new Set((await prisma.release.findMany({ where: { projectId: e.projectId, id: { in: ran }, status: { not: 'REVOKED' as any } }, select: { id: true } })).map(r => r.id));
+    const prev = ran.find(x => good.has(x)); if (!prev) throw new ValidationError('no earlier release that is still approved ran here');
+    await switchPin(envId, unit, prev, user, 'auto-rollback', { why }, { instead: releaseId });
   } catch (err: any) {
     const message = `It could not be rolled back: ${String(err?.message || err)}`;
     const told = await changeState(envId, st => { const w = st.units[unit]?.watch; if (w?.releaseId !== releaseId || w.alerts.some((a: any) => a.message === message)) return false; w.alerts.push({ at: new Date().toISOString(), kind: 'rollback', message }); return true; });

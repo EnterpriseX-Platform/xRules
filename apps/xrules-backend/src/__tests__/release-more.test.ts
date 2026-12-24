@@ -279,8 +279,8 @@ test('a roll back that fails is told, and the units after it still get their tur
   await units.checkWatches(); await units.checkWatches(); const a = units1()['scorecard:a'];
   assert.equal(a.releaseId, 'R2'); assert.equal(a.watch.alerts.filter((x: any) => x.kind === 'rollback' && /could not be rolled back/.test(x.message)).length, 1); assert.equal(units1()['scorecard:z'].releaseId, 'R2');
   assert.equal(db('auditLog').filter(x => x.action === 'unit.auto-rollback.failed').length, 1);
-  // with a release to go back to, it goes back
-  a.history[0].releaseId = 'R1'; await units.checkWatches(); assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.equal(units1()['scorecard:a'].watch, null);
+  // with a release to go back to, it goes back: the last one that was not revoked
+  release('R0', { status: 'REVOKED' }); a.history = [{ releaseId: 'R1' }, { releaseId: 'R0' }, { releaseId: 'R2' }]; await units.checkWatches(); assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.equal(units1()['scorecard:a'].watch, null);
 });
 test('the lines of an edit are put into the table as it is now, and the answer says when that is not the one they were made from', async () => {
   const line = (id: string, out: number) => ({ id, inputs: [`= ${id}`], outputs: [out] }); const def = { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }] };

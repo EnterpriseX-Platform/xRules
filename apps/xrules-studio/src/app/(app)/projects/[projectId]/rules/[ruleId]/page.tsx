@@ -223,10 +223,13 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   const save = useMutation({
     mutationFn: async ({ whole, ...patch }: any) => {
       const def = patch.definition; const lines = def && !whole && t === 'DECISION_TABLE' ? lineSave(stored.current, def) : null;
+      // not over what somebody else did, while the person has not said so
+      if (def && !lines && !whole && clash.current) throw Object.assign(new Error('Somebody else changed this table'), { code: 'LINES_CHANGED' });
       const done: any = await rulesApi.update(rule.id, lines ? { ...patch, definition: undefined, definition_lines: { ...lines, from: { ...lines.from, at: shownAt.current } } } : patch);
       // the server put the lines into a table that holds more than this screen shows
       const theirs = lines && done.definition && !sameValue(done.definition, def) ? done.definition : null;
-      if (def) { stored.current = def; if (!theirs) shownAt.current = done.updatedAt; } return { done, short: !!lines, theirs };
+      // a step of a library item keeps the columns of the library, whatever was sent
+      if (def) { stored.current = !lines && done.definition && !sameValue(done.definition, def) ? done.definition : def; if (!theirs) shownAt.current = done.updatedAt; } return { done, short: !!lines, theirs };
     },
     onSuccess: ({ done, short, theirs }, patch: any) => {
       onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved'); if (patch.definition) { clash.current = false; setOthers(theirs ? 'lines' : ''); }
