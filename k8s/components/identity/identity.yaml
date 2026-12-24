@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: xrules-identity
+  labels: { app.kubernetes.io/name: xrules-identity }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: xrules-identity }
+  ports: [{ port: 4700, targetPort: 4700, name: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xrules-identity
+  labels: { app.kubernetes.io/name: xrules-identity }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: xrules-identity }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: xrules-identity }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: xrules-identity
+          image: xrules/identity
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          ports: [{ containerPort: 4700, name: http }]
+          envFrom:
+            - secretRef: { name: xrules-identity-secrets }
+          env:
+            - name: XRULES_PUBLIC_URL
+              valueFrom: { configMapKeyRef: { name: xrules-config, key: XRULES_PUBLIC_URL } }
+            - name: XRULES_ENV
+              valueFrom: { configMapKeyRef: { name: xrules-config, key: XRULES_ENV } }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: xrules-secrets, key: DATABASE_URL } }
+            - { name: IDP_ISSUER, value: "$(XRULES_PUBLIC_URL)/idp" }
+            - { name: IDP_REDIRECT_URIS, value: "$(XRULES_PUBLIC_URL)/_studio/auth/sso/callback" }
+            - { name: IDP_CLIENT_ID, value: xrules-studio }
+            - { name: IDP_OLD_PREFIX, value: "" }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { cpu: "1", memory: 384Mi } }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 4700 }
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 4700 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-identity
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.example.com], secretName: xrules-tls }]
+  rules:
+    - host: xrules.example.com
+      http: { paths: [{ path: /idp, pathType: Prefix, backend: { service: { name: xrules-identity, port: { number: 4700 } } } }] }
+---
+# sign-in of one organization: /{tenant}/idp
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-identity-tenants
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.example.com], secretName: xrules-tls }]
+  rules:
+    - host: xrules.example.com
+      http: { paths: [{ path: "/[a-z0-9][a-z0-9-]*/idp(/.*)?$", pathType: ImplementationSpecific, backend: { service: { name: xrules-identity, port: { number: 4700 } } } }] }

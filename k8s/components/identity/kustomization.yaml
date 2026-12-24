@@ -1,0 +1,19 @@
+# Sign-in for several applications with the accounts of XRules (OpenID Connect). Add to an overlay:
+#   components: [../../components/identity]
+# and make its Secret first:  k8s/create-secret.sh <namespace> --identity
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - identity.yaml
+
+images:
+  - name: xrules/identity
+    newTag: latest
+
+patches:
+  - target: { kind: Deployment, name: xrules-api }
+    patch: |-
+      - { op: add, path: /spec/template/spec/containers/0/env/-, value: { name: SSO_ISSUER, value: "$(XRULES_PUBLIC_URL)/idp" } }
+      - { op: add, path: /spec/template/spec/containers/0/env/-, value: { name: SSO_CLIENT_ID, value: xrules-studio } }
+      - { op: add, path: /spec/template/spec/containers/0/env/-, value: { name: SSO_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: xrules-identity-secrets, key: IDP_CLIENT_SECRET } } } }
