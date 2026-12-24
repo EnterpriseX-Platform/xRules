@@ -12,6 +12,7 @@ import { validatorFor } from '../utils/ajv.js';
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
+import { keepChoice } from '../utils/body-shape.js';
 import { assertEdit } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
@@ -199,8 +200,9 @@ async function refreshSchemas(projectId: string, opId: string) {
   const byProduct: any = {};
   for (const r of map.values()) byProduct[r.product] = { ...(r.requestSchema || { type: 'object' }), title: r.name };
   const n = map.size;
+  const was = await prisma.apiOperation.findUnique({ where: { id: opId }, select: { requestSchema: true } });
   await prisma.apiOperation.update({ where: { id: opId }, data: {
-    requestSchema: { type: 'object', additionalProperties: true, 'x-products': byProduct } as any,
+    requestSchema: keepChoice({ type: 'object', additionalProperties: true, 'x-products': byProduct }, was?.requestSchema) as any,
     responseSchema: ENVELOPE as any,
   } });
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { flow: true } });

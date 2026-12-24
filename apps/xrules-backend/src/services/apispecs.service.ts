@@ -1,6 +1,8 @@
 // API Specs: an API has operations (method + path); each operation owns one flow (kind API).
 import { NO_DECISION } from './apiops.service.js';
 import { publicOrigin, apiPath } from '../utils/public-url.js';
+import { BOTH_SAID, takesBoth } from '../utils/body-shape.js';
+import { fitterOf, notInShape } from '../platform/body-contract.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -211,9 +213,12 @@ export async function tryOperation(opId: string, req: { params?: any; query?: an
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
   const sees = (await (await import('./view.js')).mayViewIds('flow', [op.flowId], user))(op.flowId);
+  // the body as a caller's would arrive
+  const fit = fitterOf(op.spec.projectId, op.requestSchema, (op.spec as any).components); const fitted = fit && await fit(req.body, req.params || {});
+  if (fitted && 'problems' in fitted) return { status: 400, body: notInShape(fitted.problems), ms: 0 };
   const published = !sees && !!(await prisma.flowVersion.findFirst({ where: { flowId: op.flowId, status: 'PUBLISHED' }, select: { id: true } }));
   await (await import('../platform/reach-out.js')).mayRunTests('operation', op.id, op.spec.projectId, user, published);
-  const r = await runArtifact(op.spec.projectId, op.flowId, { params: req.params || {}, query: req.query || {}, body: req.body ?? {}, headers: req.headers || {} },
+  const r = await runArtifact(op.spec.projectId, op.flowId, { params: req.params || {}, query: req.query || {}, body: (fitted ? fitted.body : req.body) ?? {}, headers: req.headers || {} },
     { draft: !published, userId: user.userId, record: { targetType: 'test', operationId: op.id, forceTrace: true } });
   const error = sees ? r.error : r.callerText ?? r.error;
   const resp = r.output?.__apiResponse ? r.output : { status: error ? 500 : 200, body: error ? { error } : r.output };
@@ -234,7 +239,7 @@ export async function openapi(specId: string, origin?: string, user?: AuthUser) 
     paths[p] = paths[p] || {};
     paths[p][op.method.toLowerCase()] = {
       summary: op.summary || `${op.method} ${op.path}`, operationId: op.id, parameters: params,
-      ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, content: { 'application/json': { schema: byProduct(op.requestSchema) } } } } : {}),
+      ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, ...(takesBoth(op.requestSchema) && { description: BOTH_SAID }), content: { 'application/json': { schema: byProduct(op.requestSchema) } } } } : {}),
       responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' }, 500: { description: NO_DECISION } },
     };
   }

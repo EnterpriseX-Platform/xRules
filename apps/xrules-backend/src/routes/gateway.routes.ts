@@ -10,12 +10,13 @@ import { runArtifact, newRequestId } from '../platform/runner.js';
 import { runBatch } from '../platform/bulk.js';
 import { callerText, REFUSALS } from '../platform/served.js';
 import { servingPin } from '../platform/units.js';
+import { fitterOf, notInShape, type Fitter } from '../platform/body-contract.js';
 import { allow, overLimit, RATE_LIMITED, tellLimit } from '../middleware/rateLimit.js';
 
 const r = Router();
 
 // ---- spec routing table (refreshed every 30 s or on demand)
-type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any; responseSchema: any; rateLimitPerMin: number | null; environment: string | null; releaseId: string | null; deprecated: boolean; sunsetAt: Date | null; publicPath: string | null };
+type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any; /** set when the API takes the body flat or nested */ fit: Fitter | null; responseSchema: any; rateLimitPerMin: number | null; environment: string | null; releaseId: string | null; deprecated: boolean; sunsetAt: Date | null; publicPath: string | null };
 let table = new Map<string, Route[]>(); let loadedAt = 0;
 export function invalidateRoutes() { loadedAt = 0; }
 async function routes() {
@@ -32,7 +33,7 @@ async function routes() {
       const re = new RegExp('^' + o.path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => { keys.push(a || b); return '([^/]+)'; }) + '/?$');
       const comps = (s as any).components || {};
       return { workspaceId: s.workspaceId, specId: s.id, projectId: s.projectId, opId: o.id, flowId: o.flowId, method: o.method, re, keys,
-        requestSchema: o.requestSchema ? forAjv(o.requestSchema, comps) : null, responseSchema: o.responseSchema ? forAjv(o.responseSchema, comps) : null,
+        requestSchema: o.requestSchema ? forAjv(o.requestSchema, comps) : null, fit: fitterOf(s.projectId, o.requestSchema, comps), responseSchema: o.responseSchema ? forAjv(o.responseSchema, comps) : null,
         rateLimitPerMin: (o as any).rateLimitPerMin ?? null, environment: (o as any).environment ?? null, releaseId: (o as any).releaseId ?? null, deprecated: !!(o as any).deprecated, sunsetAt: (s as any).sunsetAt ?? null, publicPath: (o as any).publicPath ?? null };
     });
     t.set(k, ops); t.set(legacy, ops);
@@ -81,15 +82,24 @@ export const handler = async (req: Request, res: Response, next: any) => {
 
     const m = route.re.exec(path)!;
     const params: any = {}; route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+    let sent = req.body;
+    if (route.fit && req.method !== 'GET' && !batch) {
+      const r = await route.fit(sent, params); if ('problems' in r) return res.status(400).json(notInShape(r.problems)); sent = r.body;
+    }
     if (route.requestSchema && req.method !== 'GET' && !batch) {
       const v = validatorFor(route.requestSchema);
-      if (!v(req.body)) { const details = fieldErrors(v.errors); return err(res, 400, 'INVALID_REQUEST', `The request has ${details.length} field error${details.length === 1 ? '' : 's'}`, { details }); }
+      if (!v(sent)) { const details = fieldErrors(v.errors); return err(res, 400, 'INVALID_REQUEST', `The request has ${details.length} field error${details.length === 1 ? '' : 's'}`, { details }); }
     }
 
     if (batch) {
-      const items = Array.isArray(req.body?.items) ? req.body.items : null;
+      let items = Array.isArray(req.body?.items) ? req.body.items : null;
       if (!items) return err(res, 400, 'INVALID_REQUEST', 'Body must be { items: [...] }');
       if (items.length > 1000) return err(res, 413, 'TOO_MANY_ITEMS', 'At most 1,000 items per batch; use a Bulk Run for more');
+      if (route.fit) {
+        const fitted: any[] = [];
+        for (const [i, it] of items.entries()) { const r = await route.fit(it, params); if ('problems' in r) return res.status(400).json(notInShape(r.problems, `items[${i}].`)); fitted.push(r.body); }
+        items = fitted;
+      }
       if (route.requestSchema) {
         const v = validatorFor(route.requestSchema);
         const bad = items.findIndex((it: any) => !v(it));
@@ -105,7 +115,7 @@ export const handler = async (req: Request, res: Response, next: any) => {
     const ik = idemKey ? `${key.keyId}|${route.opId}|${idemKey}` : null;
     if (ik && idem.has(ik)) { const h = idem.get(ik)!; res.setHeader('Idempotent-Replay', 'true'); return res.status(h.status).json(h.body); }
 
-    const result = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runArtifact(route.projectId, route.flowId, { params, query: req.query, body: req.body ?? {}, headers: { 'x-request-id': requestId } }, {
+    const result = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runArtifact(route.projectId, route.flowId, { params, query: req.query, body: sent ?? {}, headers: { 'x-request-id': requestId } }, {
       record: { targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string },
     }));
     res.setHeader('Server-Timing', `app;dur=${result.ms}`);

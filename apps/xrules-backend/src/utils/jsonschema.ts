@@ -41,7 +41,7 @@ export function to31(v: any): any {
   for (const [k, x] of Object.entries(v)) {
     if (k === 'nullable') continue;
     if (k === 'example') { o.examples = [x]; continue; }
-    if (k === 'x-range' || k === 'x-values') continue;
+    if (k === 'x-range' || k === 'x-values' || k === 'x-body') continue;
     o[k] = to31(x);
   }
   if (v.nullable === true && typeof o.type === 'string') o.type = [o.type, 'null'];
@@ -74,6 +74,7 @@ export type Change = { side: 'request' | 'response'; op: string; path: string; c
 export function diff(op: string, before: { request?: any; response?: any; components?: any }, after: { request?: any; response?: any; components?: any }): Change[] {
   const out: Change[] = [];
   for (const side of ['request', 'response'] as const) {
+    if (side === 'request' && before.request?.['x-body'] !== after.request?.['x-body']) out.push({ side, op, path: '(body)', change: after.request?.['x-body'] ? 'may be sent flat or nested' : 'must be sent in the shape shown', breaking: !after.request?.['x-body'] });
     const a = new Map(flatten(before[side] || {}, before.components).map(f => [f.path, f]));
     const b = new Map(flatten(after[side] || {}, after.components).map(f => [f.path, f]));
     const add = (path: string, change: string, breaking: boolean) => out.push({ side, op, path, change, breaking });
