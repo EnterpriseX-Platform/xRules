@@ -7,6 +7,7 @@ import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { mayViewProducts } from '../services/view.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { assertNotFrozen } from '../services/freeze.js';
 import { approvedHere, calledWith, keepLive, keptNote, settingRows } from './product-live.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -56,7 +57,7 @@ const log = async (projectId: string, user: AuthUser, action: string, id: string
 
 /** Save the sheet: every row given (new ones without id), the removed ones stamped. */
 export async function save(data: { projectId: string; rows: { id?: string; name: string; values: Record<string, any> }[]; removed?: string[] }, user: AuthUser) {
-  const p = await assertEdit(data.projectId, user, 'products');
+  const p = await assertEdit(data.projectId, user, 'products'); await assertNotFrozen(p.id, user);
   const names = new Set<string>();
   for (const r of data.rows || []) {
     const n = String(r.name || '').trim(); if (!n) throw new ValidationError('Every setting needs a name');
@@ -97,7 +98,7 @@ export async function save(data: { projectId: string; rows: { id?: string; name:
 
 export async function remove(ids: string[], user: AuthUser) {
   const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] }, deletedAt: null } });
-  for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
+  for (const pid of new Set(rows.map(r => r.projectId))) { await assertEdit(pid, user, 'products'); await assertNotFrozen(pid, user); }
   for (const r of rows) await assertValues(r.projectId, r, changedValues(r.values, {}), user);
   for (const pid of new Set(rows.map(r => r.projectId))) await (await import('./live-use.js')).assertSettingNames(pid, rows.filter(r => r.projectId === pid) as any[], 'remove');
   for (const pid of new Set(rows.map(r => r.projectId))) await keepLive(pid);
@@ -108,7 +109,7 @@ export async function remove(ids: string[], user: AuthUser) {
 
 export async function restore(ids: string[], user: AuthUser) {
   const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] }, deletedAt: { not: null } } });
-  for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
+  for (const pid of new Set(rows.map(r => r.projectId))) { await assertEdit(pid, user, 'products'); await assertNotFrozen(pid, user); }
   for (const r of rows) {
     for (const product of Object.keys((r.values as any) || {})) await assertEdit(r.projectId, user, 'products', { product });
     await assertNotWaiting({ projectId: r.projectId, products: Object.keys((r.values as any) || {}) });
@@ -122,7 +123,7 @@ export async function restore(ids: string[], user: AuthUser) {
 
 /** The settings a template brings, with a value for its product. A setting that is there already keeps its values and its live mark; only an empty column is filled. */
 export async function startSettings(projectId: string, product: string, settings: { name: string; value: any; tunable?: boolean }[], user: AuthUser) {
-  const p = await assertEdit(projectId, user, 'products', { product });
+  const p = await assertEdit(projectId, user, 'products', { product }); await assertNotFrozen(p.id, user);
   const rows = await prisma.productSetting.findMany({ where: { projectId: p.id, deletedAt: null } }); let position = rows.length;
   for (const s of settings) {
     const hit = rows.find(r => r.name.toLowerCase() === s.name.toLowerCase());

@@ -117,7 +117,7 @@ async function baseDefinitions(t: any): Promise<Base> {
 
 /** A rule named by a number to vary: one of the product's own project. */
 async function ruleOf(id: string, projectId: string) {
-  const r = await prisma.rule.findFirst({ where: { id: String(id), projectId }, select: { id: true, name: true, definition: true, locked: true, lockedById: true, reviewState: true } });
+  const r = await prisma.rule.findFirst({ where: { id: String(id), projectId }, select: { id: true, projectId: true, name: true, definition: true, locked: true, lockedById: true, reviewState: true } });
   if (!r) throw new NotFoundError('Rule');
   return r;
 }

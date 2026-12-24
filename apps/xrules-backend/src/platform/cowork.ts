@@ -68,7 +68,7 @@ export async function apply(data: { projectId: string; flow?: string; newTerms?:
   const p = await assertProjectAccess(data.projectId, user, 'write');
   const out = { terms: 0, rules: [] as string[], tests: 0, errors: [] as string[] };
   // each part has its own team; all are asked before anything is written (words are asked one by one: a missing one may be added)
-  if (data.rules?.length) await assertEdit(p.id, user, 'shared_rules');
+  if (data.rules?.length) { await assertEdit(p.id, user, 'shared_rules'); await (await import('../services/freeze.js')).assertNotFrozen(p.id, user); }
   const f = data.flow ? await prisma.flow.findFirst({ where: { projectId: p.id, OR: [{ id: data.flow }, { slug: data.flow }] } }) : null;
   if (f && data.tests?.length) await assertCaseEdit({ targetType: 'decision_flow', targetId: f.id, projectId: p.id }, user);
   for (const t of data.newTerms || []) { await upsertTerm({ projectId: p.id, ...t }, user); out.terms++; }

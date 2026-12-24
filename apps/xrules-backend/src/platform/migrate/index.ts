@@ -4,6 +4,7 @@
 import { prisma } from '../../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../../services/_access.js';
+import { assertNotFrozen } from '../../services/freeze.js';
 import { assertViewItem, onlySeen } from '../../services/view.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import type { Importer, ImportPlan } from './types.js';
@@ -67,7 +68,7 @@ async function previewOf(body: FileBody) {
 /** Create a new project from a file: words, reasons, a steps topic per plan topic, reference tables, and the report. */
 export async function importFile(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
   // who may not make anything of the file has it not read either
-  if (body.projectId) await assertEdit(body.projectId, user, 'products'); else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules');
+  if (body.projectId) { const p = await assertEdit(body.projectId, user, 'products'); await assertNotFrozen(p.id, user); } else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules');
   return inLine(user.userId, () => importOf(body, user, tenant));
 }
 async function importOf(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {

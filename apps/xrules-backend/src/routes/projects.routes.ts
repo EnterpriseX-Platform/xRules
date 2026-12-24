@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import * as projectsService from '../services/projects.service.js';
+import { endFreeze, getFreeze, setFreeze } from '../services/freeze.js';
 import { authMiddleware } from '../middleware/auth.js';
 
 // Tenant + project role are already checked by tenantGuard (req.tenant / req.projectRole).
@@ -22,5 +23,10 @@ router.put('/:id/members/:userId', h(async (req, res) => {
 router.delete('/:id/members/:userId', h(async (req, res) => {
   res.json({ success: true, data: await projectsService.setProjectMember(req.params.id, req.params.userId, null, req.tenant!, req.user!) });
 }));
+
+// from one day to another the rules stay as they are (services/freeze.ts); setting and ending one is for administrators of the project
+router.get('/:id/freeze', h(async (req, res) => { res.json({ success: true, data: await getFreeze(req.params.id, req.user!) }); }));
+router.put('/:id/freeze', h(async (req, res) => { res.json({ success: true, data: await setFreeze(req.params.id, req.body ?? {}, req.user!) }); }));
+router.delete('/:id/freeze', h(async (req, res) => { res.json({ success: true, data: await endFreeze(req.params.id, req.user!) }); }));
 
 export default router;
