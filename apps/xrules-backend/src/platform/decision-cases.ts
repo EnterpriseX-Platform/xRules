@@ -67,8 +67,13 @@ export const bareResult = (r: any) => ({ id: r.id, name: r.name, pass: r.pass, r
 /** The case itself, for somebody who may not read the decision it was made from. */
 const closed = <T extends Case>(c: T): T => { const { input: _i, expected: _e, lastResult, ...rest } = c as any; return { ...rest, input: {}, expectations: [], inputHidden: true,
   lastResult: lastResult ? { at: lastResult.at, status: lastResult.status, ms: lastResult.ms, checks: (lastResult.checks || []).map(bareCheck) } : null }; };
+/** Without what is kept for case-changes.ts: the parts a case ran on name items of other projects, and the last pass holds what it expected then. */
+export function withoutParts<T>(c: T): T {
+  const { lastPass: _pass, ...rest } = c as any; if (!rest.lastResult?.parts && !rest.lastResult?.app) return rest;
+  const { parts: _parts, app: _app, ...lastResult } = rest.lastResult; return { ...rest, lastResult };
+}
 /** For every answer that holds cases. */
-export async function casesSeen<T extends Case>(cases: T[], user?: AuthUser | null): Promise<T[]> { const may = await openTo(cases, user); return cases.map(c => (may(c) ? c : closed(c))); }
+export async function casesSeen<T extends Case>(cases: T[], user?: AuthUser | null): Promise<T[]> { const may = await openTo(cases, user); return cases.map(c => withoutParts(may(c) ? c : closed(c))); }
 
 /** A case saved with exactly the request of a case made from a decision (a copy of it, a sheet that was read in again) holds the same applicant: it gets the same mark. */
 export async function markFor(targetType: string, targetId: string): Promise<(input: any) => CaseSource | undefined> {

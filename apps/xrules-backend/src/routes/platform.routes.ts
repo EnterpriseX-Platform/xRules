@@ -252,6 +252,7 @@ r.post('/tests', authMiddleware, h(async req => (await import('../platform/testi
 r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform/testing.js')).saveSheet(req.body, req.user)));
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));
 r.put('/tests/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).updateCase(req.params.id, req.body, req.user)));
+r.get('/tests/:id/cause', authMiddleware, h(async req => (await import('../platform/case-changes.js')).whyFails(req.params.id, req.user)));   // why it fails: what is another one since it passed
 r.post('/tests/:id/run', authMiddleware, h(async req => {
   const c = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true, targetType: true, targetId: true, ruleId: true } }); if (!c) throw new NotFoundError('Test case');
   await mayRunTests(c.targetType || 'rule', String(c.targetId || c.ruleId || ''), c.projectId, req.user);

@@ -151,7 +151,7 @@ export async function renameColumn(projectId: string, from: string, to: string, 
 }
 
 /** A product's column in a setting: by its name, else by its API code (the gateway sends "personal-loan" for "Personal loan"). */
-function valueFor(values: any, product: string | null) {
+export function valueFor(values: any, product: string | null) {
   if (!product || !values) return undefined;
   if (product in values) return values[product];
   const code = codeOf(product); const hits = code ? Object.keys(values).filter(k => codeOf(k) === code) : [];
