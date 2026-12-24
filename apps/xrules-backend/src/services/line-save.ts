@@ -23,6 +23,6 @@ export function putLines(def: any, save: any): any {
   const rules: any[] = [];
   // walked with a list of its own: thousands of new lines stand each under the one before
   const place = (first: any[]) => { const todo = [...first].reverse(); while (todo.length) { const line = todo.pop(); rules.push(line); const next = under.get(line.id); if (next) for (let i = next.length - 1; i >= 0; i--) todo.push(next[i]); } };
-  place(under.get(null) || []); for (const line of lines.values()) place([line]);
+  place(under.get(null) || []); Array.from(lines.values()).forEach(line => place([line]));
   return { ...rest, rules };
 }

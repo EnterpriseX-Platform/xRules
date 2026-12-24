@@ -27,7 +27,8 @@ test('looked up by value, the checks say what comparing every pair says', () => 
     const rows = Array.from({ length: 12 }, () => [CELLS[next(CELLS.length)], CELLS[next(CELLS.length)]]);
     const got = say(table(policy, rows)).filter(f => f.kind === 'unused' || f.kind === 'overlap').map(f => `${f.kind} ${f.rows.join('-')}`).sort();
     // the same conditions on two lines are told whatever the policy, against the first of them only
-    const want = pairs(policy, rows); const extra = got.filter(x => !want.includes(x)), missing = want.filter(x => !got.includes(x));
+    const twice = (x: string) => { const [i, j] = x.split(' ')[1].split('-').map(Number); return JSON.stringify(rows[i - 1]) === JSON.stringify(rows[j - 1]); };
+    const want = pairs(policy, rows); const extra = got.filter(x => !want.includes(x) && !twice(x)), missing = want.filter(x => !got.includes(x));
     assert.deepEqual({ extra, missing }, { extra: [], missing: [] }, `${policy} ${JSON.stringify(rows)}`);
   }
 });

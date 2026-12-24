@@ -33,7 +33,7 @@ test('groups, further conditions and nested fields are read the same way', () =>
 
 test('a request with a table inside a table run, or per item of a list, reads its own values', () => {
   const per = { perItem: { list: 'loans' }, inputs: [{ name: 'loans[].amount' }, { name: 'limit' }], outputs: [{ name: 'flag' }], rules: [{ inputs: ['> 100', '> 1'], outputs: ['big'] }] };
-  assert.equal(evaluateTable(per, { limit: 5, loans: [{ amount: 50 }, { amount: 500 }, { amount: 900 }] }).length, 2);
+  assert.equal(evaluateTable(per, { limit: 5, loans: [{ amount: 50 }, { amount: 500 }, { amount: 900 }] }).result.length, 2);
   assert.deepEqual(evaluateTable(per, { limit: 0, loans: [{ amount: 500 }] }), []);
 });
 
@@ -48,7 +48,21 @@ test('a table of 20,000 lines answers in milliseconds', () => {
   for (const i of [0, 7, 9_999, 19_999]) { const at = def.rules.findIndex((r: any) => r.inputs.every((c: any, k: number) => matchCell(c, (ask(i) as any)[def.inputs[k].name]))); assert.equal(evaluateTable(def, ask(i)).rate, at / 100); }
   const t = performance.now(); for (let k = 0; k < 50; k++) evaluateTable(def, ask(19_999 - k)); const each = (performance.now() - t) / 50;
   console.log(`# 20,000 lines: ${each.toFixed(2)} ms per request, the last lines first`);
-  assert.ok(each < 40, `${each.toFixed(1)} ms per request`);
+  assert.ok(each < 5, `${each.toFixed(1)} ms per request`);
+});
+
+test('found by the value they name, the lines answer as gone through one by one', () => {
+  const cells = ['-', '= A', '!= A', 'IN A, B', 'IN 1, C', '1', '= 1.0', 'C', '> 0', 'null', 'IN', '= income', 'C TXT A', 'true', '1,000', '']; const n = LONG_TABLE + 60;
+  for (const hitPolicy of ['FIRST_MATCH', 'STANDARD', 'ARRAY', 'EVALUATE_ALL']) {
+    // most lines name a value of their own; between them stand lines of every other kind
+    const rules = Array.from({ length: n }, (_, i): any => ({ inputs: [i % 3 ? `IN K${i}, K${i + 1}` : cells[(i / 3) % cells.length], i % 7 ? '-' : '> 2'], outputs: [i], ...(i % 41 === 0 && { or: [{ when: { b: '= 9' } }] }), ...(i % 43 === 0 && { match: 'any' }), ...(i === 90 && { inputs: ['else', ''] }) }));
+    const def = { hitPolicy, inputs: [{ name: 'a' }, { name: 'b' }], outputs: [{ name: 'out' }], rules };
+    for (const a of ['K7', 'K100', 'A', 'B', 'C', 1, '1', '1.0', 1000, '1,000', true, 'true', null, undefined, '', 'IN', 'none', ['A'], ['K7', 'K8'], NaN]) for (const b of [1, 5, 9]) {
+      const input = { a, b, income: 1 };
+      // new lines are gone through one by one, the same lines asked again are looked up
+      const plain = evaluateTable({ ...def, rules: rules.map(r => ({ ...r })) }, input); for (let k = 0; k < 3; k++) assert.deepEqual(evaluateTable(def, input), plain, `${hitPolicy}, a ${JSON.stringify(a)}, b ${b}`);
+    }
+  }
 });
 
 test('a short plain table still goes to the engine, a long one stays here', () => {

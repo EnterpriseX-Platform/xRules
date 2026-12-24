@@ -433,7 +433,8 @@ function listWhere(kind: 'any' | 'all' | 'count', path: string, cell: string, in
 }
 // ---- long tables: a condition is read once and then only compared. `test` gives the answer of matchCell for a plain value (a text, a
 // number, nothing), and undefined for what it does not know; a condition with more to it (a formula, a day, a group) has no test.
-type Test = (actual: any) => boolean | undefined;
+/** `named`: the only values it can be true for, where it names them one by one. */
+type Test = ((actual: any) => boolean | undefined) & { named?: { texts: Set<string>; numbers: Set<number> } };
 type ReadCell = { name: string; cell: any; plain: boolean; test: Test | null };
 type ReadRow = { cols: any; inputs: any; or: any; more: any; match: any; groups: { any: boolean; cells: ReadCell[] }[] };
 const single = (v: any) => v === null || typeof v !== 'object';
@@ -445,9 +446,10 @@ const NO_VALUE = /^(?:!|[<>=]|C IN|C TXT|WITHIN|SINCE|STARTS|NULL|NOT NULL|BTW|I
 function valuesTest(items: string[], whole?: string): Test | null {
   const texts = new Set<string>(), numbers = new Set<number>();
   for (const x of items) { if (/GROUP:/i.test(x) || cellDay(x) !== null) return null; texts.add(unq(x)); const n = num(x); if (!isNaN(n)) numbers.add(n); }
-  return a => { if (!single(a)) return undefined; if (typeof a === 'number') return numbers.has(a);
+  const test: Test = a => { if (!single(a)) return undefined; if (typeof a === 'number') return numbers.has(a);
     if (numbers.size && typeof a !== 'boolean') { const n = num(a); if (!isNaN(n) && numbers.has(n)) return true; }
     return texts.has(String(a)) || (whole !== undefined && a === whole); };
+  test.named = { texts: whole === undefined ? texts : new Set([...texts, whole]), numbers }; return test;
 }
 const not = (t: Test | null): Test | null => t && (a => { const x = t(a); return x === undefined ? x : !x; });
 export function readCell(cell: any): Test | null {
@@ -491,6 +493,34 @@ function seen(input: any, name: string): any {
   if (!SEEN || FRAMES.length) return get(input, name);
   if (SEEN.has(name)) return SEEN.get(name);
   const v = get(input, name); SEEN.set(name, v); return v;
+}
+// ---- the lines of a long table that name the value asked about (branch = B12): found, not gone through. Made when the same lines are
+// asked a second time, so a table read for one request alone costs nothing more; a published version is kept between requests.
+type LineIndex = { name: string; texts: Map<string, number[]>; numbers: Map<number, number[]>; open: number[] };
+const INDEX = new WeakMap<object, { inputs: any; index: LineIndex | null | undefined }>();
+function indexOf(def: any, lines: any[]): LineIndex | null {
+  const known = INDEX.get(lines);
+  if (!known || known.inputs !== def.inputs) { INDEX.set(lines, { inputs: def.inputs, index: undefined }); return null; }
+  if (known.index !== undefined) return known.index;
+  // only a line that is nothing but plain conditions which must all hold is found by one of them; any other is always looked at
+  const plain = lines.map(r => { const gs = r && typeof r === 'object' ? readRow(def, r) : []; return gs.length === 1 && !gs[0].any && gs[0].cells.every(c => c.test) ? gs[0].cells : null; });
+  let best: LineIndex | null = null, most = 1;
+  for (const name of new Set<string>((def.inputs || []).map((c: any) => String(c?.name)))) {
+    const at: LineIndex = { name, texts: new Map(), numbers: new Map(), open: [] }; const put = (m: Map<any, number[]>, k: any, i: number) => { const xs = m.get(k); if (!xs) m.set(k, [i]); else if (xs[xs.length - 1] !== i) xs.push(i); };
+    plain.forEach((cells, i) => { const named = cells?.find(c => c.name === name && c.test?.named)?.test?.named; if (!named) { at.open.push(i); return; } named.texts.forEach(t => put(at.texts, t, i)); named.numbers.forEach(n => put(at.numbers, n, i)); });
+    // how few lines are left to look at, roughly
+    const worth = lines.length / (at.open.length + (lines.length - at.open.length) / Math.max(1, at.texts.size)); if (worth > Math.max(2, most)) { best = at; most = worth; }
+  }
+  known.index = best; return best;
+}
+/** The lines that may hold for this request, in their order; null when every line has to be looked at. */
+function maybeLines(def: any, lines: any[], input: any): any[] | null {
+  if (lines.length < LONG_TABLE || FRAMES.length) return null;
+  const at = indexOf(def, lines); if (!at) return null;
+  const v = seen(input, at.name); if (!single(v)) return null;
+  const n = typeof v === 'number' ? v : typeof v === 'boolean' ? NaN : num(v);
+  const found = [at.open, (typeof v !== 'number' && at.texts.get(String(v))) || [], (!isNaN(n) && at.numbers.get(n)) || []];
+  return [...new Set(found.flat())].sort((a, b) => a - b).map(i => lines[i]);
 }
 function readHolds(c: ReadCell, input: any): boolean {
   if (!c.plain) return cellHolds(c.name, c.cell, input);
@@ -595,21 +625,26 @@ export function evaluateTable(def: any, input: any, catalogue: Reason[] = []): a
   CTX = (catalogue as any)?.project || null; ROOT = input; FRAMES = []; FIRED = []; SEEN = new Map();
   try { return evaluateIn(def, input, catalogue); } finally { ({ CTX, ROOT, FRAMES, FIRED, SEEN } = prev); }
 }
+const ELSE = new WeakMap<object, { row: any }>();
+function elseOf(rows: any[]): any {
+  let at = ELSE.get(rows); if (!at) ELSE.set(rows, at = { row: rows.find(r => Array.isArray(r?.inputs) && r.inputs.some(isElseCell)) }); return at.row;
+}
 function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const outs: string[] = (def?.outputs || []).map((o: any) => o.name);
   const policy = String(def?.hitPolicy || 'STANDARD').toUpperCase();
   const first = policy === 'FIRST' || policy === 'FIRST_MATCH' || policy === 'UNIQUE' || policy === 'ANY';
   const rows: any[] = def?.rules || [];
-  const elseRow = rows.find(r => Array.isArray(r?.inputs) && r.inputs.some(isElseCell));
+  const elseRow = elseOf(rows);
   // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone);
   // in the Else row of a plain table (strict, see plainTable) it is null, as after an engine answer
   const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) { if (def?.strict && r === elseRow) o[n] = null; return; } o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
+  const per = def?.perItem?.list ? String(def.perItem.list).replace(/(\[\])?$/, '[]') : '';
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];
   const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${rows.indexOf(r) + 1}`);
   const runLines = (where?: string[]) => {
     const got: any[] = [];
-    for (const r of rows) {
+    for (const r of (policy !== 'EVALUATE_ALL' && !per && maybeLines(def, rows, input)) || rows) {
       if (r === elseRow) continue;
       FIRED = [];
       const ok = rowMatches(def, r, input);
@@ -622,7 +657,6 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
     }
     return got;
   };
-  const per = def?.perItem?.list ? String(def.perItem.list).replace(/(\[\])?$/, '[]') : '';
   const perItems: { row: any; at: string }[] = [];
   if (per) {
     // the table runs once per item of the list; "first" stops at the first item with a matching line
