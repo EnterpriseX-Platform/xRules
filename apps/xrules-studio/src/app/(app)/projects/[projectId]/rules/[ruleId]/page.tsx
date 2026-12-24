@@ -267,10 +267,10 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   if (t === 'DECISION_TABLE') {
     const drop = () => { clearTimeout(timer.current); pending.current = {}; };
     // read again on a click only: it would take what is being typed, and an open dialog, with it
-    const show = async (leave: boolean) => { if (leave) drop(); else flush(); await chain.current; if (!leave && clash.current) return; forgetUndo(); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); };
+    const show = async (leave: boolean) => { if (leave) drop(); else flush(); await chain.current; if (!leave && clash.current) return; if (leave) onState('Saved'); forgetUndo(); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); };
     const keep = () => { drop(); const definition = lastDef.current; chain.current = chain.current.then(() => save.mutateAsync({ definition, whole: true })).catch(() => {}); };
     return <>
-      {others && <div className="mb-3" role="status"><Notice kind={others === 'clash' ? 'error' : 'info'}><div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      {others && <div className="mb-3 sticky top-[var(--head-h,0px)] z-10 bg-bg" role="status"><Notice kind={others === 'clash' ? 'error' : 'info'}><div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span>{others === 'clash' ? 'Somebody else changed the same part of this table. Your last change is not saved.' : 'Somebody else changed this table too.'}</span>
         <span className="flex gap-2">{others === 'clash' ? <><Btn kind="tertiary" onClick={() => show(true)}>Show their table</Btn><Btn kind="tertiary" onClick={keep}>Save my table</Btn></> : <Btn kind="tertiary" onClick={() => show(false)}>Show their changes</Btn>}</span>
       </div></Notice></div>}
