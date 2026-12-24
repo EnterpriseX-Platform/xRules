@@ -204,8 +204,9 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     if (findings) (output as any).lineage = { flow: `${flow.slug}@${flow.version}`, ...((output as any).lineage || {}) };
     const product = productIn(trace); let executionId: string | undefined;
     if (findings || product.topicId || flow.topicId || parseSolverHeaders(req).audit) {
-      const lineage = { flow: `${flow.slug}@${flow.version}`, ...((output as any)?.lineage && typeof (output as any).lineage === 'object' ? (output as any).lineage : {}), ...product };
-      executionId = await keep({ output: (output ?? undefined) as object, findings, lineage, status: 'SUCCESS', duration, ...sampledTrace(trace, !!findings?.length || (output as any)?.passed === false) }) ?? undefined;
+      const { limits: _broke, turnedBy: _by, ...given } = (output as any)?.lineage && typeof (output as any).lineage === 'object' ? (output as any).lineage : {} as any;   // which limits were broken is written here, not by the flow
+      const lineage = { flow: `${flow.slug}@${flow.version}`, ...given, ...product };
+      executionId = await keep({ output: (output ?? undefined) as object, findings, lineage, status: 'SUCCESS', duration, ...sampledTrace(trace, !!findings?.length || (output as any)?.passed === false || !!product.limits) }) ?? undefined;
       if (findings && executionId) (output as any).executionId = executionId;
     }
     if (executionId) res.setHeader('X-Execution-Id', executionId);
