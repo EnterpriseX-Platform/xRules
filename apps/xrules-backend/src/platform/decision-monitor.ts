@@ -12,7 +12,7 @@ import { projectScope } from './scope.js';
 import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
-  type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
+  type Bins, type Cut, type Profile, type Rollup, emptyRollup, emptyCuts, addDecision, mergeRollup, cutFrom, binOf, binLabels,
   flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, badField, badRates, isIdentifier, countIn, carryRates, outcomeLine, outcomeLines, type OutcomeLine, ENOUGH, MISSING, OTHER,
 } from './drift.js';
 
@@ -114,8 +114,8 @@ async function fold(rows: Row[]) {
       await tx.$executeRawUnsafe(`INSERT INTO decision_rollups (id, "topicId", "projectId", hour, "updatedAt") VALUES ($1, $2, $3, ($4::timestamptz AT TIME ZONE 'UTC'), now()) ON CONFLICT ("topicId", hour) DO NOTHING`,
         `dr${a.topicId.slice(-12)}${a.hour.getTime().toString(36)}`, a.topicId, a.projectId, a.hour);
       const cur = (await tx.$queryRawUnsafe<any[]>(`SELECT * FROM decision_rollups WHERE "topicId" = $1 AND hour = ($2::timestamptz AT TIME ZONE 'UTC') FOR UPDATE`, a.topicId, a.hour))[0];
-      const m = mergeRollup({ n: cur.n, errors: cur.errors, approved: cur.approved, limitSum: Number(cur.limitSum), limitN: cur.limitN, outcomes: cur.outcomes || {}, reasons: cur.reasons || {}, score: cur.score || {}, fields: cur.fields || {} }, a.r);
-      await tx.decisionRollup.update({ where: { id: cur.id }, data: { n: m.n, errors: m.errors, approved: m.approved, limitSum: m.limitSum, limitN: m.limitN, outcomes: m.outcomes, reasons: m.reasons, score: m.score, fields: m.fields as any } });
+      // the totals and every map of a rollup (drift.ts), and nothing else of the row
+      await tx.decisionRollup.update({ where: { id: cur.id }, data: mergeRollup(mergeRollup(emptyRollup(), cur), a.r) as any });
     });
   }
   return acc.size;
@@ -154,7 +154,7 @@ export async function rebuild(topicId: string, days = 30, bands = false) {
   const until = wmRow ? new Date((wmRow.value as any).at) : new Date();
   const from = floorHour(new Date(Date.now() - days * 86400_000));
   await prisma.decisionRollup.deleteMany({ where: { topicId, hour: { gte: from } } });
-  await prisma.decisionRollup.updateMany({ where: { topicId, hour: { lt: from } }, data: { score: {}, fields: {} } });
+  await prisma.decisionRollup.updateMany({ where: { topicId, hour: { lt: from } }, data: emptyCuts() as any });
   let cur = { at: from, id: '' }; let n = 0;
   for (;;) {
     const rows = await prisma.$queryRawUnsafe<Row[]>(`${SELECT_ROWS}

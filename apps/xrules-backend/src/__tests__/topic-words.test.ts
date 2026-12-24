@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateTable, matchCell } from '../services/table-eval.js';
-import { byDependency } from '../platform/topic-run.js';
+import { byDependency, needsOf, planKey } from '../platform/topic-run.js';
 
 test('contains / does not contain on lists and text (116)', () => {
   assert.equal(matchCell('C IN Reject', ['Refer', 'Reject']), true);
@@ -32,4 +32,12 @@ test('a calculation that reads the word it sets runs after the one that first se
   const a = { id: 'final', definition: { lines: [{ name: 'FinalCreditLine', expr: 'IF(waive, 0, FinalCreditLine)' }] } };
   const b = { id: 'credit', definition: { lines: [{ name: 'FinalCreditLine', expr: 'income * 2' }] } };
   assert.deepEqual(byDependency(['final', 'credit'], [a, b]), ['credit', 'final']);
+  assert.deepEqual([...needsOf(['final', 'credit'], [a, b])].map(([id, of]) => [id, [...of]]), [['final', ['credit']], ['credit', []]]);
+});
+
+test('the key of a served plan names its release, its product and each version', () => {
+  const rule = { definition: {}, ruleVariables: null, inputSchema: null, outputSchema: null };
+  const plan: any = { release: { id: 'rel', name: 'R', scope: 'product' }, product: { rev: 'p3' }, rules: { a: { ...rule, version: 2 }, b: rule }, flows: { f: { version: 4 }, g: { graph: {} }, h: {} }, left: [] };
+  assert.equal(planKey(plan), 'rel|p3|a@2,b@|f@4,g@release,h@working');
+  assert.equal(planKey({ release: null, rules: {}, flows: {}, left: [] }), '|||');
 });

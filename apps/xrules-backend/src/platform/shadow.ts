@@ -211,7 +211,7 @@ export async function settle(topicId: string, body: { ids?: string[]; pattern?: 
 /** paths: read from the request itself. near: read from what a step was handed, which may be a part of the request under another name.
  *  whole: a step reads all of it. sides: what keeps an applicant on one side of a split; without it the whole request does.
  *  makes: the results the rules name. */
-type Reads = { paths: Set<string>; near: Set<string>; whole: boolean; sides: Set<string>; makes: Set<string> };
+export type Reads = { paths: Set<string>; near: Set<string>; whole: boolean; sides: Set<string>; makes: Set<string> };
 type Word = { term: string; path: string; aggregate: any };
 /** A path without the places in a list: contacts[0].phone and contacts.0.phone are contacts.phone. */
 const pathOf = (p: any) => String(p).replace(/\[[^\]]*\]/g, '').replace(/\s*\.\s*/g, '.').replace(/\.\d+(?=\.|$)/g, '').replace(/^\.+|\.+$/g, '').trim();
@@ -246,7 +246,7 @@ const EXPR_KEYS = new Set(['expression', 'condition', 'when', 'where', 'budget']
 const FLOW_MAKES = ['decision', 'calc', 'score', 'model', 'offers', 'found', 'http', 'values', 'table', 'kept', 'sorted', 'cached', 'task', 'parallel', 'envelope', 'release', 'result', 'error', 'items', 'picked', 'allocation', 'route', 'arm', 'Math', 'JSON', 'Date'];
 /** What the working copy of the product reads of a request, taken from where its rules name data: conditions, formulas, scripts and the settings
  *  of steps. A label, a note or a message names none. In doubt a field counts as read: hidden, it would change what a case tests. */
-async function readsIn(topicId: string, projectId: string, known: string[]): Promise<Reads> {
+export async function readsIn(topicId: string, projectId: string, known: string[]): Promise<Reads> {
   const { draftRuns, graphOf } = await import('./live-use.js'); const { compileExpr } = await import('../services/expr.js'); const { readExpression } = await import('../services/sandbox.service.js'); const { CALC_FUNCS, calcExpr, plainTable } = await import('../services/execute.service.js');
   const { groupsOf, isFormulaArg, whereParts } = await import('../services/table-eval.js'); const { tableWords } = await import('../services/rule-tables.js'); const { makes } = await import('./topic-run.js'); const { fillSettings } = await import('./product-settings.js');
   const r: Reads = { paths: new Set(), near: new Set(), whole: false, sides: new Set(), makes: new Set() }; const vocabulary = new Map<string, Word[]>(); const FUNCS = [...Object.keys(CALC_FUNCS), 'ASSIGN'];
@@ -355,7 +355,7 @@ function isRead(r: Reads, at: string): boolean {
 }
 const HIDDEN = '••••';
 /** A request without the personal data that no rule reads, and which personal fields stay. Lists and objects keep their shape. at: the name of a value that is not a whole request. */
-function hide(input: any, r: Reads, kept: Set<string>, at = ''): any {
+export function hide(input: any, r: Reads, kept: Set<string>, at = ''): any {
   const blank = (v: any) => v === null || v === undefined || v === ''; const all = r.whole || [...r.sides].some(k => blank(getPath(input, k)) && blank(input?.[k]));
   const go = (v: any, at: string, personal: boolean): any => {
     if (Array.isArray(v)) return v.map(x => go(x, at, personal)); if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, at ? `${at}.${k}` : k, personal || isPersonalKey(k, x))]));

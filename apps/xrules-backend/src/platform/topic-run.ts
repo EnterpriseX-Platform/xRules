@@ -187,7 +187,16 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
   return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan };
 }
-const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${p.product?.rev ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
+/** What a served answer depends on, one part each; whatever else can change the answer is added at the end. The first part is the
+ *  release, which names the content and is not content itself. */
+export const planParts = (p: ServedPlan): string[] => [
+  p.release?.id ?? '',
+  p.product?.rev ?? '',
+  Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(','),
+  Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(','),
+];
+/** Two plans with the same key may share what was read for them. */
+export const planKey = (p: ServedPlan) => planParts(p).join('|');
 
 /** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
@@ -331,13 +340,18 @@ export function makes(r: any): string[] {
   return (d.outputs || []).map((o: any) => String(o?.name || '')).filter(Boolean);
 }
 function reads(r: any): string { const d: any = r?.definition || {}; return JSON.stringify({ i: d.inputs, r: d.rules, l: (d.lines || []).map((l: any) => (l?.table ? tableWords(l.table).join(' ') : l?.expr)) }); }
-export function byDependency(ids: string[], rules: any[]): string[] {
+/** For each of these rules, those among them that work out a word it reads. */
+export function needsOf(ids: string[], rules: any[]): Map<string, Set<string>> {
   const of = new Map(ids.map(id => [id, rules.find(r => r.id === id)]));
   const needs = new Map<string, Set<string>>();
   for (const a of ids) {
     const ra = of.get(a); const txt = ra ? reads(ra) : '';
     needs.set(a, new Set(ids.filter(b => b !== a && of.get(b) && makes(of.get(b)).some(w => new RegExp(`(?<![\\w.])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(txt)))));
   }
+  return needs;
+}
+export function byDependency(ids: string[], rules: any[]): string[] {
+  const needs = needsOf(ids, rules);
   const out: string[] = []; const seen = new Set<string>(); const busy = new Set<string>();
   const visit = (id: string) => { if (seen.has(id) || busy.has(id)) return; busy.add(id); for (const n of ids) if (needs.get(id)!.has(n)) visit(n); busy.delete(id); seen.add(id); out.push(id); };
   ids.forEach(visit);

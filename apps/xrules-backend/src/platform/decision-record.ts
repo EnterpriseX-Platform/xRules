@@ -29,7 +29,7 @@ export function sampledTrace(trace: TraceStep[], always: boolean): { trace: any;
   return { trace: traceFull ? trace : { summary: trace.map(stepSummary) }, traceFull };
 }
 /** The steps of a product as the pages show a trace; which lines matched and which reasons they gave stay with the step. */
-function productTrace(trace: any[] | undefined): TraceStep[] {
+export function productTrace(trace: any[] | undefined): TraceStep[] {
   return (trace || []).map((x: any, i: number) => {
     const bad = failedSteps([x]); const { id, name, output, callerText: _said, ...rest } = x;
     return { ...rest, seq: i + 1, nodeId: String(id), kind: 'step', label: name, name, status: x.skipped ? 'skipped' : bad.length ? 'error' : 'ok',
