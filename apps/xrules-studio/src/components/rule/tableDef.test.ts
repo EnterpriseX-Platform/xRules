@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as t from './tableDef';
-import { findTexts, kindIn, linesFromSheet, sheetLines, sheetOfLines } from './tableSheet';
+import { findTexts, kindIn, linesFromSheet, newColumns, sheetLines, sheetOfLines } from './tableSheet';
 import { textHas } from './textHas';
 
 // a rule with everything the table does not show
@@ -183,6 +183,24 @@ test('a line found stays while it is edited, until the search changes', () => {
   assert.deepEqual(t.keepFound([rules[1], rules[2]], [1], held), [0, 1]);   // a line above was removed; one that matches now joins
   assert.deepEqual(t.keepFound(rules, [], new Set()), []);
   const d = t.withIds({ hitPolicy: 'X', rules: [{ id: 'a' }, { inputs: ['-'] }] }); assert.equal(d.rules![0].id, 'a'); assert.ok(d.rules![1].id); assert.equal(d.hitPolicy, 'X'); assert.equal(t.withIds(d), d);
+});
+test('new columns of a sheet can be results, and their numbers are numbers', () => {
+  const o = { label: (p: string) => p, terms: [] as any[] }; const empty: t.TableDef = { hitPolicy: 'FIRST', inputs: [], outputs: [], rules: [] };
+  const sheet = [['No.', 'Age', 'Grade', 'Rate', 'Reasons'], ['1', '18-25', 'A', '1,250.5', ''], ['2', '> 25', 'B', '7', 'R1']];
+  assert.deepEqual(newColumns(empty, sheet, p => p), [{ title: 'Age', side: 'inputs' }, { title: 'Grade', side: 'inputs' }, { title: 'Rate', side: 'outputs' }]);
+  // a table with results: what stands after them is one more, what stands before them is a condition
+  assert.deepEqual(newColumns(full(), [['income', 'score', 'limit', 'note']], p => p), [{ title: 'score', side: 'inputs' }, { title: 'note', side: 'outputs' }]);
+  assert.deepEqual(newColumns(empty, [['Age']], p => p), [{ title: 'Age', side: 'inputs' }]);
+  assert.deepEqual([kindIn(sheet, 'Rate', 'outputs'), kindIn([['x'], ['> 5']], 'x', 'outputs'), kindIn([['x'], ['5 to 9']], 'x', 'outputs'), kindIn([['x'], ['001']], 'x', 'outputs')], ['number', 'text', 'text', 'text']);
+  const r = linesFromSheet(empty, sheet, 'add', { ...o, made: { Age: 'age', Grade: 'grade', Rate: 'rate' }, kinds: { Age: 'number', Rate: 'number' }, sides: { Rate: 'outputs' } }).def!;
+  assert.deepEqual([r.inputs!.map(c => c.name), r.outputs!.map(c => c.name)], [['age', 'grade'], ['rate']]);
+  assert.deepEqual(r.rules!.map(l => l.outputs), [[1250.5], [7]]); assert.deepEqual(r.rules![1].reasons, ['R1']);
+  // left out: neither a condition nor a result, though its name is known
+  const left = linesFromSheet(full(), [['age', 'score'], ['> 5', '9']], 'add', { ...o, terms: [{ term: 'score', path: 'score' }], sides: { score: 'out' } }).def!; assert.equal(left.inputs!.length, 2); assert.equal(left.outputs!.length, 1);
+  // a table that has lines: they get the new result, blank, and Undo takes it away again
+  const before = full(); const added = linesFromSheet(before, [['income', 'limit', 'score'], ['> 1', '7', '9']], 'add', { ...o, terms: [{ term: 'score', path: 'score', type: 'number' }], sides: { score: 'outputs' } }).def!;
+  assert.deepEqual(added.rules!.map(l => l.outputs), [[5, null], [0, null], [1, null], [7, 9]]); assert.deepEqual(t.undoImport(added, before, added, 'add').rules!.map(l => l.outputs), [[5], [0], [1]]);
+  assert.deepEqual(t.undoImport(added, before, added, 'add').outputs, before.outputs);
 });
 test('Undo of an import: added lines go and later edits stay, replaced lines come back', () => {
   const before = full(); const o = { label: (p: string) => p, terms: [{ term: 'score', path: 'score', type: 'number' }] };

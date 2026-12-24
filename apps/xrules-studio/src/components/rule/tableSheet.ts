@@ -1,7 +1,8 @@
 // Lines read from a sheet (Excel, or rows pasted from it) into a decision table, and written out to one.
 import { cellShort, dateText, holdsCodes, kindOf, readArg, readCond, type Kind, type Names } from './cellText';
 import { parseCellExpression } from './operators';
-import { closesAt, colName, newId, type Line, type TableDef } from './tableDef';
+import { isNumText, plainNum } from './plainValue';
+import { closesAt, colName, newId, type Line, type Side, type TableDef } from './tableDef';
 
 type Word = { term: string; path: string; type?: string };
 const lc = (x: string) => x.toLowerCase();
@@ -13,14 +14,15 @@ export const sheetLines = (sheet: any[][]): any[][] => sheet.slice(1).filter(v =
 /** A cell of a sheet as text: a day as 2024-01-31, a formula by what it came to. */
 const dayText = (d: Date) => (isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10));
 const cellIn = (v: any): any => (v instanceof Date ? dayText(v) : v && typeof v === 'object' && v.result !== undefined ? cellIn(v.result) : v);
-/** What a column of a sheet holds, when every cell of it reads so: for a column that becomes new data. */
-export function kindIn(sheet: any[][], title: string): 'number' | 'date' | 'text' {
+/** What a column of a sheet holds, when every cell of it reads so: for a column that becomes new data. A result (`side`) is
+ *  a value and never a comparison: "> 5" there is text. */
+export function kindIn(sheet: any[][], title: string, side: Side = 'inputs'): 'number' | 'date' | 'text' {
   const i = (sheet[0] || []).findIndex((v: any) => String(v ?? '').trim() === title); if (i < 0) return 'text';
   const cells = sheetLines(sheet).map(v => String(cellIn(v[i]) ?? '').trim()).filter(x => x && !/^(-|any|else|_else_|null|(is |not )?empty|!null|not null|has a value)$/i.test(x));
   // "contains x" and "IN A, B" read in every kind of column: the values themselves have to fit
   const fits = (x: string, kind: Kind) => {
     const n: Names = { kind, has: () => false }, r = readCond(x, n); if (!('cell' in r) || /^(!?C (IN|TXT)|STARTS|WHERE)\b/.test(r.cell)) return false;
-    const { operator: op, args } = parseCellExpression(r.cell); if (op === '!NULL') return false;
+    const { operator: op, args } = parseCellExpression(r.cell); if (op === '!NULL' || (side === 'outputs' && (op !== '=' || /^\s*=/.test(x)))) return false;
     return !/^!?(=|IN)$/.test(op) || String(args[0] ?? '').split(op.endsWith('IN') ? ',' : '\n').every(a => !/^\s*("|GROUP:)/i.test(a) && !(kind === 'number' && /^\s*0\d/.test(a)) && 'arg' in readArg('=', a, n));
   };
   // 001 is a code, not the number 1
@@ -28,26 +30,40 @@ export function kindIn(sheet: any[][], title: string): 'number' | 'date' | 'text
   return all('date') ? 'date' : all('number') ? 'number' : 'text';
 }
 
+const lineOf = (def: TableDef, label: (p: string) => string, side: Side) => (h: string) => (def[side] || []).some(c => colName(c) === h || lc(label(colName(c))) === lc(h));
+/** The columns of a sheet this table does not have yet, each with what it most likely is. Results stand after the conditions:
+ *  so does what comes after a result the table has, and the last column when the table has no result at all. */
+export function newColumns(def: TableDef, sheet: any[][], label: (p: string) => string): { title: string; side: Side }[] {
+  const heads = (sheet[0] || []).map((v: any) => String(v ?? '').trim()).filter((h, i, a) => h && !NOT_DATA.test(h) && a.findIndex(x => lc(x) === lc(h)) === i);
+  const asks = lineOf(def, label, 'inputs'), gives = lineOf(def, label, 'outputs');
+  const from = heads.findIndex(gives), last = !(def.outputs || []).length && heads.length > 1 ? heads.length - 1 : -1;
+  return heads.map((title, i) => ({ title, side: ((from >= 0 && i > from) || i === last ? 'outputs' : 'inputs') as Side })).filter(c => !asks(c.title) && !gives(c.title));
+}
+
 /** `made`: column title → path of a word just created for it. Titles nobody knows come back in `unknown` unless left out. */
-export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 'add', o: { label: (p: string) => string; terms: Word[]; toPaths?: (v: string) => string; made?: Record<string, string>; kinds?: Record<string, string>; /** what is known about a word, as the table reads its cells */ names?: (path: string) => Names; leaveOut?: boolean }): { unknown?: string[]; def?: TableDef; /** conditions no comparison can read: kept as text, which matches only that text */ unread?: string[] } {
-  const { label, terms, toPaths = v => v, made = {}, kinds = {} } = o; const unread: string[] = [];
+export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 'add', o: { label: (p: string) => string; terms: Word[]; toPaths?: (v: string) => string; made?: Record<string, string>; kinds?: Record<string, string>; /** what is known about a word, as the table reads its cells */ names?: (path: string) => Names; leaveOut?: boolean; /** column title → a condition, a result, or left out; a condition when nothing is said */ sides?: Record<string, Side | 'out'> }): { unknown?: string[]; def?: TableDef; /** conditions no comparison can read: kept as text, which matches only that text */ unread?: string[] } {
+  const { label, terms, toPaths = v => v, made = {}, kinds = {}, sides = {} } = o; const unread: string[] = [];
   const inputs = def.inputs || [], outputs = def.outputs || [], rules = def.rules || [];
   const head = (sheet[0] || []).map((v: any) => String(v ?? '').trim());
-  const isCol = (c: any, h: string) => colName(c) === h || lc(label(colName(c))) === lc(h);
-  const mine = (h: string) => inputs.some(c => isCol(c, h)) || outputs.some(c => isCol(c, h));
+  const asks = lineOf(def, label, 'inputs'), gives = lineOf(def, label, 'outputs'); const mine = (h: string) => asks(h) || gives(h);
   const wordOf = (h: string): Word | undefined => (made[h] ? { path: made[h], term: h, type: kinds[h] || 'text' } : terms.find(t => lc(t.term) === lc(h) || t.path === h));
-  const data = head.filter(h => h && !NOT_DATA.test(h));
+  const data = head.filter(h => h && !NOT_DATA.test(h) && (mine(h) || sides[h] !== 'out'));
   const unknown = data.filter(h => !mine(h) && !wordOf(h)); if (unknown.length && !o.leaveOut) return { unknown };
-  // columns naming a word this decision does not ask about yet become new conditions
-  const extra = data.filter(h => !mine(h)).map(wordOf).filter((t, i, a): t is Word => !!t && a.findIndex(x => x?.path === t.path) === i);
-  const cols = [...inputs, ...extra.map(t => ({ name: t.path, type: t.type === 'money' ? 'number' : t.type || 'text', label: t.term }))];
+  // columns naming a word this decision does not hold yet become new conditions, or results where that was chosen
+  const fresh = (side: Side) => data.filter(h => !mine(h) && (sides[h] || 'inputs') === side).map(wordOf).filter((t, i, a): t is Word => !!t && a.findIndex(x => x?.path === t.path) === i);
+  const asCols = (ts: Word[]) => ts.map(t => ({ name: t.path, type: t.type === 'money' ? 'number' : t.type || 'text', label: t.term }));
+  const extra = fresh('inputs'), results = fresh('outputs'); const cols = [...inputs, ...asCols(extra)], outs = [...outputs, ...asCols(results)];
   const at = (name: string) => { const t = terms.find(x => x.path === name); const mk = Object.keys(made).find(h => made[h] === name); return head.findIndex(h => h === name || lc(h) === lc(label(name)) || (!!t && lc(h) === lc(t.term)) || h === mk); };
   // a column of the decision that the sheet leaves out keeps what the line had; on a new line it reads "any" or blank
-  const ic = cols.map(c => at(colName(c))), oc = outputs.map(c => at(colName(c))), rc = head.findIndex(h => /^reasons?$/i.test(h)), no = head.findIndex(h => /^no\.?$/i.test(h));
+  const ic = cols.map(c => at(colName(c))), oc = outs.map(c => at(colName(c))), rc = head.findIndex(h => /^reasons?$/i.test(h)), no = head.findIndex(h => /^no\.?$/i.test(h));
   const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r] as [number, Line]) : []); const used = new Set<string>();
   const known = cols.map((c, k): Names => { const n = o.names?.(colName(c)); return { ...n, kind: kindOf(c.type), codes: holdsCodes(rules.map(r => r.inputs?.[k]), Array.from(n?.exact?.values() || [])) }; });
   // stored as it is written where the server reads it so; a value that looks like a condition or a formula gets its "="
   const plain = (text: string) => parseCellExpression(text).operator === '=' && !/[*/+×÷()^]|\s-\s|^[<>=!]|^(C (IN|TXT)|STARTS|(IN|BTW|WITHIN|SINCE|WHERE|EQ ARR)\b)/i.test(text);
+  // a result pasted, or read from a .csv, is all text: a number is one again where the column holds numbers
+  const outKind = outs.map((c, k) => (rules.some(r => typeof r.outputs?.[k] === 'number') ? 'number' : kindOf(c.type)));
+  const asResult = (x: any, k: number) => { if (x === undefined || x === null || x === '') return null; if (typeof x !== 'string') return x; const s = x.trim();
+    return outKind[k] === 'number' && isNumText(s) && !/^-?0\d/.test(s) ? Number(plainNum(s)) : outKind[k] === 'boolean' && /^(true|false)$/i.test(s) ? lc(s) === 'true' : x; };
   const rows: Line[] = sheetLines(sheet).map((v, at) => {
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own
@@ -66,11 +82,11 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
       return got.cell === `= ${text}` && plain(text) ? toPaths(text) : got.cell;
     });
     return { ...prev, id, inputs: cells, ...(more !== prev.more && { more: more?.length ? more : undefined }),
-      outputs: oc.map((i, k) => { if (i < 0) return prev.outputs?.[k] ?? null; const x = cellIn(v[i]); return x === undefined || x === '' ? null : x; }),
+      outputs: oc.map((i, k) => { if (i < 0) return prev.outputs?.[k] ?? null; return asResult(cellIn(v[i]), k); }),
       ...(rc >= 0 && { reasons: String(v[rc] ?? '').split(/\s+/).filter(Boolean) }) };
   });
-  const kept = mode === 'add' ? rules.map(r => ({ ...r, inputs: [...inputs.map((_, i) => r.inputs?.[i] ?? '-'), ...extra.map(() => '-')] })) : [];
-  return { def: { ...def, inputs: cols, rules: [...kept, ...rows] }, ...(unread.length && { unread }) };
+  const kept = mode === 'add' ? rules.map(r => ({ ...r, inputs: [...inputs.map((_, i) => r.inputs?.[i] ?? '-'), ...extra.map(() => '-')], ...(results.length && { outputs: outs.map((_, i) => r.outputs?.[i] ?? null) }) })) : [];
+  return { def: { ...def, inputs: cols, ...(results.length && { outputs: outs }), rules: [...kept, ...rows] }, ...(unread.length && { unread }) };
 }
 
 /** A value stored without its "=" that would come back from the sheet as something else ("Not employed", "A, B") is written with it. */

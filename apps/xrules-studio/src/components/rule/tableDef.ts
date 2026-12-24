@@ -174,8 +174,9 @@ export function undoImport(now: TableDef, before: TableDef, after: TableDef, mod
   const old = new Set((before.rules || []).map(r => r.id)); const added = new Set((after.rules || []).filter(r => !old.has(r.id)).map(r => r.id));
   const left: TableDef = { ...now, rules: (now.rules || []).filter(r => !added.has(r.id)) };
   // a column the import brought goes too, unless a line that stays now uses it
-  const extra = (after.inputs || []).slice((before.inputs || []).length).map(colName);
-  return extra.reduce((d, n) => { const ci = (d.inputs || []).findIndex(c => colName(c) === n); return ci < 0 || (d.rules || []).some(r => !isAny(r.inputs?.[ci])) ? d : removeColumn(d, 'inputs', ci).def; }, left);
+  const without = (from: TableDef, side: Side, blank: (v: any) => boolean) => (after[side] || []).slice((before[side] || []).length).map(colName).reduce((d, n) => {
+    const ci = (d[side] || []).findIndex(c => colName(c) === n); return ci < 0 || (d.rules || []).some(r => !blank(r[side]?.[ci])) ? d : removeColumn(d, side, ci).def; }, from);
+  return without(without(left, 'inputs', isAny), 'outputs', noResult);
 }
 
 /** The page that holds line `ri` (0-based) of the lines shown; -1 when it is not among them. */
