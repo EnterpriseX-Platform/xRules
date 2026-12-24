@@ -13,11 +13,12 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { useTerms } from '@/lib/terms';
 import { type Diff, type Pattern, type Totals, VERDICTS, type Verdict, example, inFile, readTolerance, readWords, said, sayDiffs, sayPattern, share, show, wordsText } from '@/lib/beside';
+import { BaselineDialog, MatchTables, type Rates, sayMoved, Steps } from './Match';
 
-type Run = { startedAt: string; startedBy?: string; endedAt?: string | null; endedBy?: string | null; keepDays: number; pairs: { theirs: string; ours: string; tolerance?: number; values?: Record<string, string> }[]; ignore: string[] };
-type View = { run: Run | null; totals: Totals; days: ({ day: string } & Omit<Totals, 'open'>)[]; patterns: Pattern[]; fields: { field: string; n: number }[] };
-type Row = { id: string; key?: string | null; at: string; same: boolean; diffs: Diff[]; error?: string | null; verdict?: Verdict | null; note?: string | null; verdictBy?: string | null; verdictAt?: string | null };
-const SHOW: [string, string][] = [['open', 'To look at'], ['tofix', 'To fix'], ['settled', 'Accepted'], ['failed', 'No decision'], ['same', 'Same'], ['all', 'All']];
+type Run = { startedAt: string; startedBy?: string; endedAt?: string | null; endedBy?: string | null; keepDays: number; baselineAt?: string | null; pairs: { theirs: string; ours: string; tolerance?: number; values?: Record<string, string> }[]; ignore: string[] };
+type View = { run: Run | null; totals: Totals; days: ({ day: string } & Omit<Totals, 'open'>)[]; patterns: Pattern[]; fields: { field: string; n: number }[] } & Rates;
+type Row = { id: string; key?: string | null; at: string; same: boolean; diffs: Diff[]; error?: string | null; verdict?: Verdict | null; note?: string | null; verdictBy?: string | null; verdictAt?: string | null; changes?: { field: string; was: any; now: any }[] };
+const SHOW: [string, string][] = [['open', 'To look at'], ['tofix', 'To fix'], ['settled', 'Accepted'], ['failed', 'No decision'], ['same', 'Same'], ['all', 'All']], MOVED: [string, string] = ['moved', 'Old answer changed'];
 const msg = (e: any) => (e ? String(e.message || e) : null);
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
@@ -34,10 +35,10 @@ export default function BesidePage() {
   // settling the last page leaves fewer pages than the one that is open
   const last = list ? Math.max(0, Math.ceil(list.total / list.size) - 1) : 0; useEffect(() => { if (list && page > last) setPage(last); }, [list, page, last]);
   // new requests come in by themselves: the list follows the numbers above it, but does not move while requests are being chosen
-  const counts = t && [t.total, t.same, t.open, t.tofix, t.settled, t.failed].join(); const listed = useRef<string>(); const choosing = chosen.length > 0;
+  const counts = t && [t.total, t.same, t.open, t.tofix, t.settled, t.failed, v?.moved].join(); const listed = useRef<string>(); const choosing = chosen.length > 0;
   useEffect(() => { if (!counts || choosing) return; if (listed.current && listed.current !== counts) qc.invalidateQueries({ queryKey: ['beside-rows', topicId] }); listed.current = counts; }, [counts, choosing, topicId, qc]);
   const refresh = () => { for (const k of ['beside', 'beside-rows', 'beside-row']) qc.invalidateQueries({ queryKey: [k, topicId] }); };
-  const [form, setForm] = useState<'' | 'start' | 'set' | 'file' | 'address' | 'end'>(''); const shut = () => setForm('');
+  const [form, setForm] = useState<'' | 'start' | 'set' | 'file' | 'address' | 'baseline' | 'end'>(''); const shut = () => setForm('');
   const start = useMutation({ mutationFn: (b: any) => (form === 'set' ? api.put(at, b) : api.post(`${at}/start`, b)), onSuccess: () => { shut(); refresh(); } });
   const end = useMutation({ mutationFn: () => api.post(`${at}/end`, {}), onSuccess: () => { shut(); refresh(); } });
   const [sent, setSent] = useState<{ all: number; kept: number; same: number; different: number; failed: number } | null>(null);
@@ -60,7 +61,7 @@ export default function BesidePage() {
   if (error && !v) return <div className="page-pad"><PageHead title="Beside the old system" /><Notice kind="error">{msg(error)}</Notice></div>;
   if (!v || !topic) return null;
   const rows = list?.rows || [];
-  const countOf = (k: string) => (!t ? undefined : ({ open: t.open, tofix: t.tofix, settled: t.settled, failed: t.failed, same: t.same, all: t.total } as Record<string, number>)[k]);
+  const countOf = (k: string) => (!t ? undefined : ({ open: t.open, tofix: t.tofix, settled: t.settled, failed: t.failed, same: t.same, moved: v.moved, all: t.total } as Record<string, number | undefined>)[k]);
   return (
     <div className="page-pad">
       <PageHead title="Beside the old system"
@@ -69,7 +70,7 @@ export default function BesidePage() {
         actions={run && may && t && t.total > t.same ? <Btn kind="tertiary" disabled={again.isPending} onClick={() => again.mutate(false)}>{again.isPending ? 'Running again' : 'Run differences again'}</Btn> : undefined}
         more={run ? [
           { label: 'Address for the old system', onClick: () => setForm('address') }, { label: 'Names and words', hidden: !may, onClick: () => { start.reset(); setForm('set'); } },
-          { label: 'Run every request again', hidden: !may, disabled: again.isPending, onClick: () => again.mutate(true) }, { label: 'Download differences', onClick: pull }, { label: 'End', danger: true, hidden: !may || !live, onClick: () => { end.reset(); setForm('end'); } },
+          { label: 'Run every request again', hidden: !may, disabled: again.isPending, onClick: () => again.mutate(true) }, { label: 'Download differences', onClick: pull }, { label: 'Set baseline', hidden: !may || !live, onClick: () => setForm('baseline') }, { label: 'End', danger: true, hidden: !may || !live, onClick: () => { end.reset(); setForm('end'); } },
         ] : undefined} />
       {error && <div className="mb-4" role="alert"><Notice kind="error">{msg(error)}</Notice></div>}
       {(again.error || pulled) && <div className="mb-4" role="alert"><Notice kind="error">{pulled || msg(again.error)}</Notice></div>}
@@ -94,15 +95,16 @@ export default function BesidePage() {
               </Table>
               {v.patterns.length > 20 && <div className="text-[13px] text-[#525252] mt-2">First 20 of {v.patterns.length === 100 ? 'more than 100' : v.patterns.length}. The download has all of them.</div>}
             </section>}
+            <MatchTables rates={v} all={t ? t.total - t.failed : 0} projectId={projectId} onField={f => show1('open', f)} />
             <section aria-label="Requests">
-              <div className="mb-6"><TabRow tabs={SHOW.map(([key, label]) => ({ key, label, count: countOf(key) }))} tab={tab} onTab={k => show1(k, field)} /></div>
+              <div className="mb-6"><TabRow tabs={(run.baselineAt ? [...SHOW, MOVED] : SHOW).map(([key, label]) => ({ key, label, count: countOf(key) }))} tab={tab} onTab={k => show1(k, field)} /></div>
               {field && <div className="-mt-3 mb-3 text-[13px] text-[#525252]">{field} differs <button type="button" className="text-[#0f62fe] hover:underline ml-1" onClick={() => show1(tab)}>Show all</button></div>}
               <BulkBar count={chosen.length} onCancel={clear} actions={[...settleItems(chosen.length, `${chosen.length} requests`, { ids: chosen }), { label: 'Add to test cases', disabled: cases.isPending, onClick: () => cases.mutate(chosen) }]} />
-              <Table search={false} head={[...(may && tab !== 'same' ? [{ label: '', width: '40px' }] : []), 'Request', 'Old system → XRules', 'Who is right']} empty={rows.length ? null : <Empty>{!list || list.total > 0 ? 'Loading' : tab === 'open' ? 'Nothing is left to look at' : 'None'}</Empty>}>
+              <Table search={false} head={[...(may && tab !== 'same' ? [{ label: '', width: '40px' }] : []), 'Request', tab === 'moved' ? 'Baseline → now' : 'Old system → XRules', 'Who is right']} empty={rows.length ? null : <Empty>{!list || list.total > 0 ? 'Loading' : tab === 'open' ? 'Nothing is left to look at' : 'None'}</Empty>}>
                 {rows.map(r => <tr key={r.id} className={open === r.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}>
                   {may && tab !== 'same' && <td data-cell="pick" className="px-2 h-11 border-b border-[#e0e0e0]">{!r.same && <SelectBox checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} label={`Choose ${r.key || fmtTime(r.at)}`} />}</td>}
                   <td data-cell="title" className="px-4 py-2 h-11 border-b border-[#e0e0e0]"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setOpen(r.id)}>{r.key || 'No number'}</button><div className="text-[13px] text-[#525252]">{fmtTime(r.at)}</div></td>
-                  <Td className="!whitespace-normal py-2 break-words">{r.error ? `No decision: ${r.error}` : r.same ? 'Same answer' : sayDiffs(r.diffs)}</Td><Td>{said(r.verdict) || (r.same ? '' : '—')}</Td></tr>)}
+                  <Td className="!whitespace-normal py-2 break-words">{tab === 'moved' ? sayMoved(r.changes) : r.error ? `No decision: ${r.error}` : r.same ? 'Same answer' : sayDiffs(r.diffs)}</Td><Td>{said(r.verdict) || (r.same ? '' : '—')}</Td></tr>)}
               </Table>
               {last > 0 && <div className="flex items-center gap-2 mt-2 text-[13px] text-[#525252]"><Btn kind="ghost" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Btn>{(page * list!.size + 1).toLocaleString()}–{Math.min(list!.total, (page + 1) * list!.size).toLocaleString()} of {list!.total.toLocaleString()}<Btn kind="ghost" disabled={page >= last} onClick={() => setPage(p => p + 1)}>Next</Btn></div>}
             </section>
@@ -122,6 +124,7 @@ export default function BesidePage() {
         {sent && !file.isPending && <Notice kind={sent.kept < sent.all || sent.different + sent.failed ? 'warning' : 'success'}>{sent.kept < sent.all ? `Stopped after ${sent.kept.toLocaleString()} of ${sent.all.toLocaleString()}` : sent.kept.toLocaleString()} requests: {sent.same.toLocaleString()} the same, {sent.different.toLocaleString()} different{sent.failed ? `, ${sent.failed.toLocaleString()} without a decision` : ''}</Notice>}
       </Modal>}
       {form === 'address' && <Modal title="Address for the old system" wide onClose={shut}><Address topicId={topicId} projectId={projectId} topic={topic} /></Modal>}
+      {form === 'baseline' && <BaselineDialog at={at} onClose={shut} onDone={() => { shut(); refresh(); }} />}
       {form === 'end' && <Modal title="End running beside the old system" onClose={shut} onSubmit={() => end.mutate()} submitLabel="End" danger submitDisabled={end.isPending} error={msg(end.error)}><p className="m-0 text-[14px]">New requests are refused. What was compared stays for {run?.keepDays} days after it came in, and you can start again.</p></Modal>}
       {ask && <Modal title={VERDICTS.find(x => x.value === ask.verdict)!.label} onClose={() => setAsk(null)} onSubmit={() => settle.mutate({ ...ask.body, verdict: ask.verdict, note })} submitLabel="Save" submitDisabled={settle.isPending} error={msg(settle.error)}>
         <p className="m-0 text-[14px]">{ask.what}{ask.body.pattern ? `. This counts for the ${ask.n.toLocaleString()} open requests with no other difference.` : ''}</p>
@@ -145,6 +148,7 @@ function RowDetail({ at, topicId, id, may, settleItems, onCase, onClear }: { at:
       {may && !x.same && <div className="flex flex-col items-start">{settleItems(1, x.key || 'This request', { ids: [x.id] }).map(i => <Btn key={i.label} kind="ghost" onClick={i.onClick}>{i.label}</Btn>)}{!x.inputHidden && <Btn kind="ghost" onClick={onCase}>Add to test cases</Btn>}{x.verdict && <Btn kind="ghost" onClick={onClear}>Take back who is right</Btn>}</div>}
       <div><div className="mb-1 font-semibold">Data</div>{x.inputHidden ? <span className="text-[#525252]">You may not see the data of requests.</span> : flat(x.input).map(([k, v]) => line(k, v))}</div>
       <div><div className="mb-1 font-semibold">Answer of the old system</div>{flat(x.theirs).map(([k, v]) => line(k, v))}</div>
+      {!x.inputHidden && <Steps key={x.id} at={at} id={x.id} />}
     </div>
   );
 }

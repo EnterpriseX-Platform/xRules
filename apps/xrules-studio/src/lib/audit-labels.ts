@@ -40,6 +40,8 @@ const LABEL: Record<string, string> = {
   'experiment.request.split': 'Asked to change the share of a challenger', 'experiment.request.pause': 'Asked to pause a challenger', 'experiment.request.promote': 'Asked to make the challenger the champion', 'experiment.request.rollback': 'Asked to go back to the earlier champion',
   'experiment.split.approved': 'Share of a challenger changed', 'experiment.pause.approved': 'Challenger paused', 'experiment.promote.approved': 'Challenger became the champion', 'experiment.rollback.approved': 'Went back to the earlier champion',
   'split.request': 'Asked to change the shares of a rule', 'split.approved': 'Shares of a rule changed',
+  // beside the system a product replaces, and the import of its rules
+  'shadow.baseline': 'Set the baseline of the old system', 'migration.signoff': 'Signed off an import',
   // integration
   'api.create': 'Created API', 'api.update': 'Edited API', 'api.draft': 'Edited API draft', 'api.draft_discard': 'Discarded API draft', 'api.publish': 'Published API', 'api.delete': 'Deleted API', 'api_spec.restore': 'Restored API',
   'operation.create': 'Added API operation', 'operation.update': 'Edited API operation', 'operation.move': 'Moved API operation', 'operation.delete': 'Deleted API operation', 'api_key.delete': 'Deleted API key',
