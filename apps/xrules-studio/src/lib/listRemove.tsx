@@ -27,6 +27,9 @@ export function toastRemoved(message: string, undo?: () => Promise<unknown>, lin
 /** A toast that says what changed, with a link to it (and Undo when the change can be undone). */
 export function toastChanged(message: string, link?: { href: string; label: string }, undo?: () => Promise<unknown>) { useToasts.getState().push({ message, undo, link }); }
 
+/** An Undo made for a table that is not on the screen any more is not offered. */
+export function forgetUndo() { useToasts.setState(s => ({ list: s.list.filter(t => !t.undo) })); }
+
 /** Rendered once (Providers): "Removed reason code M021 · Undo". */
 export function RemoveToasts() {
   const { list, drop, push } = useToasts();

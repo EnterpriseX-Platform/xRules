@@ -100,6 +100,9 @@ test('results: words are linked, codes keep their zeros, text stays quoted', () 
   assert.equal(w.resultText('max_loan'), 'max loan'); assert.equal(w.resultText('income * 2'), 'monthly income × 2'); assert.equal(w.resultKind('nope'), 'unknown'); assert.equal(w.resultKind('A', 'string'), 'text'); assert.equal(w.resultKind('nope', 'number'), 'unknown'); assert.equal(w.resultKind(3), null);
   assert.equal(w.toPaths('monthly income'), 'monthly income'); assert.equal(w.toPaths('monthly income * 2'), 'income * 2');
   assert.equal(w.toPaths('= Monthly Income ^ 2'), '= income ^ 2'); assert.equal(lineWords([{ term: 'Income', path: 'net' }, { term: 'income', path: 'income' }]).toPaths('Income + income'), 'net + income');
+  // a value with brackets or a slash is not a formula, and a longer path is one name
+  const n = lineWords([{ term: 'income', path: 'Income.Net' }, { term: 'gross income', path: 'Income.Gross' }]);
+  assert.equal(n.toPaths('Self-employed (Income)'), 'Self-employed (Income)'); assert.equal(n.toPaths('> Income.Gross * 2'), '> Income.Gross * 2'); assert.equal(n.toPaths('> Gross Income * 2'), '> Income.Gross * 2'); assert.equal(n.toResult('31/12/2026'), '2026-12-31');
   assert.equal(w.cellWords('> income * 2'), '> monthly income × 2'); assert.equal(w.cellWords('A/B'), 'A/B'); assert.equal(w.cellWords('income'), 'income');
 });
 test('a comparison picked without a value is not a condition yet', () => {

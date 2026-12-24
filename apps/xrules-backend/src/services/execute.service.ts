@@ -7,7 +7,7 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, usesPower, withWords, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
@@ -648,7 +648,7 @@ export function executeDmnLocally(rule: any, input: any, words?: { term: string;
   const reads = (c: any) => !(c === null || c === undefined || /^(|-|any|!?null|not null)$/i.test(String(c).trim()));
   if (missing.some(Boolean)) for (const r of def.rules || []) {
     const i = isElseRow(r) ? -1 : missing.findIndex((m: boolean, k: number) => m && reads(r?.inputs?.[k]));
-    if (i >= 0 && rowMatches(def, { inputs: r.inputs.slice(0, i) }, input)) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
+    if (i >= 0 && withWords(words, () => rowMatches(def, { inputs: r.inputs.slice(0, i) }, input))) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
   }
   const policy = String(def.hitPolicy).toUpperCase();
   if (policy !== 'UNIQUE' && policy !== 'ANY') return evaluateTable(def, input, [], words);

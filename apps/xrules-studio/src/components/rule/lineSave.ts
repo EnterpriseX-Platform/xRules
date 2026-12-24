@@ -4,10 +4,10 @@ import { colName, type Line, type TableDef } from './tableDef';
 
 export type LineSave = {
   /** the table the edit was made from */ from: { inputs: string[]; outputs: string[]; lines: number; /** when the rule was last saved, as far as the screen knows */ at?: string };
-  /** everything but the lines */ rest: Record<string, any>;
+  /** everything but the lines, where that changed */ rest?: Record<string, any>;
   remove: string[];
-  /** a line in place of the one with its id; with `after`, a new line under that one (null: at the top) */
-  put: { line: Line; after?: string | null }[];
+  /** a line in place of the one with its id, which was `was`; with `after`, a new line under that one (null: at the top) */
+  put: { line: Line; was?: Line; after?: string | null }[];
 };
 /** The same definition, whatever the order its parts are kept in (the database has an order of its own). */
 export function sameValue(a: any, b: any): boolean {
@@ -29,10 +29,10 @@ export function lineSave(was: TableDef | undefined | null, now: TableDef): LineS
     const id = line?.id; if (!id || kept.has(id)) return null; kept.add(id);
     const i = at.get(id);
     if (i === undefined) put.push({ line, after: before });
-    else { if (i < last) return null; last = i; if (old[i] !== line && JSON.stringify(old[i]) !== JSON.stringify(line)) put.push({ line }); }
+    else { if (i < last) return null; last = i; if (old[i] !== line && JSON.stringify(old[i]) !== JSON.stringify(line)) put.push({ line, was: old[i] }); }
     before = id;
   }
   if (put.length > lines.length / 3) return null;
-  const { rules, ...rest } = now; void rules;
-  return { from: { inputs: (was!.inputs || []).map(colName), outputs: (was!.outputs || []).map(colName), lines: old.length }, rest, remove: old.map(r => r.id!).filter(id => !kept.has(id)), put };
+  const { rules, ...rest } = now, { rules: wasRules, ...wasRest } = was!; void rules; void wasRules;
+  return { from: { inputs: (was!.inputs || []).map(colName), outputs: (was!.outputs || []).map(colName), lines: old.length }, ...(!sameValue(wasRest, rest) && { rest }), remove: old.map(r => r.id!).filter(id => !kept.has(id)), put };
 }

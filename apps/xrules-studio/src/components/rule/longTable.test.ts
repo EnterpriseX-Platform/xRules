@@ -63,7 +63,11 @@ test('what lines alone cannot say is sent whole, and lines made from another tab
   assert.equal(lineSave(d, { ...d, rules: r.map(x => ({ ...x, outputs: [0.5] })) }), null);
   const s = lineSave(d, { ...d, rules: r.map((x, i) => (i === 3 ? { ...x, outputs: ['new'] } : x)) });
   const refused = (held: any) => assert.throws(() => putLines(held, s), (e: any) => e.code === 'LINES_CHANGED' && e.statusCode === 409);
-  refused({ ...d, rules: r.slice(1) }); refused({ ...d, inputs: [...d.inputs!].reverse() }); refused({ ...d, rules: r.map((x, i) => (i === 3 ? { ...x, id: 'other' } : x)) }); refused(null);
+  refused({ ...d, inputs: [...d.inputs!].reverse() }); refused({ ...d, rules: r.map((x, i) => (i === 3 ? { ...x, id: 'other' } : x)) }); refused(null);
+  // the line itself was changed or removed by somebody else
+  refused({ ...d, rules: r.map((x, i) => (i === 3 ? { ...x, outputs: ['theirs'] } : x)) }); refused({ ...d, rules: r.filter((_, i) => i !== 3) });
+  // a line they removed or added, and what they chose for the table, stay
+  const less = putLines({ ...d, hitPolicy: 'STANDARD', rules: [...r.slice(1), { id: 'more', inputs: [], outputs: [1] }] }, s); assert.equal(less.rules.length, 400); assert.equal(less.rules[399].id, 'more'); assert.deepEqual(less.rules[2].outputs, ['new']); assert.equal(less.hitPolicy, 'STANDARD');
   // somebody else's change to another line stays
   const theirs = { ...d, rules: r.map((x, i) => (i === 9 ? { ...x, outputs: ['theirs'] } : x)) }; const both = putLines(theirs, s); assert.deepEqual([both.rules[3].outputs, both.rules[9].outputs], [['new'], ['theirs']]);
   for (const bad of [{}, { from: {}, rest: [] }, { ...s, put: [{ line: { inputs: [] } }] }]) assert.throws(() => putLines(d, bad), /does not say which lines/);

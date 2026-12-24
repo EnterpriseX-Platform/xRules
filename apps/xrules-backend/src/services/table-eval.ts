@@ -627,6 +627,8 @@ export function expandForEngine(def: any): any[] {
 }
 
 /** Run the whole table here. Hit policies as the studio names them: FIRST_MATCH · STANDARD · ARRAY · EVALUATE_ALL. */
+/** Reads conditions with the names of the project, outside of a table that is worked out. */
+export function withWords<T>(words: ProjectCtx['words'], fn: () => T): T { if (!words?.length) return fn(); const was = CTX; CTX = { aggs: {}, sets: {}, words }; try { return fn(); } finally { CTX = was; } }
 /** words: the names of a plain table's conditions, which has no catalogue; its results are read without them. */
 export function evaluateTable(def: any, input: any, catalogue: Reason[] = [], words?: ProjectCtx['words']): any {
   const prev = { CTX, ROOT, FRAMES, FIRED, SEEN };

@@ -11,7 +11,7 @@ import { ruleRights } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
 import { rememberTopic } from '@/lib/carry';
 import { browserPath } from '@/lib/tenant-path';
-import { toastRemoved, toastChanged } from '@/lib/listRemove';
+import { forgetUndo, toastRemoved, toastChanged } from '@/lib/listRemove';
 import { compareWith, liveVersion, ruleHref, ruleState, ruleView, type RuleTab } from '@/lib/rule-page';
 import { rulesApi, api } from '@/lib/api';
 import { PageContent } from '@/components/layout/AppShell';
@@ -218,36 +218,34 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
   const stored = useRef<any>(rule.definition);
   // when the rule was last saved with nothing in it that this screen does not show
   const shownAt = useRef<any>(rule.updatedAt);
+  // somebody else changed the table too: other lines ('lines'), or what was changed here ('clash', which is not saved until a person decides)
+  const [others, setOthers] = useState<'' | 'lines' | 'clash'>(''); const clash = useRef(false);
   const save = useMutation({
-    mutationFn: async (patch: any) => {
-      const def = patch.definition; const lines = def && t === 'DECISION_TABLE' ? lineSave(stored.current, def) : null; let done: any;
-      // somebody else changed the table since: the whole of it is sent, as for a short one
-      if (lines) done = await rulesApi.update(rule.id, { ...patch, definition: undefined, definition_lines: { ...lines, from: { ...lines.from, at: shownAt.current } } }).catch(e => { if (e?.code !== 'LINES_CHANGED') throw e; });
-      const short = !!done; done ||= await rulesApi.update(rule.id, patch);
-      // the server put the lines into a table that somebody else had changed
-      const theirs = short && done.definition && !sameValue(done.definition, def) ? done.definition : null;
-      if (def) { stored.current = def; if (!theirs) shownAt.current = done.updatedAt; } return { done, short, theirs };
+    mutationFn: async ({ whole, ...patch }: any) => {
+      const def = patch.definition; const lines = def && !whole && t === 'DECISION_TABLE' ? lineSave(stored.current, def) : null;
+      const done: any = await rulesApi.update(rule.id, lines ? { ...patch, definition: undefined, definition_lines: { ...lines, from: { ...lines.from, at: shownAt.current } } } : patch);
+      // the server put the lines into a table that holds more than this screen shows
+      const theirs = lines && done.definition && !sameValue(done.definition, def) ? done.definition : null;
+      if (def) { stored.current = def; if (!theirs) shownAt.current = done.updatedAt; } return { done, short: !!lines, theirs };
     },
     onSuccess: ({ done, short, theirs }, patch: any) => {
-      onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved');
+      onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved'); if (patch.definition) { clash.current = false; setOthers(theirs ? 'lines' : ''); }
       // a long table is not read again after every edit: the answer says what else an edit changes
       if (!short || done.splitApproval) { qc.invalidateQueries({ queryKey: ['rule', rule.id] }); return; }
       const { version, status, reviewState, updatedAt, libraryRef } = done; const reading = qc.isFetching({ queryKey: ['rule', rule.id] }) > 0;
       qc.setQueryData(['rule', rule.id], (was: any) => was && { ...was, version, status, reviewState, updatedAt, libraryRef, definition: theirs || patch.definition });
       // a read that began before this save would put the older table back when it ends
       if (reading) qc.invalidateQueries({ queryKey: ['rule', rule.id] });
-      // shown once nothing typed here waits; until then each save brings it again
-      if (theirs) setTimeout(() => { if (Object.keys(pending.current).length || waiting.current) return; toastChanged(`Somebody else changed ${rule.name} too: their changes are shown now`); window.dispatchEvent(new CustomEvent('xrules:def-restored')); }, 0);
     },
-    onError: () => onState('Not saved'),
+    onError: (e: any) => { onState('Not saved'); if (e?.code === 'LINES_CHANGED') { clash.current = true; setOthers('clash'); } },
   });
   const readOnly = useReadOnly();
   // every keystroke used to PUT straight away; replies could land out of order and leave an older definition saved
   const pending = useRef<any>({});
   const timer = useRef<any>(null);
   // one save at a time, in the order made: a later edit never lands before (and under) an earlier one
-  const chain = useRef<Promise<any>>(Promise.resolve()); const waiting = useRef(0);
-  const flush = () => { clearTimeout(timer.current); const p = pending.current; pending.current = {}; if (Object.keys(p).length) { waiting.current++; chain.current = chain.current.then(() => save.mutateAsync(p)).catch(() => {}).then(() => { waiting.current--; }); } };
+  const chain = useRef<Promise<any>>(Promise.resolve());
+  const flush = () => { clearTimeout(timer.current); const p = pending.current; pending.current = {}; if (Object.keys(p).length) chain.current = chain.current.then(() => save.mutateAsync(p)).catch(() => {}); };
   useEffect(() => () => flush(), []);   // leaving the tab saves what is pending
   // a change that removes anything (row, column, band, condition…) says so and can be undone
   const lastDef = useRef<any>(rule.definition);
@@ -258,13 +256,23 @@ function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; proje
       const prev = lastDef.current; lastDef.current = patch.definition;
       if (prev && count(patch.definition) < count(prev) && !(globalThis as any).__xrUndoShown) {
         (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
-        toastRemoved(`Removed from ${rule.name}`, async () => { flush(); await chain.current; await rulesApi.update(rule.id, { definition: prev }); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); });
+        toastRemoved(`Removed from ${rule.name}`, async () => { flush(); await chain.current; await save.mutateAsync({ definition: prev }); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); });
       }
     }
     onState('Saving'); Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
 
   if (t === 'DECISION_TABLE') {
-    return <DecisionTableView rule={rule} projectId={projectId} onChange={(def) => mut.mutate({ definition: def })} />;
+    const drop = () => { clearTimeout(timer.current); pending.current = {}; };
+    // read again on a click only: it would take what is being typed, and an open dialog, with it
+    const show = async (leave: boolean) => { if (leave) drop(); else flush(); await chain.current; if (!leave && clash.current) return; forgetUndo(); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); };
+    const keep = () => { drop(); const definition = lastDef.current; chain.current = chain.current.then(() => save.mutateAsync({ definition, whole: true })).catch(() => {}); };
+    return <>
+      {others && <div className="mb-3" role="status"><Notice kind={others === 'clash' ? 'error' : 'info'}><div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span>{others === 'clash' ? 'Somebody else changed the same part of this table. Your last change is not saved.' : 'Somebody else changed this table too.'}</span>
+        <span className="flex gap-2">{others === 'clash' ? <><Btn kind="tertiary" onClick={() => show(true)}>Show their table</Btn><Btn kind="tertiary" onClick={keep}>Save my table</Btn></> : <Btn kind="tertiary" onClick={() => show(false)}>Show their changes</Btn>}</span>
+      </div></Notice></div>}
+      <DecisionTableView rule={rule} projectId={projectId} onChange={(def) => mut.mutate({ definition: def })} />
+    </>;
   }
   if (t === 'DECISION_TREE') {
     return (

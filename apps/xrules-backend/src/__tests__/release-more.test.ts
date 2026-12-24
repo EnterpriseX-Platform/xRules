@@ -259,6 +259,14 @@ test('a planned go-live is taken once, and is still there when the database fail
   await Promise.all([units.checkWatches(), units.checkWatches()]); const a = units1()['scorecard:a'];
   assert.equal(a.releaseId, 'R2'); assert.equal(a.scheduled, undefined); assert.equal(a.missed, undefined); assert.equal(a.history.length, 1); assert.equal(db('auditLog').filter(x => x.action === 'unit.activate').length, 1);
 });
+test('a plan that was replaced while it was taken, or whose release was revoked, does not go live', async () => {
+  release('R1'); release('R2'); release('R3'); env('live', 'Live', { overrides: { units: { 'scorecard:a': plan('scorecard:a', 'R2', { releaseId: 'R1' }) } } });
+  const next = () => { const e = get('environment', 'live'); e.overrides.units['scorecard:a'].scheduled = { unit: 'scorecard:a', releaseId: 'R3', at: minutes(60), approverId: 'ops' }; e.updatedAt = new Date(+new Date(e.updatedAt) + 5); };
+  await between(next, () => units.checkWatches(), 1); const a = units1()['scorecard:a'];
+  assert.equal(a.releaseId, 'R1'); assert.equal(a.scheduled.releaseId, 'R3'); assert.equal(a.missed, undefined);
+  a.scheduled.at = minutes(-1); get('release', 'R3').status = 'REVOKED'; await units.checkWatches();
+  assert.equal(units1()['scorecard:a'].releaseId, 'R1'); assert.match(units1()['scorecard:a'].missed.message, /R3 is revoked/); assert.equal(units1()['scorecard:a'].scheduled, undefined);
+});
 test('a release that runs for some calls and could not go live for all is told', async () => {
   release('R1'); env('live', 'Live', { overrides: { units: { 'scorecard:a': plan('scorecard:a', 'nowhere', { releaseId: 'R1', canary: { releaseId: 'nowhere', percent: 10 } }) } } });
   await units.checkWatches(); assert.equal(units1()['scorecard:a'].missed.releaseId, 'nowhere'); assert.equal(units1()['scorecard:a'].scheduled, undefined); assert.equal(units1()['scorecard:a'].canary.percent, 10);
@@ -280,4 +288,14 @@ test('the lines of an edit are put into the table as it is now, and the answer s
   const save = (from: any) => rules.updateRule('tbl', { definition_lines: { from: { inputs: ['x'], outputs: ['r'], lines: 2, ...from }, rest: def, remove: [], put: [{ line: line('a', 2) }] } } as any, P.admin) as Promise<any>;
   const now = await save({ at: at.toISOString() }); assert.equal(now.changedSince, undefined); assert.deepEqual(now.definition.rules.map((r: any) => r.outputs[0]), [2, 4]);
   const late = await save({ at: new Date(+at - 1000).toISOString() }); assert.equal(late.changedSince, true); assert.equal((await save({})).changedSince, undefined);
+});
+test('two edits of a table at the same moment are both kept; one of the same line is refused', async () => {
+  const line = (id: string, out: number) => ({ id, inputs: [`= ${id}`], outputs: [out] }); const def = { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }] }; const from = { inputs: ['x'], outputs: ['r'], lines: 2 };
+  rule('tbl', { type: 'DECISION_TABLE', status: 'DRAFT', topicId: null, definition: { ...def, rules: [line('a', 1), line('b', 4)] } });
+  const save = (id: string, was: number, out: number) => rules.updateRule('tbl', { definition_lines: { from: { ...from, at: get('rule', 'tbl').updatedAt }, put: [{ line: line(id, out), was: line(id, was) }] } } as any, P.admin) as Promise<any>;
+  const real = any.rule.update; let first = true;
+  any.rule.update = async (a: any) => { if (first) { first = false; const r = get('rule', 'tbl'); r.definition = { ...r.definition, hitPolicy: 'STANDARD', rules: [line('a', 1), line('b', 5), line('c', 6)] }; r.updatedAt = new Date(+new Date(r.updatedAt) + 5); } return real(a); };
+  let out: any; try { out = await save('a', 1, 2); } finally { any.rule.update = real; }
+  assert.deepEqual(get('rule', 'tbl').definition.rules.map((r: any) => r.outputs[0]), [2, 5, 6]); assert.equal(get('rule', 'tbl').definition.hitPolicy, 'STANDARD'); assert.equal(out.changedSince, true);
+  await assert.rejects(save('b', 4, 7), (e: any) => e.code === 'LINES_CHANGED' && e.statusCode === 409); assert.equal(get('rule', 'tbl').definition.rules[1].outputs[0], 5);
 });

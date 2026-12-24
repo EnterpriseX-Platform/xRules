@@ -117,4 +117,7 @@ test('a power in a condition finds a word by its name, in any letter case, as th
   const table = (cell: string) => ({ type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'x' }], outputs: [{ name: 'r' }], rules: [{ inputs: [cell], outputs: ['monthly income'] }] } });
   const words = [{ term: 'monthly income', path: 'monthly_income' }]; const run = (cell: string, x: number) => executeDmnLocally(table(cell), { monthly_income: 3, x }, words);
   assert.deepEqual(run('= Monthly Income ^ 2', 9), { r: 'monthly income' }); assert.equal(run('= Monthly Income ^ 2', 8), null); assert.equal(run('!= Monthly Income ^ 2', 9), null); assert.deepEqual(run('= monthly_income ^ 2', 9), { r: 'monthly income' });
+  // a missing field is refused only where a line gets to it
+  const two = (cell: string) => ({ type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'x' }, { name: 'b' }], outputs: [{ name: 'r' }], rules: [{ inputs: [cell, '= A'], outputs: ['yes'] }] } });
+  assert.equal(executeDmnLocally(two('!= Monthly Income ^ 2'), { monthly_income: 3, x: 9 }, words), null); assert.throws(() => executeDmnLocally(two('= Monthly Income ^ 2'), { monthly_income: 3, x: 9 }, words), /missing field "b"/);
 });

@@ -1,5 +1,5 @@
 // Lines read from a sheet (Excel, or rows pasted from it) into a decision table, and written out to one.
-import { cellShort, dateText, holdsCodes, kindOf, readArg, readCond, type Kind, type Names } from './cellText';
+import { cellShort, date8, dateText, holdsCodes, kindOf, readArg, readCond, type Kind, type Names } from './cellText';
 import { parseCellExpression } from './operators';
 import { isNumText, plainNum } from './plainValue';
 import { closesAt, colName, newId, type Line, type Side, type TableDef } from './tableDef';
@@ -64,8 +64,8 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   const outKind = outs.map((c, k) => (rules.some(r => typeof r.outputs?.[k] === 'number') ? 'number' : kindOf(c.type)));
   const asResult = (x: any, k: number) => { if (x === undefined || x === null || x === '') return null; if (typeof x !== 'string') return x; const s = x.trim();
     return outKind[k] === 'number' && isNumText(s) && !/^-?0\d/.test(s) ? Number(plainNum(s)) : outKind[k] === 'boolean' && /^(true|false)$/i.test(s) ? lc(s) === 'true'
-      // 31/12/2026 is a day; as it stands it would be worked out as a division
-      : outKind[k] === 'date' && s.includes('/') ? dateText(s) : x; };
+      // 31/12/2026 is a day, whatever else the column holds; as it stands it would be worked out as a division
+      : s.includes('/') && date8(s) ? dateText(s) : x; };
   const rows: Line[] = sheetLines(sheet).map((v, at) => {
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own

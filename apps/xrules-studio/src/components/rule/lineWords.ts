@@ -1,4 +1,5 @@
 // Lines are typed with the project's words and stored with their data paths. Both views of a table read and write alike.
+import { date8, dateText } from './cellText';
 import { isNumText, plainNum } from './plainValue';
 type Word = { term?: string; path?: string };
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -10,11 +11,15 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
   const signs = (o: string) => o.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   /** A value that is a small formula, shown with the words. */
   const toWords = (v: any) => { let o = String(v ?? ''); if (!/[A-Za-z_]/.test(o)) return o; byPath.forEach(t => { if (o.includes(t.path)) o = o.replace(new RegExp(`(?<![\\w.])${esc(t.path)}(?![\\w])`, 'g'), `⟦${t.term}⟧`); }); return o.replace(/⟦|⟧/g, '').replace(/\s*\*\s*/g, ' × ').replace(/\s*\/\s*/g, ' ÷ '); };
-  // in one go, the longest name first and in any letter case, as the server reads a name; what is written as a path stays one
-  const exact = new Map(byTerm.map(t => [t.term, t.path] as [string, string])), paths = new Set(terms.map(t => t.path));
-  const pathOf = new Map<string, string>(); byTerm.forEach(t => { if (!pathOf.has(t.term.toLowerCase())) pathOf.set(t.term.toLowerCase(), t.path); });
-  const anyTerm = byTerm.length ? new RegExp(`(?<![\\p{L}\\p{N}_.])(?:${byTerm.map(t => esc(t.term)).join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
-  const toPaths = (v: string) => { let o = v; if (!/[×÷*/+()^]|\s-\s|^[A-Z_]+\(/.test(o)) return o; if (anyTerm) o = o.replace(anyTerm, m => exact.get(m) ?? (paths.has(m) ? m : pathOf.get(m.toLowerCase()) ?? m)); return signs(o); };
+  // in one go, the longest name first; what is written as a path stays one. Another letter case is read as the word only in a text
+  // that is a formula through and through: "Self-employed (Income)" is a value
+  const exact = new Map(byTerm.map(t => [t.term, t.path] as [string, string])), paths = new Set(terms.map(t => t.path).filter(Boolean) as string[]);
+  const anyCase = new Map<string, string>(); byTerm.forEach(t => { if (!anyCase.has(t.term.toLowerCase())) anyCase.set(t.term.toLowerCase(), t.path); });
+  const names = Array.from(new Set([...Array.from(exact.keys()), ...Array.from(paths)])).sort((a, b) => b.length - a.length);
+  const anyName = names.length ? new RegExp(`(?<![\\p{L}\\p{N}_.])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
+  const toPaths = (v: string) => { if (!/[×÷*/+()^]|\s-\s|^[A-Z_]+\(/.test(v)) return v; if (!anyName || !own.length) return signs(v);
+    const formula = !/\p{L}/u.test(v.replace(anyName, '').replace(/[A-Z_]+\(/g, '('));
+    return signs(v.replace(anyName, m => exact.get(m) ?? (paths.has(m) || !formula ? m : anyCase.get(m.toLowerCase()) ?? m))); };
   /** Does the text name a word (whole, not inside another)? Yes while no word is known yet. */
   const all = Array.from(new Set(known.flatMap(k => [k.term.toLowerCase(), k.path.toLowerCase()]))); const inWord = new RegExp('[\\p{L}\\p{N}_.]', 'u'), after = new RegExp('[\\p{L}\\p{N}_]', 'u');
   const has = (t: string) => { const s = t.toLowerCase(); return !all.length || all.some(x => { for (let i = s.indexOf(x); i >= 0; i = s.indexOf(x, i + 1)) if (!inWord.test(s[i - 1] || ' ') && !after.test(s[i + x.length] || ' ')) return true; return false; }); };
@@ -26,6 +31,7 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
     // 001 is a code: as a number it would lose its zeros
     if (/^-?0\d+$/.test(x)) return `"${x}"`;
     if (isNumText(x)) return Number(plainNum(x)); if (x === 'true' || x === 'false') return x === 'true';
+    if (x.includes('/') && date8(x)) return dateText(x);   // 31/12/2026 is a day, not a division
     if (/^".*"$|^'.*'$/.test(x)) return `"${x.slice(1, -1)}"`;
     const lc = x.toLowerCase(); const w = known.find(k => k.term.toLowerCase() === lc || k.path.toLowerCase() === lc); if (w) return w.path;
     let o = x; known.forEach(k => { if (k.term !== k.path) o = o.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])${esc(k.term)}(?![\\p{L}\\p{N}_])`, 'giu'), k.path); });

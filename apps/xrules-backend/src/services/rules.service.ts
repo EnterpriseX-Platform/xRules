@@ -326,8 +326,9 @@ export async function updateRule(
   user: AuthUser,
   /** approved: written after an approval on behalf of whoever asked (a challenger promoted or rolled back): the approval is
    *  the authority, so rights are not asked again, and the split shares in it were approved with it */
-  opts: { approved?: boolean } = {},
-) {
+  opts: { approved?: boolean; /** how often it was tried */ tries?: number } = {},
+): Promise<any> {
+  const sent = data;
   const rule = await prisma.rule.findUnique({
     where: { id },
     include: { project: true },
@@ -339,7 +340,7 @@ export async function updateRule(
 
   if (!opts.approved) await assertEditItem('rule', id, user);
   // a long table is saved by the lines that changed: from here on it is the whole definition, as if it had been sent
-  const madeFrom = (data as any).definition_lines?.from?.at;
+  const byLines = !!(data as any).definition_lines, madeFrom = (data as any).definition_lines?.from?.at;
   if ((data as any).definition_lines) {
     if (rule.type !== 'DECISION_TABLE') throw new ValidationError('definition_lines is for decision tables');
     const { definition_lines, ...others } = data as any; data = { ...others, definition: (await import('./line-save.js')).putLines(rule.definition, definition_lines) };
@@ -392,11 +393,13 @@ export async function updateRule(
   const held = updateData.definition && !opts.approved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
   const moves = updateData.status && updateData.status !== rule.status && [updateData.status, rule.status].includes('ARCHIVED');
   if (moves) await keepProduct(rule);
+  // lines were put into the table read above: when somebody saved it since, they are put into that one
   const updated = await prisma.rule.update({
-    where: { id },
+    where: { id, ...(byLines && { updatedAt: rule.updatedAt }) },
     data: updateData,
     include: { createdBy: true },
-  });
+  }).catch((e: any) => { if (byLines && e?.code === 'P2025' && (opts.tries || 0) < 5) return null; throw e; });
+  if (!updated) return updateRule(id, sent, user, { ...opts, tries: (opts.tries || 0) + 1 });
   await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData), ...(moves && { status: updateData.status, topicId: rule.topicId }) });
   // the lines were put into a table that may hold somebody else's change by now: whoever sent them is shown it
   const changedSince = madeFrom && +new Date(madeFrom) !== +new Date(rule.updatedAt) ? { changedSince: true } : {};

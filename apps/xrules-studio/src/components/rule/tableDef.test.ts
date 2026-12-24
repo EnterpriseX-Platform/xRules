@@ -221,4 +221,6 @@ test('first match: a ladder of limits is no finding, a line that is never reache
 test('a day in a new result column is a day, not a division', () => {
   const r = linesFromSheet({ hitPolicy: 'FIRST', inputs: [{ name: 'age', type: 'number' }], outputs: [], rules: [] } as any, [['age', 'Until'], ['> 5', '31/12/2026'], ['> 1', '2026-01-31']], 'add', { label: (x: string) => x, terms: [], made: { Until: 'until' }, kinds: { Until: 'date' }, sides: { Until: 'outputs' } }).def!;
   assert.deepEqual(r.rules!.map(l => l.outputs), [['2026-12-31'], ['2026-01-31']]);
+  const mixed = linesFromSheet({ hitPolicy: 'FIRST', inputs: [{ name: 'age', type: 'number' }], outputs: [{ name: 'until', type: 'text' }], rules: [] } as any, [['age', 'until'], ['> 5', '31/12/2026'], ['> 1', 'No limit']], 'add', { label: (x: string) => x, terms: [] }).def!;
+  assert.deepEqual(mixed.rules!.map(l => l.outputs), [['2026-12-31'], ['No limit']]);
 });
